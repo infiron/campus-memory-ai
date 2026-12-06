@@ -529,3 +529,45 @@ def test_experience_feedback_uses_the_reviewers_withdrawal_record(client, tokens
         "status": "withdrawn", "handling_note": "确认旧经验已下架。", "resolution_log_id": audit["id"],
     })
     assert closed.status_code == 200, closed.text
+
+
+
+def test_admin_audit_filters_keep_review_and_operation_scopes_distinct(client, tokens):
+    from sqlalchemy import select
+    from app.database import SessionLocal
+    from app.models import Experience, OperationLog, ReviewLog, User, utcnow
+
+    admin = tokens("admin_demo")
+    reviewer = tokens("reviewer_demo")
+    with SessionLocal() as db:
+        experience_id = db.scalar(select(Experience.id).limit(1))
+        user_id = db.scalar(select(User.id).where(User.username == "admin_demo"))
+        now = utcnow()
+        older = OperationLog(actor_id=user_id, action="experience.audit-first", target_type="experience",
+                             target_id=str(experience_id), created_at=now)
+        newer = OperationLog(actor_id=user_id, action="experience.audit-second", target_type="experience",
+                             target_id=str(experience_id), created_at=now)
+        other = OperationLog(actor_id=user_id, action="source.audit-other", target_type="source",
+                             target_id=str(experience_id), created_at=now)
+        review = ReviewLog(reviewer_id=user_id, experience_id=experience_id, action="approve",
+                           reason="合成审计筛选测试", created_at=now)
+        db.add_all([older, newer, other, review])
+        db.commit()
+        newer_id, other_id, review_id = newer.id, other.id, review.id
+
+    path = "/api/admin/logs"
+    assert client.get(path, headers=reviewer, params={"operation_id": newer_id}).status_code == 403
+    scope = client.get(path, headers=admin, params={
+        "target_type": "experience", "target_id": str(experience_id), "limit": 1,
+    }).json()
+    assert [entry["id"] for entry in scope["operation_logs"]] == [newer_id]
+    assert [entry["id"] for entry in scope["review_logs"]] == [review_id]
+    assert scope["has_more"]["operation_logs"] is True
+
+    source = client.get(path, headers=admin, params={"target_type": "source", "operation_id": other_id}).json()
+    assert [entry["id"] for entry in source["operation_logs"]] == [other_id]
+    assert source["review_logs"] == [] and source["has_more"]["operation_logs"] is False
+
+    mismatch = client.get(path, headers=admin, params={"target_type": "feedback", "operation_id": other_id}).json()
+    assert not mismatch["operation_logs"] and not mismatch["review_logs"]
+    assert client.get(path, headers=admin, params={"limit": 501}).status_code == 422

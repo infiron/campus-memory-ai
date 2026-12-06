@@ -11,7 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ConfigDict
-from sqlalchemy import select, func, update
+from sqlalchemy import String, cast, select, func, update
 from sqlalchemy.orm import Session, joinedload
 
 from .config import settings
@@ -884,11 +884,45 @@ def create_app() -> FastAPI:
         return {"weights": weights, "version": setting.version, "message": "评分规则已更新；相同证据在同一规则版本下可复算。请在验收报告中记录规则版本。"}
 
     @app.get("/api/admin/logs")
-    def list_operation_logs(limit: int = Query(100, ge=1, le=500), db: Session = Depends(get_db), user: User = Depends(require_roles("admin"))):
-        rows = db.scalars(select(OperationLog).order_by(OperationLog.created_at.desc()).limit(limit)).all()
-        review_rows = db.scalars(select(ReviewLog).order_by(ReviewLog.created_at.desc()).limit(limit)).all()
-        return {"operation_logs": [{"id": x.id, "actor_id": x.actor_id, "action": x.action, "target_type": x.target_type, "target_id": x.target_id, "result": x.result, "details": x.details, "created_at": _iso(x.created_at)} for x in rows],
-                "review_logs": [{"id": x.id, "reviewer_id": x.reviewer_id, "experience_id": x.experience_id, "action": x.action, "reason": x.reason, "created_at": _iso(x.created_at)} for x in review_rows]}
+    def list_operation_logs(
+        limit: int = Query(100, ge=1, le=500),
+        target_type: Literal["experience", "source", "feedback", "user", "system_setting"] | None = None,
+        target_id: str | None = Query(None, max_length=80),
+        operation_id: int | None = Query(None, ge=1, le=2**63 - 1),
+        db: Session = Depends(get_db), user: User = Depends(require_roles("admin")),
+    ):
+        operations = select(OperationLog)
+        reviews = select(ReviewLog)
+        if target_type is not None:
+            operations = operations.where(OperationLog.target_type == target_type)
+        if target_id and target_id.strip():
+            target_id = target_id.strip()
+            operations = operations.where(OperationLog.target_id == target_id)
+            reviews = reviews.where(cast(ReviewLog.experience_id, String) == target_id)
+        if operation_id is not None:
+            operations = operations.where(OperationLog.id == operation_id)
+        operation_rows = db.scalars(
+            operations.order_by(OperationLog.created_at.desc(), OperationLog.id.desc()).limit(limit + 1)
+        ).all()
+        review_rows = []
+        if operation_id is None and target_type in {None, "experience"}:
+            review_rows = db.scalars(
+                reviews.order_by(ReviewLog.created_at.desc(), ReviewLog.id.desc()).limit(limit + 1)
+            ).all()
+        return {
+            "operation_logs": [
+                {"id": row.id, "actor_id": row.actor_id, "action": row.action, "target_type": row.target_type,
+                 "target_id": row.target_id, "result": row.result, "details": row.details, "created_at": _iso(row.created_at)}
+                for row in operation_rows[:limit]
+            ],
+            "review_logs": [
+                {"id": row.id, "reviewer_id": row.reviewer_id, "experience_id": row.experience_id,
+                 "action": row.action, "reason": row.reason, "created_at": _iso(row.created_at)}
+                for row in review_rows[:limit]
+            ],
+            "limit": limit,
+            "has_more": {"operation_logs": len(operation_rows) > limit, "review_logs": len(review_rows) > limit},
+        }
 
     @app.get("/api/admin/maintenance/candidates")
     def maintenance_candidates(db: Session = Depends(get_db), user: User = Depends(require_roles("admin", "reviewer"))):
