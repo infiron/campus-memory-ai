@@ -2,11 +2,10 @@ from datetime import datetime, timezone
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 from ..models import SourceRecord, SystemSetting
+from .source_policy import ALLOWED_RAG_PERMISSIONS, can_use_as_evidence, public_source_filters
 
 DEFAULT_WEIGHTS = {"A": 0.40, "S": 0.25, "T": 0.20, "D": 0.15}
 DEFAULT_RULE_VERSION = "V1.0"
-ALLOWED_RAG_PERMISSIONS = {"abstract_allowed", "full_text_allowed"}
-VISIBLE_PERMISSIONS = ALLOWED_RAG_PERMISSIONS | {"link_only"}
 
 
 def get_score_config(db: Session, version: str | None = None) -> tuple[dict, str]:
@@ -81,14 +80,9 @@ def _traceability_score(source: SourceRecord) -> float:
     return min(score, 100.0)
 
 
-def _eligible_for_scoring(source: SourceRecord) -> bool:
-    return (source.status == "active" and source.permission in ALLOWED_RAG_PERMISSIONS
-            and source.duplicate_of_id is None and not (source.url and source.link_status == "invalid"))
-
-
 def score_source(db: Session, source: SourceRecord, weights: dict | None = None, rule_version: str = DEFAULT_RULE_VERSION, now: datetime | None = None) -> dict:
     weights = weights or DEFAULT_WEIGHTS
-    if not _eligible_for_scoring(source):
+    if not can_use_as_evidence(source):
         reason = "转载已归并，不重复评分" if source.duplicate_of_id else "来源状态或使用权限不允许评分"
         return {
             "source_id": source.id, "source_code": source.source_code, "title": source.title,
@@ -102,25 +96,22 @@ def score_source(db: Session, source: SourceRecord, weights: dict | None = None,
         now = now.astimezone(timezone.utc).replace(tzinfo=None)
     group_stmt = select(SourceRecord).where(
         SourceRecord.school == source.school,
+        SourceRecord.course_id == source.course_id,
         SourceRecord.course_name == source.course_name,
         SourceRecord.claim_group == source.claim_group,
-        SourceRecord.status == "active",
-        SourceRecord.permission.in_(list(ALLOWED_RAG_PERMISSIONS)),
-        SourceRecord.duplicate_of_id.is_(None),
+        *public_source_filters(include_link_only=False),
     )
-    group = [item for item in db.scalars(group_stmt).all() if not (item.url and item.link_status == "invalid")]
+    # The published M1/M2 demonstration explicitly shares an approved scope.
+    if source.demo_data and source.source_code in {"M1", "M2"}:
+        group_stmt = group_stmt.where(SourceRecord.demo_data.is_(True), SourceRecord.source_code.in_(["M1", "M2"]))
+    else:
+        group_stmt = group_stmt.where(SourceRecord.term == source.term)
+    group = db.scalars(group_stmt).all()
     # Counting the same source only once is enforced by excluding duplicate_of records above.
     n = len({item.id for item in group})
-    if source.unresolved_conflict:
-        a = 20.0
-    elif source.current_official_fact:
-        a = 80.0
-    elif n >= 3:
-        a = 100.0
-    elif n == 2:
-        a = 80.0
-    else:
-        a = 50.0
+    group_conflict = source.unresolved_conflict or any(item.unresolved_conflict for item in group)
+    agreement = 100.0 if n >= 3 else 80.0 if n == 2 else 50.0
+    a = 20.0 if group_conflict else 80.0 if source.current_official_fact else agreement
     s = _traceability_score(source)
     t = _time_score(source, now)
     d = _completeness_score(source)
@@ -135,7 +126,7 @@ def score_source(db: Session, source: SourceRecord, weights: dict | None = None,
         limitations.append("作者或机构缺少可核验信息")
     if source.unresolved_conflict:
         limitations.append("存在未解决的实质性冲突")
-    if total >= 80 and (n >= 2 or source.current_official_fact) and not source.unresolved_conflict:
+    if total >= 80 and (n >= 2 or source.current_official_fact) and not group_conflict:
         grade = "较高"
     elif total >= 60:
         grade = "中等"
@@ -146,26 +137,27 @@ def score_source(db: Session, source: SourceRecord, weights: dict | None = None,
         grade = "中等"
 
     # The top label requires multiple distinct candidates in the same claim scope and complete evidence.
-    candidates = [item for item in group if _eligible_for_scoring(item)]
-    candidate_scores = []
-    for item in candidates:
-        item_n = len({x.id for x in group})
-        item_a = 20.0 if item.unresolved_conflict else (80.0 if item.current_official_fact else (100.0 if item_n >= 3 else 80.0 if item_n == 2 else 50.0))
+    candidate_scores = {}
+    for item in group:
+        item_a = 20.0 if group_conflict else 80.0 if item.current_official_fact else agreement
         item_s = _traceability_score(item)
         item_t = _time_score(item, item.score_reference_date or now)
         item_d = _completeness_score(item)
         item_total = round(weights["A"]*item_a + weights["S"]*item_s + weights["T"]*item_t + weights["D"]*item_d, 1)
-        candidate_scores.append((item, item_total))
-    candidate_scores.sort(key=lambda pair: (-pair[1], -int(pair[0].author_verified), -((_source_date(pair[0]) or datetime.min).toordinal()), -_traceability_score(pair[0])))
-    top_id = candidate_scores[0][0].id if candidate_scores else None
-    enough_critical_evidence = bool(source.course_name.strip() and source.source_type.strip() and source.permission in ALLOWED_RAG_PERMISSIONS and _source_date(source))
-    no_group_conflict = not any(item.unresolved_conflict for item in group)
-    independent_candidates = len({item.id for item in candidates})
-    most_credible = bool(
-        source.id == top_id and independent_candidates >= 2 and total >= 60
-        and no_group_conflict and enough_critical_evidence
+        candidate_scores[item.id] = (item_total, _source_date(item) or datetime.min, item_s)
+    own_rank = candidate_scores.get(source.id)
+    top_rank = max(candidate_scores.values(), default=None)
+    enough_critical_evidence = bool(
+        source.school.strip() and source.course_name.strip() and source.source_type.strip()
+        and _source_date(source) and (source.experience_id is not None or source.url.strip())
     )
-    if any(item.unresolved_conflict for item in group):
+    independent_candidates = n
+    most_credible = bool(
+        own_rank is not None and own_rank == top_rank and n >= 2 and total >= 60
+        and not group_conflict and enough_critical_evidence
+    )
+    tied_for_first = most_credible and sum(rank == top_rank for rank in candidate_scores.values()) > 1
+    if group_conflict:
         limitations.append("同一范围存在未解决冲突，取消最可信标签")
     if independent_candidates < 2:
         limitations.append("至少需要两个独立候选才能标注最可信参考")
@@ -174,7 +166,7 @@ def score_source(db: Session, source: SourceRecord, weights: dict | None = None,
         "school": source.school, "course_name": source.course_name, "term": source.term, "claim_group": source.claim_group, "source_type": source.source_type,
         "permission": source.permission, "status": source.status, "duplicate_of_id": source.duplicate_of_id,
         "score_a": a, "score_s": s, "score_t": t, "score_d": d,
-        "score": total, "grade": grade, "most_credible": most_credible,
+        "score": total, "grade": grade, "most_credible": most_credible, "tied_for_first": tied_for_first,
         "independent_candidates": independent_candidates, "limitations": limitations,
         "rule_version": rule_version, "score_reference_date": now.date().isoformat(),
         "content_excerpt": source.content_excerpt, "url": source.url,
@@ -187,16 +179,4 @@ def score_sources(db: Session, sources: list[SourceRecord]) -> list[dict]:
     scored = [score_source(db, source, weights, version) for source in sources]
     # Sort by score while leaving unscored reposts after scored records.
     scored.sort(key=lambda item: (item["score"] is None, -(item["score"] or 0), item.get("source_code") or ""))
-    # Reapply the top label within each group: only one source may earn it.
-    best_by_scope: dict[tuple, dict] = {}
-    for row in scored:
-        if row["score"] is None:
-            row["most_credible"] = False
-            continue
-        scope = (row.get("school"), row.get("course_name"), row.get("claim_group"))
-        if row["most_credible"]:
-            if scope in best_by_scope:
-                row["most_credible"] = False
-            else:
-                best_by_scope[scope] = row
     return scored

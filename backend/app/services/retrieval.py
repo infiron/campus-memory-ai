@@ -1,9 +1,11 @@
 import re
 from .embeddings import semantic_similarity_map
+from .ai import evidence_excerpt
 from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload
 from ..models import SourceRecord, Experience, Course
-from .scoring import ALLOWED_RAG_PERMISSIONS, VISIBLE_PERMISSIONS, score_source, get_score_config
+from .scoring import score_source, get_score_config
+from .source_policy import ALLOWED_RAG_PERMISSIONS, can_use_as_evidence, public_source_filters
 
 
 def tokenize(text: str) -> set[str]:
@@ -20,8 +22,10 @@ def tokenize(text: str) -> set[str]:
 
 
 def source_content(source: SourceRecord) -> str:
-    pieces = [source.title, source.course_name, source.term, source.content_excerpt]
-    if source.experience:
+    pieces = [source.title, source.course_name, source.term]
+    if source.permission in ALLOWED_RAG_PERMISSIONS:
+        pieces.append(source.content_excerpt)
+    if source.experience and source.permission == "full_text_allowed":
         pieces.extend([source.experience.raw_text, source.experience.difficulty, source.experience.assignments, source.experience.assessment, source.experience.advice])
     return " ".join(piece or "" for piece in pieces)
 
@@ -67,7 +71,7 @@ def source_dict(db: Session, source: SourceRecord, include_content: bool = True)
         result["permission_note"] = "该来源仅允许展示链接；平台不展示/处理其正文，不参与内容评分或AI生成。"
     if include_content and source.permission in ALLOWED_RAG_PERMISSIONS:
         result["content_excerpt"] = source.content_excerpt or ""
-        if source.experience:
+        if source.experience and source.permission == "full_text_allowed":
             result["raw_text"] = source.experience.raw_text
             result["structured"] = {
                 "difficulty": source.experience.difficulty,
@@ -79,10 +83,8 @@ def source_dict(db: Session, source: SourceRecord, include_content: bool = True)
 
 
 def _query_base(db: Session, include_link_only: bool = True):
-    allowed = list(VISIBLE_PERMISSIONS if include_link_only else ALLOWED_RAG_PERMISSIONS)
     stmt = select(SourceRecord).options(joinedload(SourceRecord.experience), joinedload(SourceRecord.duplicate_of)).where(
-        SourceRecord.status == "active",
-        SourceRecord.permission.in_(allowed),
+        *public_source_filters(include_link_only=include_link_only)
     )
     return db.scalars(stmt).all()
 
@@ -109,21 +111,16 @@ def _matches_course_school(source: SourceRecord, course_id: int | None, course_s
 def search_sources(db: Session, course_id: int | None = None, term: str | None = None, query: str | None = None, limit: int = 50) -> list[dict]:
     candidates = _query_base(db, include_link_only=True)
     course_school = _course_school(db, course_id)
-    q_tokens = tokenize(query or "")
+    query = (query or "").strip()
+    term = (term or "").strip()
+    q_tokens = tokenize(query)
     results = []
     for source in candidates:
-        if source.url and source.link_status == "invalid":
-            continue
-        if source.duplicate_of_id is not None:
-            # Reposts can be seen in the admin registry, but not as a second public result.
-            continue
-        if source.experience_id is not None and (not source.experience or source.experience.status != "published"):
-            continue
         if course_id and source.course_id != course_id:
             continue
         if not _matches_course_school(source, course_id, course_school):
             continue
-        if term and source.term.strip() != term.strip():
+        if term and (source.term or "").strip() != term:
             continue
         content = source_content(source)
         score = 1.0
@@ -140,44 +137,51 @@ def search_sources(db: Session, course_id: int | None = None, term: str | None =
         item["relevance"] = round(score, 3)
         item["navigation_only"] = source.permission == "link_only"
         results.append(item)
-    results.sort(key=lambda item: (-item["relevance"], -(item["score"] or 0), item.get("published_at") or ""))
+    results.sort(key=lambda item: (-item["relevance"], -(item["score"] or 0), item.get("published_at") or "", item["id"]))
     return results[:max(1, min(limit, 100))]
 
 
-async def retrieve_evidence(db: Session, question: str, course_id: int | None = None, term: str | None = None, limit: int = 6) -> list[dict]:
+async def retrieve_evidence(
+    db: Session, question: str, course_id: int | None = None, term: str | None = None, limit: int = 6,
+    *, official_only: bool = False,
+) -> list[dict]:
     candidates = _query_base(db, include_link_only=False)
     course_school = _course_school(db, course_id)
     q_tokens = tokenize(question or "")
-    embedding_inputs = [(source.id, source_content(source)) for source in candidates[:80]]
-    semantic_scores = await semantic_similarity_map(question or "", embedding_inputs)
-    scored = []
+    eligible = []
     for source in candidates:
-        if source.url and source.link_status == "invalid":
+        if not can_use_as_evidence(source):
             continue
-        if source.permission not in ALLOWED_RAG_PERMISSIONS or source.duplicate_of_id is not None:
-            continue
-        if source.experience_id is not None and (not source.experience or source.experience.status != "published"):
+        if official_only and (not source.official or not source.current_official_fact or source.major_course_change):
             continue
         if course_id and source.course_id != course_id:
             continue
         if not _matches_course_school(source, course_id, course_school):
             continue
-        # With a specified term, exact-term evidence ranks first. Sources with unknown scope may supplement,
-        # but are never represented as term-specific facts.
-        if term and source.term and source.term.strip() != term.strip():
+        source_term = (source.term or "").strip()
+        if term and (source_term or official_only) and source_term != term.strip():
             continue
-        content = source_content(source)
-        content_tokens = tokenize(content)
-        overlap = len(q_tokens & content_tokens) / max(len(q_tokens), 1) if q_tokens else 0.0
-        course_bonus = 0.25 if course_id and source.course_id == course_id else 0.0
-        term_bonus = 0.15 if term and source.term.strip() == term.strip() else 0.0
-        # When question tokens overlap poorly, still allow a course-specific result if the user asked a broad question.
+        eligible.append(source)
+
+    # Send only the same licensed excerpt available to the answer generator.
+    # Apply the candidate cap after filtering, never to unqualified records.
+    embedding_inputs = [
+        (source.id, evidence_excerpt({"content_excerpt": source.content_excerpt}))
+        for source in eligible if (source.content_excerpt or "").strip()
+    ][:80]
+    semantic_scores = await semantic_similarity_map(question or "", embedding_inputs) if embedding_inputs else {}
+    scored = []
+    for source in eligible:
+        scope_words = tokenize(f"{source.course_name} {source.term or ''}")
+        content_query = q_tokens - scope_words
+        content_terms = tokenize(source_content(source)) - scope_words
+        overlap = len(content_query & content_terms) / max(len(content_query), 1)
         semantic = semantic_scores.get(source.id)
+        if overlap == 0 and (semantic is None or semantic < 0.28):
+            continue
+        course_bonus = 0.25 if course_id and source.course_id == course_id else 0.0
+        term_bonus = 0.15 if term and (source.term or "").strip() == term.strip() else 0.0
         relevance = (0.55 * overlap + 0.45 * semantic if semantic is not None else overlap) + course_bonus + term_bonus
-        if relevance <= 0 and not (course_id and source.course_id == course_id):
-            continue
-        if semantic is not None and overlap <= 0 and semantic < 0.28 and not (course_id and source.course_id == course_id):
-            continue
         item = source_dict(db, source)
         item["relevance"] = round(relevance, 3)
         item["unresolved_conflict"] = source.unresolved_conflict

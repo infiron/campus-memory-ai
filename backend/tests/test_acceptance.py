@@ -289,14 +289,19 @@ def test_p1_feedback_has_id_and_review_does_not_directly_mutate_source(client, t
         "status": "updated", "handling_note": "无权限的测试处理"
     })
     assert denied.status_code == 403
-    handled = client.patch(f"/api/feedback/{feedback['feedback_id']}", headers=reviewer, json={
-        "status": "updated", "handling_note": "已记录处理结果；内容变更仍须通过正式审核流程。"
+    case_url = f"/api/feedback/{feedback['feedback_id']}"
+    rejected = client.patch(case_url, headers=reviewer, json={
+        "status": "updated", "handling_note": "尚未实际更新内容。"
     })
-    assert handled.status_code == 200 and handled.json()["status"] == "updated"
+    assert rejected.status_code == 409
+    handled = client.patch(case_url, headers=reviewer, json={
+        "status": "maintained", "handling_note": "核对后课程资料仍适用，维持原样。"
+    })
+    assert handled.status_code == 200 and handled.json()["status"] == "maintained"
     after = client.get(f"/api/sources/{source_id}").json()
     assert after["content_excerpt"] == before["content_excerpt"]
     listed = client.get("/api/feedback", headers=contributor).json()["results"]
-    assert any(item["id"] == feedback["feedback_id"] and item["status"] == "updated" for item in listed)
+    assert any(item["id"] == feedback["feedback_id"] and item["status"] == "maintained" for item in listed)
 
 
 def test_feature1_citation_report_prefill_flow_uses_existing_feedback_workflow(client, tokens):

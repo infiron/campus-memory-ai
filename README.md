@@ -4,6 +4,8 @@
 
 > **请先阅读：** 数据库预置的课程、学生经验、M1–M4 评分样例和外部链接均为合成演示数据。`example.org` URL 是占位地址。不能把这些记录称作真实校内调查、真实学生经验或已经获得授权的真实外部资料。正式演示前请替换为获准资料，或持续显示“演示数据”标记。
 
+> V1.1 本地演示版的启动、演示顺序与本轮验证结果见 [LOCAL_DEMO_V11.md](LOCAL_DEMO_V11.md)。
+
 ## 1. 运行环境
 
 - Python 3.11 或更新版本
@@ -67,7 +69,18 @@ AI_MODEL=replace-with-an-available-chat-model
 AI_EMBEDDING_MODEL=replace-with-an-available-embedding-model
 ```
 
-- 配置 `AI_MODEL` 后，系统会尝试用模型整理字段和生成有证据上下文的回答；模型失败时会降级。
+智谱 BigModel 可用下列配置。请在平台创建**模型标准 API**密钥并填入本机忽略提交的 `backend/.env`。保持 Embedding 模型为空可继续使用关键词检索。
+
+```dotenv
+AI_BASE_URL=https://open.bigmodel.cn/api/paas/v4
+AI_API_KEY=
+AI_MODEL=glm-4.7-flash
+AI_EMBEDDING_MODEL=
+```
+
+保存文件后重启后端。可用合成经验检查“已配置模型”标签，也可以在问答页面核对模式是否为“模型筛选 · 原文摘录”。
+
+- 配置 `AI_MODEL` 后，系统会尝试用模型整理字段。问答模型只选择资料编号，服务端根据获准原文生成引用式摘录；模型失败时使用证据模板。
 - 配置 `AI_EMBEDDING_MODEL` 后，问答召回尝试结合关键词与语义相似度；调用失败或未配置时降级为关键词检索。
 - API 密钥只从环境变量读取，不应写入源码、日志、README 或公开截图。
 - 模型输出仍需校验与人工审核，不允许覆盖提交原文。
@@ -87,7 +100,7 @@ AI_EMBEDDING_MODEL=replace-with-an-available-embedding-model
 
 ### P1 / P2 分阶段模块
 
-- P1 反馈与纠错：当前可提交反馈、生成反馈 ID、记录处理状态；“已更新”仍表示处理结果记录，尚未自动执行被反馈内容的实质修改。
+- P1 反馈与纠错：审核员先在审核工作台或来源管理中完成对应变更，再为课程经验或来源反馈选择该条操作记录，以“已更新”或“下架”结案。提交者可查看处理结果和时间。
 - P1 完整操作日志：角色/评分配置变更日志已有基础实现；还需按正式部署要求强化日志访问审计与保留策略。
 - P1 近似重复与过期复核：仅生成候选并提醒人工复核；不会自动合并、删除或覆盖内容。
 - P2 反馈统计：仅输出聚合数量，不包含个人排名或个人敏感信息；复杂分析与可视化仍需后续扩展。
@@ -120,7 +133,14 @@ pytest -q
 
 测试使用独立测试数据库，不会用演示记录以外的资料冒充真实数据。测试覆盖健康检查、M1–M4 评分复算、权限过滤、仅链接来源隔离、证据不足、提交—确认—审核—发布闭环、角色权限和许可撤销后同步过滤。它们是自动化回归测试，不替代完整的 AT-01 至 AT-18、浏览器兼容性、30 题人工评估集或云端验收。
 
-30 题 AI 评估集模板见 `data/ai_evaluation_set.json`。运行后必须记录真实结果、缺陷和复测结论；不能预先把尚未执行的验收写成通过。
+可使用 `data/ai_evaluation_set.json` 的 30 题在独立合成数据库中运行问答评估。从项目根目录执行以下 PowerShell 命令。
+
+```powershell
+.\backend\.venv\Scripts\python.exe scripts/run_ai_evaluation.py --output "$env:TEMP\campus-ai-offline.md"
+.\backend\.venv\Scripts\python.exe scripts/run_ai_evaluation.py --live --output "$env:TEMP\campus-ai-bigmodel.md"
+```
+
+默认运行离线证据模板。实时运行使用本机 `backend/.env` 的 BigModel 标准 API 配置，模型请求之间默认间隔 5 秒。报告记录 HTTP 失败、模型筛选模式、回退和每题引用。两名组员需分别核对每条引用是否支持问题的回答，再汇总引用支持率。
 
 ## 8. Docker 本地运行
 
