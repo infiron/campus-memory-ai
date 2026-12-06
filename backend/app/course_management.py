@@ -1,0 +1,368 @@
+from typing import Literal
+from unicodedata import normalize
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import func, select, update
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from .database import get_db
+from .models import Course, CourseApplication, CourseCatalogState, Experience, OperationLog, SourceRecord, User, utcnow
+from .security import require_roles
+from .services.input_policy import privacy_warnings, validate_source_url
+
+router = APIRouter(prefix="/api")
+applicant_role = require_roles("contributor", "reviewer", "admin")
+reviewer_role = require_roles("reviewer", "admin")
+admin_role = require_roles("admin")
+OPEN_STATES = ("pending_review", "pending_admin")
+
+
+class CourseFields(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    school: str = Field("", max_length=160)
+    name: str = Field("", max_length=160)
+    code: str = Field("", max_length=40)
+    department: str = Field("", max_length=160)
+    default_term: str = Field("", max_length=80)
+    evidence_note: str = Field("", max_length=2000)
+    evidence_url: str = Field("", max_length=2000)
+    reason: str = Field("", max_length=2000)
+
+
+class Version(BaseModel):
+    version: int = Field(ge=1)
+
+
+class CourseEdit(CourseFields, Version):
+    pass
+
+
+class CourseToggle(Version):
+    active: bool
+    reason: str = Field(min_length=2, max_length=2000)
+
+
+class Decision(Version):
+    action: Literal["verify", "return", "reject", "approve", "direct_approve"]
+    reason: str = Field("", max_length=2000)
+    verification: str = Field("", max_length=2000)
+    existing_course_id: int | None = Field(None, ge=1)
+
+
+def initialize_catalog_lock(db: Session) -> None:
+    if db.get(CourseCatalogState, 1) is None:
+        db.add(CourseCatalogState(id=1))
+        try:
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+
+
+def lock_catalog(db: Session) -> None:
+    # Serialize decisions and catalog writes before evaluating duplicate and status rules.
+    db.execute(update(CourseCatalogState).where(CourseCatalogState.id == 1)
+               .values(revision=CourseCatalogState.revision + 1))
+
+
+def key(value: str) -> str:
+    return "".join(normalize("NFKC", value).casefold().split())
+
+
+def duplicate(left, right) -> bool:
+    if key(left.school) != key(right.school):
+        return False
+    if left.code and right.code:
+        return key(left.code) == key(right.code)
+    return key(left.name) == key(right.name)
+
+
+def find_course(db: Session, fields, exclude: int | None = None):
+    return next((row for row in db.scalars(select(Course).order_by(Course.id))
+                 if row.id != exclude and duplicate(row, fields)), None)
+
+
+def unique_application(db: Session, fields, exclude: int | None = None, applicant_id: int | None = None) -> None:
+    query = select(CourseApplication).where(CourseApplication.status.in_(OPEN_STATES))
+    if applicant_id is not None:
+        query = query.where(CourseApplication.applicant_id == applicant_id)
+    for entry in db.scalars(query):
+        if entry.id != exclude and duplicate(entry, fields):
+            raise HTTPException(409, f"相同课程已有在途申请 CA-{entry.id:04d}，请等待处理")
+
+
+def check_fields(fields, *, complete: bool = False, require_evidence: bool = True) -> None:
+    if complete and (
+        not fields.school or not fields.name
+        or not any(char.isalnum() for char in fields.school)
+        or not any(char.isalnum() for char in fields.name)
+    ):
+        raise HTTPException(422, "请填写可识别的学校和课程名称")
+    if complete and require_evidence and not (len(fields.evidence_note) >= 2 or fields.evidence_url):
+        raise HTTPException(422, "请填写可核查的验证说明或提供官方链接")
+    if fields.evidence_url:
+        validate_source_url(fields.evidence_url)
+    if privacy_warnings(" ".join((fields.evidence_note, fields.reason))):
+        raise HTTPException(422, "请先移除验证材料中的联系方式等个人信息")
+
+
+def audit(db, actor, action, target, target_id, **details):
+    db.add(OperationLog(actor_id=actor.id, action=action, target_type=target, target_id=str(target_id),
+                        result="success", details=details))
+
+
+def application_view(row):
+    return {
+        "id": row.id, "application_code": f"CA-{row.id:04d}", "applicant_id": row.applicant_id,
+        "school": row.school, "name": row.name, "code": row.code, "department": row.department,
+        "default_term": row.default_term, "evidence_note": row.evidence_note, "evidence_url": row.evidence_url,
+        "reason": row.reason, "status": row.status, "version": row.version,
+        "course_id": row.course_id, "reviewer_id": row.reviewer_id, "reviewed_at": row.reviewed_at,
+        "verification": row.verification, "decided_by": row.decided_by, "decided_at": row.decided_at,
+        "decision_note": row.decision_note, "decision_stage": row.decision_stage,
+        "submitted_at": row.submitted_at, "created_at": row.created_at, "updated_at": row.updated_at,
+    }
+
+
+def catalog_view(course):
+    return {name: getattr(course, name) for name in (
+        "id", "school", "name", "code", "department", "default_term", "active",
+        "evidence_note", "evidence_url", "version",
+    )}
+
+
+def application_for_update(db, application_id, version, *, owner=None):
+    lock_catalog(db)
+    row = db.get(CourseApplication, application_id)
+    if not row or (owner is not None and row.applicant_id != owner):
+        raise HTTPException(404, "申请不存在或不可访问")
+    if row.version != version:
+        raise HTTPException(409, "申请已更新，请刷新后操作")
+    return row
+
+
+def course_for_update(db, course_id, version):
+    lock_catalog(db)
+    course = db.get(Course, course_id)
+    if not course:
+        raise HTTPException(404, "课程不存在")
+    if course.version != version:
+        raise HTTPException(409, "课程已更新，请刷新后操作")
+    return course
+
+
+@router.post("/course-applications", status_code=201)
+def create_application(body: CourseFields, db: Session = Depends(get_db), user: User = Depends(applicant_role)):
+    check_fields(body)
+    row = CourseApplication(applicant_id=user.id, **body.model_dump())
+    db.add(row)
+    db.commit()
+    return application_view(row)
+
+
+@router.get("/course-applications/mine")
+def list_mine(db: Session = Depends(get_db), user: User = Depends(applicant_role)):
+    rows = db.scalars(select(CourseApplication).where(CourseApplication.applicant_id == user.id)
+                      .order_by(CourseApplication.updated_at.desc(), CourseApplication.id.desc()))
+    return {"results": [application_view(row) for row in rows]}
+
+
+@router.get("/course-applications/queue")
+def list_queue(stage: Literal["pending_review", "pending_admin"] = "pending_review",
+               db: Session = Depends(get_db), user: User = Depends(reviewer_role)):
+    if stage == "pending_admin" and "admin" not in user.roles:
+        raise HTTPException(403, "只有管理员可查看待确认队列")
+    rows = db.scalars(select(CourseApplication).where(CourseApplication.status == stage)
+                      .order_by(CourseApplication.submitted_at, CourseApplication.id))
+    return {"results": [application_view(row) | {"candidate": matching_summary(db, row)} for row in rows]}
+
+
+def matching_summary(db, row):
+    course = find_course(db, row)
+    if not course:
+        return None
+    return {"id": course.id, "name": course.name, "school": course.school, "active": course.active}
+
+
+@router.patch("/course-applications/{application_id}")
+def edit_application(application_id: int, body: CourseEdit,
+                     db: Session = Depends(get_db), user: User = Depends(applicant_role)):
+    check_fields(body)
+    row = application_for_update(db, application_id, body.version, owner=user.id)
+    if row.status not in {"draft", "returned"}:
+        raise HTTPException(409, "仅草稿或退回申请可以编辑")
+    for name, value in body.model_dump(exclude={"version"}).items():
+        setattr(row, name, value)
+    row.version += 1
+    row.updated_at = utcnow()
+    db.commit()
+    return application_view(row)
+
+
+@router.post("/course-applications/{application_id}/submit")
+def submit_application(application_id: int, body: Version,
+                       db: Session = Depends(get_db), user: User = Depends(applicant_role)):
+    row = application_for_update(db, application_id, body.version, owner=user.id)
+    if row.status not in {"draft", "returned"}:
+        raise HTTPException(409, "该申请当前不能提交")
+    check_fields(row, complete=True)
+    course = find_course(db, row)
+    if course:
+        raise HTTPException(409, f"已有同范围课程 #{course.id}「{course.name}」；请使用已启用课程或联系管理员恢复")
+    unique_application(db, row, exclude=row.id)
+    before = row.status
+    row.status = "pending_review"
+    row.submitted_at = row.updated_at = utcnow()
+    row.reviewer_id = row.reviewed_at = row.decided_by = row.decided_at = None
+    row.verification = row.decision_note = row.decision_stage = ""
+    row.version += 1
+    audit(db, user, "course_application.submit", "course_application", row.id, before=before, after=row.status)
+    db.commit()
+    return application_view(row)
+
+
+def create_course_row(db, fields):
+    row = Course(school=fields.school, code=fields.code, name=fields.name, department=fields.department,
+                 default_term=fields.default_term, evidence_note=fields.evidence_note, evidence_url=fields.evidence_url)
+    db.add(row)
+    db.flush()
+    return row
+
+
+@router.post("/course-applications/{application_id}/decision")
+def decide(application_id: int, body: Decision, db: Session = Depends(get_db), user: User = Depends(reviewer_role)):
+    row = application_for_update(db, application_id, body.version)
+    before, action = row.status, body.action
+    reason, verification = body.reason.strip(), body.verification.strip()
+    admin = "admin" in user.roles
+    if user.id == row.applicant_id:
+        raise HTTPException(403, "申请人不能审核或确认自己的课程申请")
+    if (action in {"approve", "direct_approve"} or before == "pending_admin") and not admin:
+        raise HTTPException(403, "此步骤需要管理员权限")
+    allowed = {"pending_review": {"verify", "return", "reject", "direct_approve"},
+               "pending_admin": {"approve", "return", "reject"}}
+    if action not in allowed.get(before, set()):
+        raise HTTPException(409, "申请状态不允许执行此操作")
+    if (action in {"return", "reject", "direct_approve"} and len(reason) < 2
+            or action in {"verify", "direct_approve"} and len(verification) < 2):
+        raise HTTPException(422, "请填写处理理由或课程核实依据")
+    if privacy_warnings(reason + " " + verification):
+        raise HTTPException(422, "请移除处理意见中的私人联系方式")
+    if body.existing_course_id and action not in {"approve", "direct_approve"}:
+        raise HTTPException(422, "仅在最终确认时可以关联已有课程")
+
+    now = utcnow()
+    stage = "confirm" if before == "pending_admin" or action == "direct_approve" else "review"
+    if before == "pending_review":
+        row.reviewer_id, row.reviewed_at = user.id, now
+    else:
+        row.decided_by, row.decided_at = user.id, now
+    if action in {"verify", "direct_approve"}:
+        row.verification = verification
+    if action == "verify":
+        row.status = "pending_admin"
+    elif action in {"return", "reject"}:
+        row.status = "returned" if action == "return" else "rejected"
+    else:
+        check_fields(row, complete=True)
+        if body.existing_course_id:
+            course = db.get(Course, body.existing_course_id)
+            if not course or not course.active or not duplicate(course, row):
+                raise HTTPException(409, "只能关联学校及课程范围匹配的启用课程")
+        else:
+            existing = find_course(db, row)
+            if existing:
+                raise HTTPException(409, f"已存在相同范围的课程 #{existing.id}，请核实并关联，或先恢复停用课程")
+            course = create_course_row(db, row)
+            audit(db, user, "course.create", "course", course.id, application_id=row.id, new=catalog_view(course))
+        row.status, row.course_id = "approved", course.id
+        row.decided_by, row.decided_at = user.id, now
+    row.decision_note, row.decision_stage = reason, stage
+    row.version += 1
+    row.updated_at = now
+    audit(db, user, f"course_application.{action}", "course_application", row.id,
+          before=before, after=row.status, reason=reason, verification=verification, course_id=row.course_id)
+    db.commit()
+    return application_view(row)
+
+
+def catalog_rows(db: Session, school: str, query: str, status: str):
+    experiences = select(func.count(Experience.id)).where(Experience.course_id == Course.id).scalar_subquery()
+    sources = select(func.count(SourceRecord.id)).where(SourceRecord.course_id == Course.id).scalar_subquery()
+    stmt = select(Course, experiences, sources).order_by(Course.school, Course.name, Course.id)
+    if status != "all":
+        stmt = stmt.where(Course.active.is_(status == "active"))
+    return [
+        catalog_view(course) | {"experience_count": exp_count, "source_count": source_count}
+        for course, exp_count, source_count in db.execute(stmt)
+        if key(school) in key(course.school) and (key(query) in key(course.name) or key(query) in key(course.code))
+    ]
+
+
+@router.get("/admin/courses")
+def list_catalog(school: str = Query("", max_length=160), q: str = Query("", max_length=160),
+                 status: Literal["all", "active", "inactive"] = "all",
+                 db: Session = Depends(get_db), user: User = Depends(admin_role)):
+    return {"results": catalog_rows(db, school, q, status)}
+
+
+@router.post("/admin/courses", status_code=201)
+def register_course(body: CourseFields, db: Session = Depends(get_db), user: User = Depends(admin_role)):
+    check_fields(body, complete=True)
+    lock_catalog(db)
+    if len(body.reason) < 2:
+        raise HTTPException(422, "请填写直接登记的理由")
+    unique_application(db, body, applicant_id=user.id)
+    existing = find_course(db, body)
+    if existing:
+        raise HTTPException(409, f"课程重复，请核查课程 #{existing.id} 或恢复停用课程")
+    row = create_course_row(db, body)
+    audit(db, user, "course.create", "course", row.id, new=catalog_view(row), reason=body.reason)
+    db.commit()
+    return catalog_view(row)
+
+
+@router.patch("/admin/courses/{course_id}")
+def edit_course(course_id: int, body: CourseEdit, db: Session = Depends(get_db), user: User = Depends(admin_role)):
+    check_fields(body, complete=True, require_evidence=False)
+    if len(body.reason) < 2:
+        raise HTTPException(422, "请说明变更理由")
+    row = course_for_update(db, course_id, body.version)
+    linked = any(db.scalar(select(model.id).where(model.course_id == row.id).limit(1))
+                 for model in (Experience, SourceRecord, CourseApplication))
+    if linked and (row.school != body.school or key(row.code) != key(body.code)):
+        raise HTTPException(409, "课程已有历史关联，不能直接更改学校或课程编号")
+    existing = find_course(db, body, exclude=row.id)
+    if existing:
+        raise HTTPException(409, f"课程信息与现有课程 #{existing.id} 重复")
+    if body.name != row.name:
+        db.execute(update(SourceRecord).where(SourceRecord.course_id == row.id, SourceRecord.school == row.school)
+                   .values(course_name=body.name, updated_at=SourceRecord.updated_at))
+    previous = catalog_view(row)
+    for name, value in body.model_dump(exclude={"version", "reason"}).items():
+        setattr(row, name, value)
+    row.version += 1
+    audit(db, user, "course.edit", "course", row.id, previous=previous, new=catalog_view(row), reason=body.reason)
+    db.commit()
+    return catalog_view(row)
+
+
+@router.patch("/admin/courses/{course_id}/visibility")
+def toggle_course(course_id: int, body: CourseToggle, db: Session = Depends(get_db), user: User = Depends(admin_role)):
+    reason = body.reason.strip()
+    if len(reason) < 2 or privacy_warnings(reason):
+        raise HTTPException(422, "请填写启用或停用理由，且不要包含私人联系方式")
+    row = course_for_update(db, course_id, body.version)
+    if row.active == body.active:
+        return catalog_view(row)
+    if body.active and find_course(db, row, exclude=row.id):
+        raise HTTPException(409, "目录中存在重复课程，请核查后再恢复")
+    previous = row.active
+    row.active = body.active
+    row.version += 1
+    audit(db, user, "course.visibility", "course", row.id, previous=previous, new=row.active, reason=reason)
+    db.commit()
+    return catalog_view(row)
+

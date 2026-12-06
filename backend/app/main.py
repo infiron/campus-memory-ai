@@ -1,7 +1,6 @@
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from urllib.parse import urlsplit
 from uuid import uuid4
 import re
 from typing import Literal
@@ -15,6 +14,7 @@ from sqlalchemy import String, cast, select, func, update
 from sqlalchemy.orm import Session, joinedload
 
 from .config import settings
+from .course_management import router as course_router, initialize_catalog_lock, lock_catalog
 from .database import Base, engine, get_db, SessionLocal, ensure_schema_compatibility
 from .models import (User, Course, Experience, SourceRecord, AnswerRecord, EvidenceLink,
                      ReviewLog, Feedback, OperationLog, SystemSetting, utcnow)
@@ -22,6 +22,7 @@ from .security import get_current_user, require_roles, issue_token, verify_passw
 from .seed import seed_database
 from .services.ai import extract_experience, answer_from_evidence, evidence_excerpt, rule_based_extract
 from .services.feedback import needs_resolution, resolution_records
+from .services.input_policy import privacy_warnings as _privacy_warnings, validate_source_url as _validate_source_url
 from .services.retrieval import search_sources, retrieve_evidence, source_dict
 from .services.scoring import score_sources, score_source, get_score_config, DEFAULT_WEIGHTS
 from .services.source_policy import ALLOWED_RAG_PERMISSIONS, VISIBLE_PERMISSIONS, public_source_filters
@@ -141,34 +142,8 @@ def _parse_date(value: str | None) -> datetime | None:
     return parsed.astimezone(timezone.utc).replace(tzinfo=None) if parsed.tzinfo else parsed
 
 
-def _validate_source_url(url: str) -> None:
-    try:
-        parts = urlsplit(url)
-        if (parts.scheme in {"http", "https"} and parts.hostname
-                and parts.username is None and parts.password is None
-                and not any(char.isspace() or ord(char) < 32 or char in r"\<>" for char in url)
-                and (parts.port is None or parts.port > 0)):
-            return
-    except ValueError:
-        pass
-    raise HTTPException(status_code=422, detail="请填写完整的 HTTP 或 HTTPS 来源链接，且链接不得包含登录凭据")
-
-
 def _iso(value: datetime | None):
     return value.isoformat() if value else None
-
-
-def _privacy_warnings(text: str | None) -> list[str]:
-    """Conservative first-pass detector; reviewer must still inspect content manually."""
-    value = text or ""
-    warnings = []
-    if re.search(r"[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}", value, re.IGNORECASE):
-        warnings.append("可能包含邮箱地址")
-    if re.search(r"(?<!\d)1[3-9]\d{9}(?!\d)", value):
-        warnings.append("可能包含中国手机号")
-    if re.search(r"(?<!\d)\+\d{1,3}[\s().-]?(?:\d[\s().-]?){7,12}\d(?!\d)", value):
-        warnings.append("可能包含国际电话号码")
-    return warnings
 
 
 async def _extract_draft(text: str, course: str, term: str):
@@ -244,14 +219,16 @@ def create_app() -> FastAPI:
                 raise RuntimeError("生产环境必须设置至少32字符的随机 SECRET_KEY。")
         Base.metadata.create_all(bind=engine)
         ensure_schema_compatibility()
-        if settings.seed_demo_data:
-            with SessionLocal() as db:
+        with SessionLocal() as db:
+            initialize_catalog_lock(db)
+            if settings.seed_demo_data:
                 seed_database(db)
         yield
 
     app = FastAPI(title=settings.app_name, version="0.1.0", description="基于校园课程经验的可追溯知识传承原型", lifespan=lifespan)
     origins = [origin.strip() for origin in settings.cors_origins.split(",") if origin.strip()]
     app.add_middleware(CORSMiddleware, allow_origins=origins, allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
+    app.include_router(course_router)
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
     @app.get("/", include_in_schema=False)
@@ -292,8 +269,9 @@ def create_app() -> FastAPI:
 
     @app.get("/api/dashboard")
     def dashboard(db: Session = Depends(get_db)):
-        published = db.scalar(select(func.count(Experience.id)).where(Experience.status == "published")) or 0
-        review = db.scalar(select(func.count(Experience.id)).where(Experience.status == "pending_review")) or 0
+        active_course = Experience.course.has(Course.active.is_(True))
+        published = db.scalar(select(func.count(Experience.id)).where(Experience.status == "published", active_course)) or 0
+        review = db.scalar(select(func.count(Experience.id)).where(Experience.status == "pending_review", active_course)) or 0
         sources = db.scalar(select(func.count(SourceRecord.id)).where(
             *public_source_filters(include_link_only=False)
         )) or 0
@@ -326,6 +304,7 @@ def create_app() -> FastAPI:
 
     @app.post("/api/experiences")
     async def create_experience(body: ExperienceCreate, db: Session = Depends(get_db), user: User = Depends(require_roles("contributor"))):
+        lock_catalog(db)
         course = db.get(Course, body.course_id)
         if not course or not course.active:
             raise HTTPException(status_code=404, detail="课程不存在或未启用")
@@ -418,6 +397,7 @@ def create_app() -> FastAPI:
 
     @app.post("/api/experiences/{experience_id}/confirm")
     def confirm_experience(experience_id: int, body: ConfirmExperience, db: Session = Depends(get_db), user: User = Depends(require_roles("contributor"))):
+        lock_catalog(db)
         exp = db.scalar(select(Experience).options(joinedload(Experience.course), joinedload(Experience.submitter)).where(Experience.id == experience_id))
         if not exp:
             raise HTTPException(status_code=404, detail="经验记录不存在")
@@ -425,6 +405,8 @@ def create_app() -> FastAPI:
             raise HTTPException(status_code=403, detail="只能确认自己的记录")
         if exp.status not in {"draft", "returned"}:
             raise HTTPException(status_code=409, detail="当前状态不能重新送审")
+        if not exp.course or not exp.course.active:
+            raise HTTPException(status_code=409, detail="课程已停用，无法送审")
         if not body.confirm:
             raise HTTPException(status_code=400, detail="需确认AI整理结果后再送审")
         raw_text = body.raw_text.strip() if body.raw_text is not None else exp.raw_text
@@ -449,6 +431,7 @@ def create_app() -> FastAPI:
 
     @app.post("/api/experiences/{experience_id}/review")
     def review_experience(experience_id: int, body: ReviewAction, db: Session = Depends(get_db), user: User = Depends(require_roles("reviewer", "admin"))):
+        lock_catalog(db)
         exp = db.scalar(select(Experience).options(joinedload(Experience.course), joinedload(Experience.submitter), joinedload(Experience.source)).where(Experience.id == experience_id))
         if not exp:
             raise HTTPException(status_code=404, detail="经验记录不存在")
@@ -460,6 +443,8 @@ def create_app() -> FastAPI:
             raise HTTPException(status_code=409, detail="只有待审核记录可以执行该动作")
         if body.action == "unpublish" and exp.status != "published":
             raise HTTPException(status_code=409, detail="只有已发布记录可以下架")
+        if body.action == "approve" and (not exp.course or not exp.course.active):
+            raise HTTPException(status_code=409, detail="课程已停用，无法发布经验")
         expected = "published" if body.action == "unpublish" else "pending_review"
         next_status = {"approve": "published", "return": "returned", "reject": "rejected", "unpublish": "withdrawn"}[body.action]
         # Claim the status transition before writing its source or audit entries.
@@ -509,6 +494,7 @@ def create_app() -> FastAPI:
 
     @app.post("/api/sources")
     def register_source(body: SourceCreate, db: Session = Depends(get_db), user: User = Depends(require_roles("admin"))):
+        lock_catalog(db)
         _validate_source_url(body.url)
         course = db.get(Course, body.course_id) if body.course_id is not None else None
         if body.course_id is not None and (not course or not course.active):
@@ -664,13 +650,16 @@ def create_app() -> FastAPI:
             if not course or not course.active:
                 raise HTTPException(status_code=404, detail="课程不存在或未启用")
         else:
-            active_courses = db.execute(select(Course.id, Course.name).where(Course.active.is_(True)))
+            courses = db.execute(select(Course.id, Course.name, Course.active))
             question_folded = question.casefold()
-            matches = [(course_id, name) for course_id, name in active_courses if name and name.casefold() in question_folded]
-            if len(matches) > 1:
+            mentions = [(item.id, item.active) for item in courses if item.name and item.name.casefold() in question_folded]
+            active_matches = [id_ for id_, active in mentions if active]
+            if len(active_matches) > 1:
                 raise HTTPException(status_code=422, detail="问题匹配多门课程，请先选择课程及学校")
-            if matches:
-                course_id = matches[0][0]
+            if active_matches:
+                course_id = active_matches[0]
+            elif mentions:
+                raise HTTPException(status_code=404, detail="问题所指的课程已停用")
 
         term = (body.term or "").strip() or None
         if term is None:
@@ -886,7 +875,7 @@ def create_app() -> FastAPI:
     @app.get("/api/admin/logs")
     def list_operation_logs(
         limit: int = Query(100, ge=1, le=500),
-        target_type: Literal["experience", "source", "feedback", "user", "system_setting"] | None = None,
+        target_type: Literal["experience", "source", "feedback", "user", "system_setting", "course", "course_application"] | None = None,
         target_id: str | None = Query(None, max_length=80),
         operation_id: int | None = Query(None, ge=1, le=2**63 - 1),
         db: Session = Depends(get_db), user: User = Depends(require_roles("admin")),

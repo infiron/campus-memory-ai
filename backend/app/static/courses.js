@@ -1,0 +1,215 @@
+const courseStatuses = {draft:"草稿",pending_review:"待审核",returned:"退回修改",pending_admin:"待管理员确认",approved:"已通过",rejected:"已拒绝"};
+function mayApplyForCourse() { return roleHas("contributor", "reviewer", "admin"); }
+function coursePanel(host, title, html, first = false) {
+  const panel = document.createElement("section");
+  panel.className = "card card-pad";
+  panel.style.margin = "12px 0";
+  panel.innerHTML = `<h2 class="card-title">${title}</h2>${html}`;
+  const heading = first && host.querySelector(".page-heading");
+  if (heading) heading.after(panel);
+  else host.append(panel);
+  return panel;
+}
+function courseFormFields(item = {}, admin = false) {
+  const fields = [["school","所属学校",160],["name","课程名称",160],["code","课程编号（选填）",40],
+    ["department","开课学院（选填）",160],["default_term","默认学期（如 2026秋）",80],["evidence_url","验证链接（选填）",2000]];
+  return `<div class="form-grid">${fields.map(([key,label,max]) => `<label class="field"><span class="field-label">${label}</span>
+    <input class="input" name="${key}" type="${key === "evidence_url" ? "url" : "text"}" maxlength="${max}" value="${esc(item[key] || "")}"></label>`).join("")}
+    <label class="field span-2"><span class="field-label">验证说明</span><textarea class="textarea small" name="evidence_note" maxlength="2000" placeholder="填写可核查的课程大纲或课表出处，请勿包含私人联系方式。">${esc(item.evidence_note || "")}</textarea></label>
+    <label class="field span-2"><span class="field-label">${admin ? "登记或修改理由" : "申请原因（选填）"}</span><input class="input" name="reason" maxlength="2000" value="${esc(admin ? "" : item.reason || "")}"></label></div>`;
+}
+const courseFormMessage = '<p class="small" role="status" data-course-error></p>';
+function courseValues(form) { return Object.fromEntries(new FormData(form)); }
+function bindCourseForm(form, task) {
+  form.addEventListener("submit", async event => {
+    event.preventDefault();
+    const buttons = [...form.querySelectorAll("button")];
+    const error = form.querySelector("[data-course-error]");
+    for (const button of buttons) button.disabled = true;
+    error.textContent = "";
+    try { await task(event.submitter?.value); }
+    catch (failure) { error.textContent = failure.message; }
+    finally { for (const button of buttons) button.disabled = false; }
+  });
+}
+function openCourseApplication(panel, item = null, refresh = null) {
+  panel.classList.remove("hidden");
+  panel.innerHTML = `<h3 class="card-title">${item ? "编辑 " + esc(item.application_code) : "申请新增课程"}</h3>
+    <p class="card-subtitle">送审时需要学校、课程名及可核查的课程说明或链接。</p>
+    <form>${courseFormFields(item || {})}${courseFormMessage}<div class="form-footer">
+    <button class="btn btn-ghost" value="draft">保存草稿</button><button class="btn btn-primary" value="submit">保存并提交审核</button></div></form>`;
+  const form = panel.querySelector("form");
+  bindCourseForm(form, async action => {
+    const body = courseValues(form);
+    item = item ? await api(`/course-applications/${item.id}`, {method:"PATCH",body:{...body,version:item.version}})
+      : await api("/course-applications", {method:"POST",body});
+    if (action === "submit") item = await api(`/course-applications/${item.id}/submit`, {method:"POST",body:{version:item.version}});
+    toast(`${item.application_code} ${action === "submit" ? "已提交审核" : "已保存"}。`);
+    if (!panel.isConnected) return;
+    if (refresh) await refresh();
+    else if (action === "submit") navigate("mine");
+  });
+  panel.scrollIntoView({block:"nearest"});
+}
+function mountCourseApplicationEntry(host) {
+  if (!mayApplyForCourse()) return;
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "btn btn-ghost btn-inline";
+  button.textContent = "找不到课程？申请新增课程";
+  const field = host.querySelector('#submit-form select[name="course_id"]')?.parentElement;
+  (field || host).append(button);
+  const panel = coursePanel(host, "课程申请", "");
+  panel.classList.add("hidden");
+  button.onclick = () => panel.classList.contains("hidden") ? openCourseApplication(panel) : panel.scrollIntoView({block:"nearest"});
+}
+function courseProgress(item) {
+  const stages = ["提交申请","课程审核","确认启用"];
+  const blocked = ["returned","rejected"].includes(item.status);
+  const index = blocked ? (item.decision_stage === "confirm" ? 2 : 1)
+    : (({draft:0,pending_review:1,pending_admin:2,approved:3})[item.status] ?? -1);
+  return `<div class="pill-list" aria-label="课程申请进度">${stages.map((stage,i) =>
+    tag(stage + " · " + (i < index ? "已完成" : i === index ? (blocked ? courseStatuses[item.status] : "当前") : "待处理"),
+        i < index ? "green" : i === index ? "amber" : "gray")).join("")}</div>`;
+}
+function courseApplicationDetails(item, showEvidence = false) {
+  return `<div class="result-top"><div><h3 class="result-title">${esc(item.name || "未命名课程")}</h3>
+    <div class="result-meta">${esc(item.application_code)} · ${esc(item.school || "学校未注明")} · ${esc(item.code || "编号未注明")} · ${prettyDate(item.updated_at)}</div>
+    </div>${tag(courseStatuses[item.status] || "未知状态，请联系管理员", item.status === "approved" ? "green" : "gray")}</div>
+    ${courseProgress(item)}
+    <p class="small muted">${esc(item.department || "学院未注明")} · ${esc(item.default_term || "学期未注明")}</p>
+    ${showEvidence ? `<p class="result-excerpt">${esc(item.evidence_note || "无文字说明")}${item.reason ? " · 申请说明 " + esc(item.reason) : ""}</p>
+      ${item.evidence_url ? `<a class="btn btn-ghost btn-inline" href="${esc(item.evidence_url)}" target="_blank" rel="noopener noreferrer">查看验证链接</a>` : ""}` : ""}
+    ${item.verification ? `<p class="small muted">核实依据 ${esc(item.verification)} · ${prettyDate(item.reviewed_at)}</p>` : ""}
+    ${item.decision_note ? `<p class="policy-callout">处理意见 ${esc(item.decision_note)}</p>` : ""}
+    ${item.course_id ? `<p>正式课程 #${item.course_id}</p>` : ""}`;
+}
+function mountMyCourseApplications(host) {
+  if (!mayApplyForCourse()) return;
+  const panel = coursePanel(host,"我的课程申请",`<div class="heading-actions"><button type="button" class="btn btn-ghost" data-new-course>申请新增课程</button></div>
+    <div class="card card-pad hidden" data-editor></div><div role="status" data-results></div>`);
+  const editor = panel.querySelector("[data-editor]"), list = panel.querySelector("[data-results]");
+  async function load() {
+    list.textContent = "正在读取课程申请…";
+    try {
+      const {results} = await api("/course-applications/mine");
+      if (!panel.isConnected) return;
+      editor.classList.add("hidden");
+      list.innerHTML = results.length ? results.map(item => `<article class="result-item">${courseApplicationDetails(item)}
+        ${["draft","returned"].includes(item.status) ? `<button type="button" class="btn btn-ghost" data-edit="${item.id}">继续填写申请</button>` : ""}</article>`).join("")
+        : emptyState("暂无课程申请","目录缺少课程时，可提交核实申请。");
+      for (const button of list.querySelectorAll("[data-edit]")) {
+        button.onclick = () => openCourseApplication(editor, results.find(item => item.id === Number(button.dataset.edit)), load);
+      }
+    } catch (error) { list.textContent = error.message; }
+  }
+  panel.querySelector("[data-new-course]").onclick = () => openCourseApplication(editor, null, load);
+  load();
+}
+
+async function loadCourseReview(panel, stage) {
+  const admin = roleHas("admin"), confirming = stage === "pending_admin";
+  panel.textContent = "正在读取课程申请…";
+  try {
+    const {results} = await api(`/course-applications/queue?stage=${stage}`);
+    if (!panel.isConnected) return;
+    panel.innerHTML = results.length ? results.map(item => {
+      const course = item.candidate;
+      const button = (text,value,style="ghost") => `<button class="btn btn-${style}" name="action" value="${value}">${text}</button>`;
+      return `<article class="result-item">${courseApplicationDetails(item,true)}
+        ${course ? `<p class="notice warning">已有课程 #${course.id} · ${esc(course.name)} · ${course.active ? "启用" : "停用"}</p>` : ""}
+        ${item.applicant_id !== state.user?.id ? `<form data-course-decision="${item.id}" style="margin-top:12px">
+          ${confirming ? "" : '<label class="field"><span class="field-label">核实依据</span><textarea name="verification" class="textarea small" maxlength="2000"></textarea></label>'}
+          <label class="field"><span class="field-label">处理理由（退回、拒绝和直接确认时必填）</span><input class="input" name="reason" maxlength="2000"></label>
+          ${course?.active && admin ? `<label class="checkline"><input type="checkbox" name="existing_course_id" value="${course.id}">关联已有课程 #${course.id}</label>` : ""}
+          ${courseFormMessage}<div class="form-footer">
+          ${confirming ? "" : button("核实通过","verify","primary")}
+          ${admin && (!course || course.active) ? button(confirming ? "确认启用" : "直接核实并确认", confirming ? "approve" : "direct_approve","primary") : ""}
+          ${button("退回修改","return")}${button("拒绝","reject")}</div></form>` : '<p class="small muted">本人申请由其他有权限的人员处理。</p>'}</article>`;
+    }).join("") : emptyState("暂无待处理的课程申请","新申请会显示在对应的审核阶段。");
+    for (const form of panel.querySelectorAll("[data-course-decision]")) {
+      const item = results.find(row => row.id === Number(form.dataset.courseDecision));
+      bindCourseForm(form, async action => {
+        if (!action || (["approve","direct_approve"].includes(action) && !confirm("确认将这门课程加入启用目录？"))) return;
+        const body = courseValues(form);
+        if (body.existing_course_id) body.existing_course_id = Number(body.existing_course_id);
+        await api(`/course-applications/${item.id}/decision`, {method:"POST",body:{...body,action,version:item.version}});
+        toast("课程申请处理已保存。");
+        if (panel.isConnected) await loadCourseReview(panel, stage);
+      });
+    }
+  } catch(error) { if (panel.isConnected) panel.textContent = error.message; }
+}
+function mountCourseReview(host) {
+  const panel = coursePanel(host,"课程申请审核",'<button type="button" class="btn btn-ghost" data-show-course-review>查看待审核课程</button><div data-review-output></div>');
+  panel.querySelector("[data-show-course-review]").onclick = () => loadCourseReview(panel.querySelector("[data-review-output]"), "pending_review");
+}
+
+function mountCourseCatalog(host) {
+  const panel = coursePanel(host, "课程管理", `<div class="heading-actions">
+    <button type="button" class="btn btn-ghost" data-catalog-tab aria-pressed="true">正式课程目录</button>
+    <button type="button" class="btn btn-ghost" data-confirm-tab aria-pressed="false">待确认课程申请</button></div>
+    <div data-catalog><form class="form-grid" data-filter>
+      <label class="field"><span class="field-label">学校</span><input class="input" name="school" maxlength="160"></label>
+      <label class="field"><span class="field-label">课程名称或编号</span><input class="input" name="q" maxlength="160"></label>
+      <label class="field"><span class="field-label">状态</span><select class="select" name="status"><option value="all">全部状态</option><option value="active">启用</option><option value="inactive">停用</option></select></label>
+      <div class="heading-actions"><button class="btn btn-primary">查找课程</button><button type="button" class="btn btn-ghost" data-direct-course>直接登记课程</button></div></form>
+    <div class="card card-pad hidden" data-editor></div><div role="status" data-results></div></div><div class="hidden" data-confirmations></div>`, true);
+  const find = selector => panel.querySelector(selector);
+  const filters = find("[data-filter]"), editor = find("[data-editor]"), display = find("[data-results]");
+  const confirmTab = find("[data-confirm-tab]"), catalogTab = find("[data-catalog-tab]");
+  let request = 0;
+
+  function edit(item, toggle = false) {
+    const title = toggle ? (item.active ? "停用课程" : "启用课程") : item ? "修改课程" : "直接登记课程";
+    editor.classList.remove("hidden");
+    editor.innerHTML = `<h3 class="card-title">${title}${item ? " · " + esc(item.name) : ""}</h3><form>
+      ${toggle ? '<label class="field"><span class="field-label">处理理由</span><input class="input" name="reason" required minlength="2" maxlength="2000"></label>' : courseFormFields(item||{},true)}
+      ${courseFormMessage}<div class="form-footer"><button class="btn btn-primary">${toggle ? "确认" + title : "确认保存"}</button></div></form>`;
+    const form = editor.querySelector("form");
+    bindCourseForm(form, async () => {
+      if (!confirm(toggle && item.active ? "停用后，关联资料暂时退出公开入口。确认停用？" : "请确认已核对课程资料和本次操作。")) return;
+      const body = courseValues(form);
+      if (item) body.version = item.version;
+      if (toggle) body.active = !item.active;
+      const path = item ? `/admin/courses/${item.id}${toggle ? "/visibility" : ""}` : "/admin/courses";
+      await api(path, {method:item ? "PATCH" : "POST",body});
+      editor.classList.add("hidden");
+      toast("课程资料已保存。");
+      await load();
+    });
+    editor.scrollIntoView({block:"nearest"});
+  }
+
+  async function load() {
+    const sequence = ++request;
+    display.textContent = "正在读取课程目录…";
+    try {
+      const {results} = await api(`/admin/courses?${new URLSearchParams(new FormData(filters))}`);
+      if (!panel.isConnected || sequence !== request) return;
+      display.innerHTML = results.length ? results.map(item => `<article class="result-item"><div class="result-top"><div>
+        <h3 class="result-title">${esc(item.name)}</h3><div class="result-meta">#${item.id} · ${esc(item.school)} · ${esc(item.code || "暂无编号")}
+        · ${esc(item.default_term || "学期未注明")} · ${item.experience_count} 条经验 · ${item.source_count} 条来源</div></div>
+        ${tag(item.active ? "启用" : "停用",item.active ? "green" : "gray")}</div><div class="result-actions">
+        <button type="button" class="btn btn-ghost" data-edit-catalog="${item.id}">修改</button>
+        <button type="button" class="btn btn-ghost" data-toggle-catalog="${item.id}">${item.active ? "停用" : "启用"}</button></div></article>`).join("")
+        : emptyState("未找到课程","可修改筛选条件或登记新课程。");
+      for (const button of display.querySelectorAll("[data-edit-catalog],[data-toggle-catalog]")) {
+        const item = results.find(row => row.id === Number(button.dataset.editCatalog || button.dataset.toggleCatalog));
+        button.onclick = () => edit(item, Boolean(button.dataset.toggleCatalog));
+      }
+    } catch (error) { if (sequence === request) display.textContent = error.message; }
+  }
+  filters.onsubmit = e => { e.preventDefault(); load(); };
+  find("[data-direct-course]").onclick = () => edit();
+  function selectTab(confirmation) {
+    find("[data-catalog]").classList.toggle("hidden", confirmation);
+    find("[data-confirmations]").classList.toggle("hidden", !confirmation);
+    confirmTab.setAttribute("aria-pressed", String(confirmation));
+    catalogTab.setAttribute("aria-pressed", String(!confirmation));
+    if (confirmation) loadCourseReview(find("[data-confirmations]"), "pending_admin"); else load();
+  }
+  confirmTab.onclick = () => selectTab(true);
+  catalogTab.onclick = () => selectTab(false);
+  load();
+}

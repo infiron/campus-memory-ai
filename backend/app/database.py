@@ -34,6 +34,15 @@ def ensure_schema_compatibility() -> None:
                 connection.execute(text("ALTER TABLE experiences ADD COLUMN original_raw_text TEXT NOT NULL DEFAULT ''"))
             if "author_visibility" not in experience_columns:
                 connection.execute(text("ALTER TABLE experiences ADD COLUMN author_visibility VARCHAR(40) NOT NULL DEFAULT 'anonymous'"))
+    if "courses" in tables:
+        course_columns = {column["name"] for column in inspect(engine).get_columns("courses")}
+        optional = {"department": "VARCHAR(160) NOT NULL DEFAULT ''",
+                    "evidence_note": "TEXT NOT NULL DEFAULT ''", "evidence_url": "TEXT NOT NULL DEFAULT ''",
+                    "version": "INTEGER NOT NULL DEFAULT 1"}
+        with engine.begin() as connection:
+            for column, definition in optional.items():
+                if column not in course_columns:
+                    connection.execute(text(f"ALTER TABLE courses ADD COLUMN {column} {definition}"))
     if "feedback" in tables:
         feedback_columns = {column["name"] for column in inspect(engine).get_columns("feedback")}
         if "resolution_log_id" not in feedback_columns:
