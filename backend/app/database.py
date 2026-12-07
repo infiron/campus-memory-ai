@@ -43,6 +43,12 @@ def ensure_schema_compatibility() -> None:
                 connection.execute(text("ALTER TABLE experiences ADD COLUMN original_raw_text TEXT NOT NULL DEFAULT ''"))
             if "author_visibility" not in experience_columns:
                 connection.execute(text("ALTER TABLE experiences ADD COLUMN author_visibility VARCHAR(40) NOT NULL DEFAULT 'anonymous'"))
+            if "create_request_id" not in experience_columns:
+                connection.execute(text("ALTER TABLE experiences ADD COLUMN create_request_id VARCHAR(32)"))
+            connection.execute(text(
+                "CREATE UNIQUE INDEX IF NOT EXISTS uq_experiences_submitter_create_request "
+                "ON experiences (submitter_id, create_request_id)"
+            ))
     if "courses" in tables:
         course_columns = {column["name"] for column in inspect(engine).get_columns("courses")}
         optional = {"department": "VARCHAR(160) NOT NULL DEFAULT ''",

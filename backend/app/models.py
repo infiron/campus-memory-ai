@@ -1,5 +1,5 @@
 from datetime import datetime, timezone
-from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, String, Text, JSON, UniqueConstraint
+from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text, JSON, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from .database import Base
 
@@ -69,6 +69,9 @@ class CourseApplication(Base):
 
 class Experience(Base):
     __tablename__ = "experiences"
+    __table_args__ = (Index("uq_experiences_submitter_create_request", "submitter_id", "create_request_id", unique=True),)
+
+    create_request_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     course_id: Mapped[int] = mapped_column(ForeignKey("courses.id"), index=True)
     submitter_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)

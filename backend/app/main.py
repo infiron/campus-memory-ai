@@ -1,11 +1,11 @@
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from uuid import uuid4
+from uuid import UUID, uuid4
 import re
 from typing import Literal
 
-from fastapi import FastAPI, Depends, HTTPException, Query, status
+from fastapi import FastAPI, Depends, Header, HTTPException, Query, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -313,28 +313,49 @@ def create_app() -> FastAPI:
         return {"results": results, "count": len(results), "policy": "仅展示已发布且允许公开的记录；仅可展示链接的来源不参与AI生成与评分。"}
 
     @app.post("/api/experiences")
-    async def create_experience(body: ExperienceCreate, db: Session = Depends(get_db), user: User = Depends(require_roles("contributor"))):
+    async def create_experience(
+        body: ExperienceCreate, request_id: UUID | None = Header(None, alias="Idempotency-Key"),
+        db: Session = Depends(get_db), user: User = Depends(require_roles("contributor")),
+    ):
+        initial_text = body.raw_text.strip()
+        term = body.term.strip()
+        if len(initial_text) < 8 or not term:
+            raise HTTPException(status_code=422, detail="请填写学期及至少 8 个字符的经验原文")
+
+        request_key = request_id.hex if request_id else None
         lock_catalog(db)
+        if request_key:
+            existing = db.scalar(select(Experience).where(
+                Experience.submitter_id == user.id, Experience.create_request_id == request_key,
+            ))
+            if existing:
+                stored_request = (existing.course_id, existing.term, existing.original_raw_text, existing.author_visibility)
+                if stored_request != (body.course_id, term, initial_text, body.author_visibility):
+                    raise HTTPException(status_code=409, detail="此保存请求已关联其他版本，请从我的记录查看原草稿。")
+                return {"experience": _experience_dict(existing), "message": "已找回保存的原文。",
+                        "saved_original_first": True}
+
         course = db.get(Course, body.course_id)
         if not course or not course.active:
             raise HTTPException(status_code=404, detail="课程不存在或未启用")
-        initial_text = body.raw_text.strip()
-        if len(initial_text) < 8 or not body.term.strip():
-            raise HTTPException(status_code=422, detail="请填写学期及至少 8 个字符的经验原文")
-        exp = Experience(course_id=course.id, submitter_id=user.id, term=body.term.strip(), raw_text=initial_text,
+        exp = Experience(course_id=course.id, submitter_id=user.id, term=term, raw_text=initial_text,
                          original_raw_text=initial_text, author_visibility=body.author_visibility,
-                         difficulty="未提及", assignments="未提及", assessment="未提及", advice="未提及", status="draft", confirmed=False)
-        db.add(exp); db.commit(); db.refresh(exp)
-        # The original text has already been durably saved. Model failure cannot erase it.
-        fields, mode = await _extract_draft(exp.raw_text, course.name, exp.term)
-        exp.difficulty = fields["difficulty"]
-        exp.assignments = fields["assignments"]
-        exp.assessment = fields["assessment"]
-        exp.advice = fields["advice"]
-        exp.ai_mode = mode
-        exp.ai_processed_at = utcnow()
-        db.commit(); db.refresh(exp)
-        return {"experience": _experience_dict(exp), "message": "原文已保存。请核对AI整理字段，确认后再送审核。", "saved_original_first": True}
+                         create_request_id=request_key, difficulty="未提及", assignments="未提及",
+                         assessment="未提及", advice="未提及", status="draft", confirmed=False)
+        db.add(exp)
+        db.commit()
+
+        # The original is committed independently. A replay can expose the draft while extraction runs.
+        saved_at = exp.updated_at
+        fields, mode = await _extract_draft(initial_text, course.name, term)
+        db.execute(update(Experience).where(
+            Experience.id == exp.id, Experience.status == "draft",
+            Experience.updated_at == saved_at, Experience.ai_processed_at.is_(None),
+        ).values(**fields, ai_mode=mode, ai_processed_at=utcnow()).execution_options(synchronize_session=False))
+        db.commit()
+        db.refresh(exp)
+        return {"experience": _experience_dict(exp), "message": "原文已保存。请核对整理字段，确认后再送审核。",
+                "saved_original_first": True}
 
     @app.get("/api/experiences/mine")
     def my_experiences(db: Session = Depends(get_db), user: User = Depends(require_roles("contributor"))):

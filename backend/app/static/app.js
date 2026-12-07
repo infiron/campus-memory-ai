@@ -59,7 +59,12 @@ async function api(path, options={}) {
   }
   let data = {};
   try { data = await response.json(); } catch (_) { data = {}; }
-  if (!response.ok) throw new Error(data.detail || data.message || `接口 ${url} 返回 HTTP ${response.status}`);
+  if (!response.ok) {
+    const error = new Error(typeof data.detail === "string" ? data.detail :
+      data.message || `接口 ${url} 返回 HTTP ${response.status}`);
+    error.status = response.status;
+    throw error;
+  }
   return data;
 }
 function setUser(user, token) {
@@ -199,6 +204,14 @@ function applyPageSectionSurfaces(host) {
 }
 
 function navigate(page) {
+  if (state.page === "submit") {
+    leaveExperienceEditor(() => goToPage(page));
+    return;
+  }
+  goToPage(page);
+}
+
+function goToPage(page) {
   // A citation report is a one-time hand-off. Keep it while opening Feedback,
   // but discard it if the user leaves Feedback without submitting or clearing it.
   if (state.page === "feedback" && page !== "feedback") state.feedbackDraft = null;
@@ -402,7 +415,7 @@ function feedbackPrefillNotice(draft) {
 }
 
 function experienceEditor(exp) {
-  return `<div id="draft-editor" class="card card-pad" style="margin-top:18px"><div class="section-title-row"><div><h2>AI 整理草稿 · #EXP-${exp.id}</h2><p>原文单独保存；下面字段可以编辑。没有在原文中提到的信息不要补猜。</p></div>${statusTag(exp.status)}</div><div class="notice success" style="margin-bottom:15px"><span class="notice-icon">✓</span><div>原文已先行保存。抽取模式：${esc(exp.ai_mode === "configured-model" ? "已配置模型" : exp.ai_mode === "演示数据" ? "演示数据" : "规则回退")}。确认前不会公开。</div></div>${exp.privacy_warnings?.length?`<div class="notice warning" style="margin-bottom:15px"><span class="notice-icon">!</span><div>隐私检查提示：${esc(exp.privacy_warnings.join("、"))}。请先在上方“继续编辑经验”中修订文本；首次提交快照会保留，检测到风险的内容无法发布。</div></div>`:""}<div class="policy-callout" style="margin-bottom:14px"><strong>当前文本（只读于此处；可从“我的记录”进入修订）</strong><br>${esc(exp.raw_text)}</div><form id="draft-edit-form"><div class="form-grid"><div class="field"><label class="field-label">学习难点</label><textarea class="textarea small" name="difficulty">${esc(exp.difficulty)}</textarea></div><div class="field"><label class="field-label">作业情况</label><textarea class="textarea small" name="assignments">${esc(exp.assignments)}</textarea></div><div class="field"><label class="field-label">考核信息</label><textarea class="textarea small" name="assessment">${esc(exp.assessment)}</textarea></div><div class="field"><label class="field-label">备考建议</label><textarea class="textarea small" name="advice">${esc(exp.advice)}</textarea></div></div><div class="form-footer"><button class="btn btn-ghost" type="button" id="save-draft">保存字段</button><button class="btn btn-primary" type="submit">我已核对，提交审核　→</button></div></form></div>`;
+  return `<div id="draft-editor" class="card card-pad" style="margin-top:18px"><div class="section-title-row"><div><h2>AI 整理草稿 · #EXP-${exp.id}</h2><p>原文单独保存；下面字段可以编辑。没有在原文中提到的信息不要补猜。</p></div>${statusTag(exp.status)}</div><div class="notice success" style="margin-bottom:15px"><span class="notice-icon">✓</span><div>原文已先行保存。${exp.ai_processed_at || exp.demo_data ? `抽取模式：${esc(exp.ai_mode === "configured-model" ? "已配置模型" : exp.demo_data ? "演示数据" : "规则回退")}。` : "整理结果尚未保存，可核对原文并填写字段。"}确认前不会公开。</div></div>${exp.privacy_warnings?.length?`<div class="notice warning" style="margin-bottom:15px"><span class="notice-icon">!</span><div>隐私检查提示：${esc(exp.privacy_warnings.join("、"))}。请先在上方“继续编辑经验”中修订文本；首次提交快照会保留，检测到风险的内容无法发布。</div></div>`:""}<div class="policy-callout" style="margin-bottom:14px"><strong>当前文本（只读于此处；可从“我的记录”进入修订）</strong><br>${esc(exp.raw_text)}</div><form id="draft-edit-form"><div class="form-grid"><div class="field"><label class="field-label">学习难点</label><textarea class="textarea small" name="difficulty">${esc(exp.difficulty)}</textarea></div><div class="field"><label class="field-label">作业情况</label><textarea class="textarea small" name="assignments">${esc(exp.assignments)}</textarea></div><div class="field"><label class="field-label">考核信息</label><textarea class="textarea small" name="assessment">${esc(exp.assessment)}</textarea></div><div class="field"><label class="field-label">备考建议</label><textarea class="textarea small" name="advice">${esc(exp.advice)}</textarea></div></div><div class="form-footer"><p class="small" data-draft-status role="status"></p><button class="btn btn-ghost" type="button" id="save-draft">保存字段</button><button class="btn btn-primary" type="submit">我已核对，提交审核　→</button></div></form></div>`;
 }
 async function renderSubmit(host) {
   if (!roleHas("contributor")) {
@@ -410,35 +423,8 @@ async function renderSubmit(host) {
     $("submit-login").addEventListener("click",()=>openLogin("contributor_demo")); return;
   }
   const edit = state.draft;
-  host.innerHTML = pageHeading("CONTRIBUTE EXPERIENCE", edit ? "继续编辑经验" : "提交一条课程经验", titles.submit[1]) + `<div class="grid grid-2"><div class="card card-pad"><div class="section-title-row"><h2>经验原文</h2>${tag("原文保留", "green")}</div><form id="submit-form"><div class="field"><label class="field-label">课程</label><select class="select" name="course_id" required>${state.courses.filter(c=>c.name).map(c=>`<option value="${c.id}" ${edit && String(edit.course_id)===String(c.id)?"selected":""}>${esc(c.name)} · ${esc(c.school)}</option>`).join("")}</select></div><div class="field" style="margin-top:13px"><label class="field-label">经历学期</label><input class="input" name="term" required placeholder="例如：2026春" value="${esc(edit?.term || "")}" ${edit?"readonly":""}></div><div class="field" style="margin-top:13px"><label class="field-label">${edit?"当前文本修订（至少8字）":"经验原文（至少8字）"}</label><textarea class="textarea" name="raw_text" required minlength="8" placeholder="写下你对课程难点、作业、考核与复习的实际体验。不要填写未经确认的具体考试安排。">${esc(edit?.raw_text || "")}</textarea><div class="field-hint">${edit?"修订后重新运行AI整理；首次提交快照单独保留，不会被覆盖。公开前会检查可能的邮箱和手机号。":"原文会先保存，再尝试AI抽取。如果模型不可用，原文仍会保留。请勿提交个人联系方式。"}</div></div>${!edit?`<div class="field" style="margin-top:13px"><label class="field-label">公开署名方式</label><select class="select" name="author_visibility"><option value="anonymous" selected>匿名展示（默认）</option><option value="display_name">显示账户昵称</option></select></div>`:""}<div class="form-footer"><button class="btn btn-primary" type="submit">${edit?"保存修订文本并重新整理":"保存原文并整理　→"}</button></div></form></div><div><div class="card card-pad"><div class="section-title-row"><h2>提交前须知</h2>${tag("P0", "blue")}</div><div class="status-list"><div class="status-row"><span class="status-dot"></span><div><strong>原文与AI字段分开保存</strong><p>模型整理的是草稿，不覆盖你的真实表达。</p></div></div><div class="status-row"><span class="status-dot"></span><div><strong>本人确认后才进入审核</strong><p>你可以修改抽取结果；未确认内容不会公开。</p></div></div><div class="status-row"><span class="status-dot"></span><div><strong>发布由审核员决定</strong><p>审核通过后才进入公开搜索与问答。</p></div></div></div></div><div class="notice warning" style="margin-top:14px"><span class="notice-icon">!</span><div>请勿提交私人群聊、未经授权的个人笔记、敏感个人信息或未经证实的指控。演示内容需明确标注。</div></div></div></div>${edit?experienceEditor(edit):`<div id="editor-mount"></div>`}`;
-  const form = $("submit-form");
-  form.addEventListener("submit", async e => {
-    e.preventDefault();
-    const data = Object.fromEntries(new FormData(form).entries());
-    try {
-      let response;
-      if (state.draft) {
-        response = await api(`/experiences/${state.draft.id}`, {method:"PATCH",body:{raw_text:data.raw_text,difficulty:state.draft.difficulty,assignments:state.draft.assignments,assessment:state.draft.assessment,advice:state.draft.advice}});
-        toast("当前文本已保存并重新整理；首次提交快照仍保留。");
-        state.draft = response.experience;
-      } else {
-        response = await api("/experiences", {method:"POST",body:{course_id:Number(data.course_id),term:data.term,raw_text:data.raw_text,author_visibility:data.author_visibility||"anonymous"}});
-        state.draft = response.experience; state.editing = false;
-        form.querySelector('button[type="submit"]').disabled = true;
-        form.querySelector('button[type="submit"]').textContent = "原文已保存";
-        toast("原文已保存，AI 整理草稿已生成。");
-      }
-      const mount = $("editor-mount"); if (mount) mount.innerHTML = experienceEditor(state.draft); else await renderSubmit($("page-content"));
-      bindDraftEditor();
-    } catch(err) { toast(err.message,true); }
-  });
-  if (edit) bindDraftEditor();
-}
-function bindDraftEditor() {
-  const form = $("draft-edit-form"); if (!form || !state.draft) return;
-  const readFields = () => ({difficulty:form.elements.difficulty.value, assignments:form.elements.assignments.value, assessment:form.elements.assessment.value, advice:form.elements.advice.value});
-  $("save-draft").addEventListener("click", async ()=>{try{const data=await api(`/experiences/${state.draft.id}`,{method:"PATCH",body:readFields()});state.draft=data.experience;toast("字段已保存，原文保持不变。");await renderSubmit($("page-content"));}catch(e){toast(e.message,true);}});
-  form.addEventListener("submit",async e=>{e.preventDefault();try{const data=await api(`/experiences/${state.draft.id}/confirm`,{method:"POST",body:{...readFields(),confirm:true}});state.draft=null;toast("已送审，未审核前不会公开。");await renderPage();}catch(err){toast(err.message,true);}});
+  host.innerHTML = pageHeading("CONTRIBUTE EXPERIENCE", edit ? "继续编辑经验" : "提交一条课程经验", titles.submit[1]) + `<div class="grid grid-2"><div class="card card-pad"><div class="section-title-row"><h2>经验原文</h2>${tag("原文保留", "green")}</div><form id="submit-form"><div class="field"><label class="field-label">课程</label><select class="select" name="course_id" required ${edit ? "disabled" : ""}>${state.courses.filter(c=>c.name).map(c=>`<option value="${c.id}" ${edit && String(edit.course_id)===String(c.id)?"selected":""}>${esc(c.name)} · ${esc(c.school)}</option>`).join("")}</select></div><div class="field" style="margin-top:13px"><label class="field-label">经历学期</label><input class="input" name="term" required placeholder="例如：2026春" value="${esc(edit?.term || "")}" ${edit?"readonly":""}></div><div class="field" style="margin-top:13px"><label class="field-label">${edit?"当前文本修订（至少8字）":"经验原文（至少8字）"}</label><textarea class="textarea" name="raw_text" required minlength="8" placeholder="写下你对课程难点、作业、考核与复习的实际体验。不要填写未经确认的具体考试安排。">${esc(edit?.raw_text || "")}</textarea><div class="field-hint">${edit?"修订后重新运行AI整理；首次提交快照单独保留，不会被覆盖。公开前会检查可能的邮箱和手机号。":"原文会先保存，再尝试AI抽取。如果模型不可用，原文仍会保留。请勿提交个人联系方式。"}</div></div>${!edit?`<div class="field" style="margin-top:13px"><label class="field-label">公开署名方式</label><select class="select" name="author_visibility"><option value="anonymous" selected>匿名展示（默认）</option><option value="display_name">显示账户昵称</option></select></div>`:""}<div class="form-footer"><p class="small" data-draft-status role="status"></p><button class="btn btn-primary" type="submit">${edit?"保存修订文本并重新整理":"保存原文并整理　→"}</button></div></form></div><div><div class="card card-pad"><div class="section-title-row"><h2>提交前须知</h2>${tag("P0", "blue")}</div><div class="status-list"><div class="status-row"><span class="status-dot"></span><div><strong>原文与AI字段分开保存</strong><p>模型整理的是草稿，不覆盖你的真实表达。</p></div></div><div class="status-row"><span class="status-dot"></span><div><strong>本人确认后才进入审核</strong><p>你可以修改抽取结果；未确认内容不会公开。</p></div></div><div class="status-row"><span class="status-dot"></span><div><strong>发布由审核员决定</strong><p>审核通过后才进入公开搜索与问答。</p></div></div></div></div><div class="notice warning" style="margin-top:14px"><span class="notice-icon">!</span><div>请勿提交私人群聊、未经授权的个人笔记、敏感个人信息或未经证实的指控。演示内容需明确标注。</div></div></div></div>${edit?experienceEditor(edit):`<div id="editor-mount"></div>`}`;
+  bindExperienceDraftWorkflow(host, edit);
 }
 
 
@@ -847,10 +833,16 @@ async function tryRestoreUser() {
 // Global event wiring
 $("main-nav").addEventListener("click", e => { const btn = e.target.closest("[data-view]"); if (btn) navigate(btn.dataset.view); });
 $("login-open").addEventListener("click",()=>openLogin());
-$("logout-button").addEventListener("click",()=>{setUser(null,"");state.draft=null;state.feedbackDraft=null;toast("已退出登录。");renderPage();});
+$("logout-button").addEventListener("click", () => {
+  if (!changeExperienceAccount()) return;
+  setUser(null, "");
+  state.feedbackDraft = null;
+  toast("已退出登录。");
+  renderPage();
+});
 $("login-close").addEventListener("click",()=>$("login-dialog").close());
 document.querySelectorAll("[data-user]").forEach(btn=>btn.addEventListener("click",()=>{$("login-username").value=btn.dataset.user;$("login-password").value="demo123!";}));
-$("login-form").addEventListener("submit",async e=>{e.preventDefault();try{const result=await api("/auth/login",{method:"POST",body:{username:$("login-username").value.trim(),password:$("login-password").value}});setUser(result.user,result.access_token);await renderPage();$("login-dialog").close();toast(`欢迎，${result.user.display_name}。`);}catch(err){$("login-error").textContent=err.message;}});
+$("login-form").addEventListener("submit",async e=>{e.preventDefault();try{const result=await api("/auth/login",{method:"POST",body:{username:$("login-username").value.trim(),password:$("login-password").value}});if (state.user && state.user.id !== result.user.id && !changeExperienceAccount()) return;setUser(result.user,result.access_token);await renderPage();$("login-dialog").close();toast(`欢迎，${result.user.display_name}。`);}catch(err){$("login-error").textContent=err.message;}});
 $("dismiss-banner").addEventListener("click",()=>$("demo-banner").classList.add("hidden"));
 window.addEventListener("keydown",e=>{if(e.key==="Escape"&&$("detail-dialog").open)$("detail-dialog").close();});
 
