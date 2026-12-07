@@ -246,6 +246,8 @@ a:hover { text-decoration: underline; }
 .filters { display: grid; grid-template-columns: 1.15fr 1fr 1.6fr auto; align-items: end; gap: 13px; padding: 18px 0 20px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); border-radius: 0; background: transparent; }
 .result-bar { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 14px 0; color: #797b7d; background: transparent; border-bottom: 1px solid var(--line); font-size: 10px; }
 .result-bar strong { color: var(--ink); font-weight: 780; }
+.search-pagination { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 8px; padding: 14px; border-top: 1px solid var(--line); }
+.search-pagination .btn { min-width: 36px; }
 .result-list { display: flex; flex-direction: column; }
 .result-item { padding: 22px 0 24px; border-bottom: 1px solid var(--line); background: transparent; transition: border-color .16s ease, padding-left .16s ease; }
 .result-item:hover { background: transparent; }

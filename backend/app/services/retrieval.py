@@ -108,10 +108,13 @@ def _matches_course_school(source: SourceRecord, course_id: int | None, course_s
     return bool(source.school) and source.school == course_school
 
 
-def search_sources(db: Session, course_id: int | None = None, term: str | None = None, query: str | None = None, limit: int = 50) -> list[dict]:
+def search_sources(
+    db: Session, course_id: int | None = None, term: str | None = None,
+    query: str | None = None, limit: int = 50, *, page: int = 1,
+) -> dict:
     candidates = _query_base(db, include_link_only=True)
     course_school = _course_school(db, course_id)
-    query = (query or "").strip()
+    query = (query or "").strip().lower()
     term = (term or "").strip()
     q_tokens = tokenize(query)
     results = []
@@ -124,12 +127,11 @@ def search_sources(db: Session, course_id: int | None = None, term: str | None =
             continue
         content = source_content(source)
         score = 1.0
-        if q_tokens:
-            s_tokens = tokenize(content)
-            matched = q_tokens & s_tokens
+        if query:
+            matched = q_tokens & tokenize(content)
             score = len(matched) / max(len(q_tokens), 1)
-            # Exact substring matches get a small boost; no unrelated results are returned.
-            if query and query.lower() in content.lower():
+            # Literal matches also support queries that produce no tokens.
+            if query in content.lower():
                 score += 0.35
             if score <= 0:
                 continue
@@ -137,8 +139,17 @@ def search_sources(db: Session, course_id: int | None = None, term: str | None =
         item["relevance"] = round(score, 3)
         item["navigation_only"] = source.permission == "link_only"
         results.append(item)
-    results.sort(key=lambda item: (-item["relevance"], -(item["score"] or 0), item.get("published_at") or "", item["id"]))
-    return results[:max(1, min(limit, 100))]
+    results.sort(key=lambda item: (-item["relevance"], -(item["score"] or 0), item["id"]))
+    page_size = max(1, min(limit, 100))
+    total = len(results)
+    total_pages = (total + page_size - 1) // page_size
+    current_page = min(page, max(total_pages, 1))
+    start = (current_page - 1) * page_size
+    page_results = results[start:start + page_size]
+    return {
+        "results": page_results, "count": len(page_results), "total": total,
+        "page": current_page, "page_size": page_size, "total_pages": total_pages,
+    }
 
 
 async def retrieve_evidence(

@@ -303,29 +303,77 @@ function bindTermOptions(courseSelect, termSelect, filters) {
   update();
 }
 
+function searchPageControls(current, totalPages) {
+  if (totalPages < 2) return "";
+  const pages = [...new Set([1, current - 1, current, current + 1, totalPages])]
+    .filter(page => page >= 1 && page <= totalPages).sort((left, right) => left - right);
+  const numbers = pages.map((page, index) => {
+    const separator = index > 0 && page - pages[index - 1] > 1 ? '<span aria-hidden="true">…</span>' : "";
+    const active = page === current;
+    return `${separator}<button class="btn ${active ? "btn-primary" : "btn-ghost"}" type="button"
+      data-search-page="${page}" aria-label="第 ${page} 页" ${active ? 'aria-current="page"' : ""}>${page}</button>`;
+  }).join("");
+  return `<nav class="search-pagination" aria-label="检索结果分页">
+    <button class="btn btn-ghost" type="button" data-search-page="${current - 1}" ${current === 1 ? "disabled" : ""}>上一页</button>
+    ${numbers}
+    <button class="btn btn-ghost" type="button" data-search-page="${current + 1}" ${current === totalPages ? "disabled" : ""}>下一页</button>
+  </nav>`;
+}
+
 async function renderSearch(host, filters) {
-  host.innerHTML = pageHeading("KNOWLEDGE SEARCH", "经验检索", titles.search[1]) + `<div class="card"><form id="search-form" class="filters"><div class="field"><label class="field-label">课程</label><select class="select" id="search-course">${courseOptions()}</select></div><div class="field"><label class="field-label">学期</label><select class="select" id="search-term"><option value="">全部学期</option></select></div><div class="field"><label class="field-label">关键词</label><input class="input" id="search-query" placeholder="例如：期末复习、矩阵、树与图"></div><button class="btn btn-primary" type="submit">检索资料</button></form><div id="search-results"><div class="empty-state">正在读取已发布资料…</div></div></div><div class="spacer-20"></div><div class="notice"><span class="notice-icon">i</span><div>搜索结果只包含当前已发布且许可有效的记录。仅可展示链接的来源可作导航，但不作为 AI 问答证据，也不参与可信度评分。</div></div>`;
+  host.innerHTML = pageHeading("KNOWLEDGE SEARCH", "经验检索", titles.search[1]) + `<div class="card"><form id="search-form" class="filters"><div class="field"><label class="field-label" for="search-course">课程</label><select class="select" id="search-course">${courseOptions()}</select></div><div class="field"><label class="field-label" for="search-term">学期</label><select class="select" id="search-term"><option value="">全部学期</option></select></div><div class="field"><label class="field-label" for="search-query">关键词</label><input class="input" id="search-query" placeholder="例如：期末复习、矩阵、树与图"></div><button class="btn btn-primary" type="submit">检索资料</button></form><div id="search-results"><div class="empty-state">正在读取已发布资料…</div></div></div><div class="spacer-20"></div><div class="notice"><span class="notice-icon">i</span><div>搜索结果只包含当前已发布且许可有效的记录。仅可展示链接的来源可作导航，但不作为 AI 问答证据，也不参与可信度评分。</div></div>`;
   const form = $("search-form"), resultsHost = $("search-results");
-  bindTermOptions($("search-course"), $("search-term"), filters);
+  const courseSelect = $("search-course"), termSelect = $("search-term"), keyword = $("search-query");
+  bindTermOptions(courseSelect, termSelect, filters);
   let latestSearch = 0;
-  async function doSearch() {
+
+  function selectedFilters() {
+    const params = new URLSearchParams();
+    if (courseSelect.value) params.set("course_id", courseSelect.value);
+    if (termSelect.value) params.set("term", termSelect.value);
+    if (keyword.value.trim()) params.set("q", keyword.value.trim());
+    return params;
+  }
+
+  async function doSearch(appliedFilters, page = 1, focusResults = false) {
     const search = ++latestSearch;
-    resultsHost.innerHTML = `<div class="empty-state">正在检索…</div>`;
-    const params = new URLSearchParams(); const course = $("search-course").value, term = $("search-term").value, q = $("search-query").value.trim();
-    if (course) params.set("course_id", course); if (term) params.set("term", term); if (q) params.set("q", q);
+    resultsHost.innerHTML = '<div class="empty-state" role="status">正在检索…</div>';
+    const params = new URLSearchParams(appliedFilters);
+    params.set("page", String(page));
     try {
-      const data = await api(`/search?${params.toString()}`);
+      const data = await api(`/search?${params}`);
       if (search !== latestSearch || !resultsHost.isConnected) return;
-      resultsHost.innerHTML = `<div class="result-bar"><span>已返回 <strong>${data.count}</strong> 条记录</span><span>状态与权限过滤已启用</span></div>` + (data.results.length ? `<div class="result-list">${data.results.map(resultCard).join("")}</div>` : emptyState("没有找到匹配资料", "可尝试移除学期限制或使用更短关键词。未发布与已下架记录不会出现在这里。"));
+      const last = (data.page - 1) * data.page_size + data.count;
+      const first = last - data.count + 1;
+      const range = first === last ? String(first) : `${first}–${last}`;
+      const summary = data.total ? `第 ${range} 条，共 ${data.total} 条` : "共 0 条匹配资料";
+      resultsHost.innerHTML = `<div class="result-bar" id="search-summary" tabindex="-1" role="status"><strong>${summary}</strong></div>`
+        + (data.count ? `<div class="result-list">${data.results.map(resultCard).join("")}</div>`
+          : emptyState("没有找到匹配资料", "可尝试移除学期限制或使用更短关键词。未发布与已下架记录不会出现在这里。"))
+        + searchPageControls(data.page, data.total_pages);
       bindSourceDetails(resultsHost);
-    } catch(e) {
-      if (search === latestSearch && resultsHost.isConnected) {
-        resultsHost.innerHTML = `<div class="notice danger">${esc(e.message)}</div>`;
-      }
+      if (focusResults) resultsHost.querySelector("#search-summary").focus();
+      resultsHost.querySelectorAll("[data-search-page]").forEach(button => {
+        button.addEventListener("click", () => {
+          const selected = selectedFilters();
+          if (selected.toString() !== appliedFilters.toString()) doSearch(selected, 1, true);
+          else doSearch(appliedFilters, Number(button.dataset.searchPage), true);
+        });
+      });
+    } catch (error) {
+      if (search !== latestSearch || !resultsHost.isConnected) return;
+      resultsHost.innerHTML = `<div class="card-pad"><div class="notice danger" role="alert">
+        检索失败。${esc(error.message)}</div><button class="btn btn-ghost" type="button" data-search-retry>重试检索</button></div>`;
+      const retry = resultsHost.querySelector("[data-search-retry]");
+      retry.addEventListener("click", () => doSearch(appliedFilters, page, true));
+      if (focusResults) retry.focus();
     }
   }
-  form.addEventListener("submit", e => { e.preventDefault(); doSearch(); });
-  await doSearch();
+  form.addEventListener("submit", event => {
+    event.preventDefault();
+    doSearch(selectedFilters());
+  });
+  await doSearch(selectedFilters());
 }
 
 async function renderQA(host, filters) {

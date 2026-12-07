@@ -308,9 +308,12 @@ def create_app() -> FastAPI:
         return {"terms": sorted(terms, reverse=True), "by_course": by_course}
 
     @app.get("/api/search")
-    def search(course_id: int | None = None, term: str | None = None, q: str | None = None, limit: int = Query(30, ge=1, le=100), db: Session = Depends(get_db)):
-        results = search_sources(db, course_id=course_id, term=term, query=q, limit=limit)
-        return {"results": results, "count": len(results), "policy": "仅展示已发布且允许公开的记录；仅可展示链接的来源不参与AI生成与评分。"}
+    def search(
+        course_id: int | None = None, term: str | None = None, q: str | None = None,
+        limit: int = Query(30, ge=1, le=100), page: int = Query(1, ge=1), db: Session = Depends(get_db),
+    ):
+        result = search_sources(db, course_id=course_id, term=term, query=q, limit=limit, page=page)
+        return {**result, "policy": "仅展示已发布且允许公开的记录；仅可展示链接的来源不参与AI生成与评分。"}
 
     @app.post("/api/experiences")
     async def create_experience(
