@@ -27,6 +27,15 @@ def ensure_schema_compatibility() -> None:
                 connection.execute(text("ALTER TABLE source_records ADD COLUMN link_status VARCHAR(40) NOT NULL DEFAULT 'unchecked'"))
             if "link_checked_at" not in columns:
                 connection.execute(text("ALTER TABLE source_records ADD COLUMN link_checked_at DATETIME NULL"))
+            permission_columns = {
+                "permission_basis": "TEXT",
+                "permission_basis_url": "VARCHAR(2000)",
+                "permission_verified_by": "INTEGER REFERENCES users(id)",
+                "permission_verified_at": "TIMESTAMP",
+            }
+            for column, definition in permission_columns.items():
+                if column not in columns:
+                    connection.execute(text(f"ALTER TABLE source_records ADD COLUMN {column} {definition}"))
     if "experiences" in tables:
         experience_columns = {column["name"] for column in inspect(engine).get_columns("experiences")}
         with engine.begin() as connection:

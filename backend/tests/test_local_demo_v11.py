@@ -185,6 +185,7 @@ def test_credibility_groups_by_term_and_retains_complete_ties(client, tokens):
             "title": f"合成复习记录 {suffix}", "url": f"https://example.org/term-check-{suffix}",
             "course_id": course["id"], "term": term, "claim_group": "彩色标记复习样例",
             "published_at": "2026-11-01", "content_excerpt": "使用分色记录梳理归纳证明。",
+            "permission_basis": "合成验收资料的已核查许可。",
             "permission": "abstract_allowed", "confirm_reviewed": True, "author_verified": True,
             "has_concrete_scenario": True, "has_actionable_detail": True,
         })
@@ -366,6 +367,7 @@ def test_official_questions_require_current_official_evidence(client, tokens):
         "course_id": course["id"], "term": "2026春", "url": "https://example.org/synthetic-assessment",
         "claim_group": "合成教学公告", "source_type": "official_document",
         "official": True, "current_official_fact": True, "permission": "abstract_allowed",
+        "permission_basis": "合成验收资料的已核查许可。",
         "confirm_reviewed": True, "content_excerpt": "合成案例中，线性代数期末考试占总评百分比为百分之六十。",
     })
     assert source.status_code == 200, source.text
@@ -401,6 +403,7 @@ def test_source_feedback_requires_a_matching_correction_record(client, tokens):
     def create_source(name):
         response = client.post("/api/sources", headers=admin, json={
             "title": f"反馈验收 {name}", "url": f"https://example.org/feedback-{name}",
+            "permission_basis": "合成验收资料的已核查许可。",
             "claim_group": "反馈验收", "permission": "abstract_allowed", "confirm_reviewed": True,
             "content_excerpt": "更新前的获准摘要。",
         })
@@ -412,6 +415,7 @@ def test_source_feedback_requires_a_matching_correction_record(client, tokens):
     def update_excerpt(source_id, excerpt):
         response = client.put(f"/api/sources/{source_id}/permission", headers=admin, json={
             "permission": "abstract_allowed", "reason": "重新核对并保存获准摘要",
+            "permission_basis": "合成验收资料的已核查许可。",
             "content_excerpt": excerpt, "confirm_reviewed": True,
         })
         assert response.status_code == 200, response.text

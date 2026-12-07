@@ -25,6 +25,9 @@ from .seed import seed_database
 from .services.ai import extract_experience, answer_from_evidence, evidence_excerpt, rule_based_extract
 from .services.feedback import needs_resolution, resolution_records
 from .services.input_policy import privacy_warnings as _privacy_warnings, validate_source_url as _validate_source_url
+from .services.permission_records import (
+    clear_permission_basis, permission_snapshot, record_permission_basis, source_for_registry, validate_permission_basis,
+)
 from .services.retrieval import search_sources, retrieve_evidence, source_dict
 from .services.scoring import score_sources, score_source, get_score_config, DEFAULT_WEIGHTS
 from .services.source_policy import ALLOWED_RAG_PERMISSIONS, VISIBLE_PERMISSIONS, public_source_filters
@@ -93,6 +96,8 @@ class SourceCreate(BaseModel):
     obtained_at: str | None = Field(default=None, max_length=40)
     duplicate_of_id: int | None = None
     confirm_reviewed: bool = False
+    permission_basis: str = Field(default="", max_length=1000)
+    permission_basis_url: str = Field(default="", max_length=2000)
 
 class PermissionUpdate(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
@@ -101,6 +106,8 @@ class PermissionUpdate(BaseModel):
     reason: str = Field(min_length=2, max_length=2000)
     content_excerpt: str | None = Field(default=None, max_length=12000)
     confirm_reviewed: bool = False
+    permission_basis: str = Field(default="", max_length=1000)
+    permission_basis_url: str = Field(default="", max_length=2000)
 
 class LinkStatusUpdate(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
@@ -532,6 +539,9 @@ def create_app() -> FastAPI:
                 raise HTTPException(status_code=422, detail="允许摘要或全文时，请登记获准内容")
             if _privacy_warnings(body.content_excerpt):
                 raise HTTPException(status_code=422, detail="登记正文或摘要可能包含邮箱或手机号，请先脱敏")
+            validate_permission_basis(body.permission_basis, body.permission_basis_url, required=True)
+        elif body.permission_basis or body.permission_basis_url:
+            raise HTTPException(status_code=422, detail="仅在授予摘要或全文许可时登记许可依据。")
         source_code = f"SRC-{uuid4().hex[:8].upper()}"
         status_value = "active" if body.permission in {"link_only", "abstract_allowed", "full_text_allowed"} else ("withdrawn" if body.permission == "prohibited" else "pending")
         source = SourceRecord(
@@ -544,18 +554,28 @@ def create_app() -> FastAPI:
             has_concrete_scenario=body.has_concrete_scenario, has_actionable_detail=body.has_actionable_detail,
             experience_date=_parse_date(body.experience_date), published_at=_parse_date(body.published_at), obtained_at=_parse_date(body.obtained_at) or utcnow(),
             created_by=user.id, demo_data=False)
-        db.add(source); db.flush()
-        _record_operation(db, user.id, "source.register", "source", source.id, details={"permission": source.permission, "status": source.status, "duplicate_of_id": source.duplicate_of_id})
-        db.commit(); db.refresh(source)
-        return {"source": source_dict(db, source), "message": "来源已登记。仅允许范围内的内容可进入AI上下文；仅链接条目不参与评分。"}
+        if body.permission_basis:
+            record_permission_basis(source, body.permission_basis, body.permission_basis_url, user)
+        db.add(source)
+        db.flush()
+        _record_operation(db, user.id, "source.register", "source", source.id, details={
+            "permission": source.permission, "status": source.status, "duplicate_of_id": source.duplicate_of_id,
+            "permission_record": permission_snapshot(source),
+        })
+        db.commit()
+        return {"source": source_for_registry(db, source), "message": "来源已登记。仅允许范围内的内容可进入AI上下文；仅链接条目不参与评分。"}
 
     @app.get("/api/sources")
     def list_sources(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
         stmt = select(SourceRecord).options(joinedload(SourceRecord.experience), joinedload(SourceRecord.duplicate_of))
-        if not set(user.roles or []).intersection({"admin", "reviewer"}):
+        privileged = bool(set(user.roles or []).intersection({"admin", "reviewer"}))
+        if privileged:
+            stmt = stmt.options(joinedload(SourceRecord.permission_verifier))
+        else:
             stmt = stmt.where(*public_source_filters())
         sources = db.scalars(stmt.order_by(SourceRecord.created_at.desc())).all()
-        return {"results": [source_dict(db, item) for item in sources]}
+        serialize = source_for_registry if privileged else source_dict
+        return {"results": [serialize(db, item) for item in sources]}
 
     @app.get("/api/sources/{source_id}")
     def get_source_detail(source_id: int, db: Session = Depends(get_db)):
@@ -569,11 +589,13 @@ def create_app() -> FastAPI:
 
     @app.put("/api/sources/{source_id}/permission")
     def update_source_permission(source_id: int, body: PermissionUpdate, db: Session = Depends(get_db), user: User = Depends(require_roles("admin"))):
+        lock_catalog(db)
         source = db.get(SourceRecord, source_id)
         if not source:
             raise HTTPException(status_code=404, detail="来源不存在")
         old = source.permission
         old_excerpt = source.content_excerpt
+        previous_record = permission_snapshot(source)
         if (body.permission in VISIBLE_PERMISSIONS and source.experience_id is not None
                 and (not source.experience or source.experience.status != "published")):
             raise HTTPException(status_code=409, detail="关联经验须经重新审核发布后才能启用来源")
@@ -587,10 +609,19 @@ def create_app() -> FastAPI:
                 raise HTTPException(status_code=422, detail="此来源没有已获准保存的正文/摘要，请先补充获准内容")
             if _privacy_warnings(new_excerpt):
                 raise HTTPException(status_code=422, detail="正文/摘要包含可能的邮箱或手机号；请先脱敏再保存")
+            if source.experience_id is None:
+                new_grant = old != body.permission or new_excerpt != old_excerpt or source.status != "active"
+                validate_permission_basis(body.permission_basis, body.permission_basis_url, required=new_grant)
+                if body.permission_basis:
+                    record_permission_basis(source, body.permission_basis, body.permission_basis_url, user)
+            elif body.permission_basis or body.permission_basis_url:
+                raise HTTPException(status_code=422, detail="站内经验的来源许可随经验审核记录维护。")
             source.content_excerpt = new_excerpt
         else:
-            # When the new permission does not allow text processing, do not retain copied source content.
+            if body.permission_basis or body.permission_basis_url:
+                raise HTTPException(status_code=422, detail="仅在授予摘要或全文许可时登记许可依据。")
             source.content_excerpt = ""
+            clear_permission_basis(source)
         source.permission = body.permission
         if body.permission in {"pending", "prohibited"}:
             source.status = "withdrawn" if body.permission == "prohibited" else "pending"
@@ -601,9 +632,10 @@ def create_app() -> FastAPI:
         _record_operation(db, user.id, "source.permission.update", "source", source.id, details={
             "old_permission": old, "new_permission": body.permission, "reason": body.reason.strip(),
             "content_changed": old_excerpt != source.content_excerpt,
+            "previous_permission_record": previous_record, "permission_record": permission_snapshot(source),
         })
         db.commit(); db.refresh(source)
-        return {"source": source_dict(db, source), "message": "权限状态已更新；后续检索会即时应用当前权限和状态过滤。"}
+        return {"source": source_for_registry(db, source), "message": "权限状态已更新；后续检索会即时应用当前权限和状态过滤。"}
 
     @app.put("/api/sources/{source_id}/link-status")
     def update_source_link_status(source_id: int, body: LinkStatusUpdate, db: Session = Depends(get_db), user: User = Depends(require_roles("admin"))):

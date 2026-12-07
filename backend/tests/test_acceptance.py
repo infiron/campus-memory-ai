@@ -96,6 +96,7 @@ def test_source_permission_revocation_removes_public_result(client, tokens):
         "title":"权限撤销测试来源（合成测试）", "author":"测试作者", "url":"https://example.org/test-permission-revoke",
         "source_type":"external_answer", "course_id":course["id"], "term":"2026春",
         "claim_group":"ds-permission-test", "content_excerpt":"用来测试权限撤销后搜索不可见。",
+        "permission_basis": "合成验收资料的已核查许可。",
         "permission":"abstract_allowed", "author_verified":True, "confirm_reviewed":True
     })
     assert created.status_code == 200, created.text
@@ -168,6 +169,7 @@ def test_invalid_external_link_is_removed_from_search_and_qa(client, tokens):
         "title":"链接失效测试资料", "author":"测试作者", "url":"https://example.org/expired-test",
         "source_type":"external_answer", "course_id":course["id"], "term":"2025秋",
         "claim_group":"expired-link-test", "content_excerpt":"特定测试短语：失效链接应从公开回答中排除。",
+        "permission_basis": "合成验收资料的已核查许可。",
         "permission":"abstract_allowed", "author_verified":True, "confirm_reviewed":True
     })
     assert created.status_code == 200, created.text
@@ -265,6 +267,7 @@ def test_external_source_excerpt_with_email_is_rejected(client, tokens):
     response = client.post("/api/sources", headers=admin, json={
         "title":"含个人信息的测试来源", "url":"https://example.org/privacy-test", "course_id":course["id"],
         "source_type":"external_answer", "claim_group":"privacy-test", "content_excerpt":"咨询请联系 person@example.com",
+        "permission_basis": "合成验收资料的已核查许可。",
         "permission":"abstract_allowed", "confirm_reviewed":True
     })
     assert response.status_code == 422
@@ -387,6 +390,7 @@ def test_cross_school_source_is_excluded_from_course_evidence(client, tokens):
         "title": "跨校隔离测试来源（合成测试）", "author": "外校作者", "url": "https://example.org/cross-school-test",
         "source_type": "external_answer", "course_id": course["id"], "term": "2026春",
         "claim_group": "linear-algebra-cross-school-isolation", "content_excerpt": "跨校隔离测试短语：此资料不应作为本校线性代数课程的事实证据。",
+        "permission_basis": "合成验收资料的已核查许可。",
         "permission": "abstract_allowed", "author_verified": True, "confirm_reviewed": True
     })
     assert created.status_code == 200, created.text
@@ -424,6 +428,7 @@ def test_same_school_permitted_source_still_usable_for_course(client, tokens):
         "title": "同校适用测试来源（合成测试）", "author": "本校作者", "url": "https://example.org/same-school-test",
         "source_type": "external_answer", "course_id": course["id"], "term": "2026春",
         "claim_group": "linear-algebra-same-school-usable", "content_excerpt": "同校适用测试短语：此资料应能正常用于本校线性代数课程。",
+        "permission_basis": "合成验收资料的已核查许可。",
         "permission": "abstract_allowed", "author_verified": True, "confirm_reviewed": True
     })
     assert created.status_code == 200, created.text
@@ -453,6 +458,7 @@ def test_empty_school_source_excluded_when_course_selected(client, tokens):
         "title": "空学校隔离测试来源（合成测试）", "author": "未知学校作者", "url": "https://example.org/empty-school-test",
         "source_type": "external_answer", "course_id": course["id"], "term": "2026春",
         "claim_group": "linear-algebra-empty-school-isolation", "content_excerpt": "空学校隔离测试短语：来源学校为空不应作为本校课程事实证据。",
+        "permission_basis": "合成验收资料的已核查许可。",
         "permission": "abstract_allowed", "author_verified": True, "confirm_reviewed": True
     })
     assert created.status_code == 200, created.text

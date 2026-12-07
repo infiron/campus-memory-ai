@@ -111,6 +111,10 @@ class SourceRecord(Base):
     claim_group: Mapped[str] = mapped_column(String(180), default="general_course_experience", index=True)
     content_excerpt: Mapped[str] = mapped_column(Text, default="")
     permission: Mapped[str] = mapped_column(String(40), default="pending", index=True)
+    permission_basis: Mapped[str | None] = mapped_column(Text, nullable=True)
+    permission_basis_url: Mapped[str | None] = mapped_column(String(2000), nullable=True)
+    permission_verified_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    permission_verified_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     status: Mapped[str] = mapped_column(String(40), default="pending", index=True)
     duplicate_of_id: Mapped[int | None] = mapped_column(ForeignKey("source_records.id"), nullable=True, index=True)
     author_verified: Mapped[bool] = mapped_column(Boolean, default=False)
@@ -131,6 +135,7 @@ class SourceRecord(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
     experience: Mapped[Experience | None] = relationship(back_populates="source", foreign_keys=[experience_id])
     course: Mapped[Course | None] = relationship()
+    permission_verifier: Mapped[User | None] = relationship(foreign_keys=[permission_verified_by])
     duplicate_of: Mapped["SourceRecord | None"] = relationship(remote_side=[id], foreign_keys=[duplicate_of_id])
 
 class AnswerRecord(Base):
