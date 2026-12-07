@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session, joinedload
 
 from .config import settings
 from .course_management import router as course_router, initialize_catalog_lock, lock_catalog
+from .maintenance import router as maintenance_router
 from .database import Base, engine, get_db, SessionLocal, ensure_schema_compatibility
 from .models import (User, Course, Experience, SourceRecord, AnswerRecord, EvidenceLink,
                      ReviewLog, Feedback, OperationLog, SystemSetting, utcnow)
@@ -229,6 +230,7 @@ def create_app() -> FastAPI:
     origins = [origin.strip() for origin in settings.cors_origins.split(",") if origin.strip()]
     app.add_middleware(CORSMiddleware, allow_origins=origins, allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
     app.include_router(course_router)
+    app.include_router(maintenance_router)
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
     @app.get("/", include_in_schema=False)
@@ -875,7 +877,7 @@ def create_app() -> FastAPI:
     @app.get("/api/admin/logs")
     def list_operation_logs(
         limit: int = Query(100, ge=1, le=500),
-        target_type: Literal["experience", "source", "feedback", "user", "system_setting", "course", "course_application"] | None = None,
+        target_type: Literal["experience", "source", "feedback", "user", "system_setting", "course", "course_application", "maintenance_candidate"] | None = None,
         target_id: str | None = Query(None, max_length=80),
         operation_id: int | None = Query(None, ge=1, le=2**63 - 1),
         db: Session = Depends(get_db), user: User = Depends(require_roles("admin")),
@@ -912,32 +914,6 @@ def create_app() -> FastAPI:
             "limit": limit,
             "has_more": {"operation_logs": len(operation_rows) > limit, "review_logs": len(review_rows) > limit},
         }
-
-    @app.get("/api/admin/maintenance/candidates")
-    def maintenance_candidates(db: Session = Depends(get_db), user: User = Depends(require_roles("admin", "reviewer"))):
-        # P1: suggest only. Never merge, overwrite, or delete without a human decision.
-        rows = db.scalars(select(SourceRecord).options(joinedload(SourceRecord.experience)).where(SourceRecord.status == "active", SourceRecord.duplicate_of_id.is_(None))).all()
-        candidates = []
-        from .services.retrieval import tokenize
-        for i, left in enumerate(rows):
-            left_text = (left.title + " " + left.content_excerpt).lower()
-            left_tokens = tokenize(left_text)
-            date = left.experience_date or left.published_at
-            if date and (utcnow() - date).days >= 730:
-                candidates.append({"type": "expiry_review", "source_id": left.id, "source_code": left.source_code, "title": left.title,
-                                  "reason": "资料距今已约两年或更久，建议人工核查适用性；系统不会自动下架。"})
-            for right in rows[i+1:]:
-                if left.course_name != right.course_name or left.school != right.school:
-                    continue
-                right_text = (right.title + " " + right.content_excerpt).lower()
-                right_tokens = tokenize(right_text)
-                union = left_tokens | right_tokens
-                similarity = len(left_tokens & right_tokens) / len(union) if union else 0
-                if similarity >= 0.55:
-                    candidates.append({"type": "possible_duplicate", "source_id": left.id, "source_code": left.source_code,
-                                       "other_source_id": right.id, "other_source_code": right.source_code, "similarity": round(similarity, 2),
-                                       "reason": "仅为近似重复候选，请人工比较原文、出处及独立性。"})
-        return {"results": candidates[:200], "note": "P1维护建议：无自动合并、覆盖、删除行为。"}
 
     @app.get("/api/admin/metrics")
     def anonymized_metrics(db: Session = Depends(get_db), user: User = Depends(require_roles("admin"))):
