@@ -13,13 +13,14 @@ from pydantic import BaseModel, Field, ConfigDict
 from sqlalchemy import String, cast, select, func, update
 from sqlalchemy.orm import Session, joinedload
 
+from .admin_insights import active_course_experience_count, router as insights_router
 from .config import settings
 from .course_management import router as course_router, initialize_catalog_lock, lock_catalog
 from .maintenance import router as maintenance_router
 from .database import Base, engine, get_db, SessionLocal, ensure_schema_compatibility
 from .models import (User, Course, Experience, SourceRecord, AnswerRecord, EvidenceLink,
                      ReviewLog, Feedback, OperationLog, SystemSetting, utcnow)
-from .security import get_current_user, require_roles, issue_token, verify_password, serialize_user
+from .security import get_current_user, get_optional_user, require_roles, issue_token, verify_password, serialize_user
 from .seed import seed_database
 from .services.ai import extract_experience, answer_from_evidence, evidence_excerpt, rule_based_extract
 from .services.feedback import needs_resolution, resolution_records
@@ -231,6 +232,7 @@ def create_app() -> FastAPI:
     app.add_middleware(CORSMiddleware, allow_origins=origins, allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
     app.include_router(course_router)
     app.include_router(maintenance_router)
+    app.include_router(insights_router)
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
     @app.get("/", include_in_schema=False)
@@ -271,9 +273,8 @@ def create_app() -> FastAPI:
 
     @app.get("/api/dashboard")
     def dashboard(db: Session = Depends(get_db)):
-        active_course = Experience.course.has(Course.active.is_(True))
-        published = db.scalar(select(func.count(Experience.id)).where(Experience.status == "published", active_course)) or 0
-        review = db.scalar(select(func.count(Experience.id)).where(Experience.status == "pending_review", active_course)) or 0
+        published = active_course_experience_count(db, "published")
+        review = active_course_experience_count(db, "pending_review")
         sources = db.scalar(select(func.count(SourceRecord.id)).where(
             *public_source_filters(include_link_only=False)
         )) or 0
@@ -642,7 +643,9 @@ def create_app() -> FastAPI:
                 "note": "分数用于提示证据质量，不是事实为真的概率。转载不计为独立来源；‘最可信参考’是当前候选内的相对排序。"}
 
     @app.post("/api/qa")
-    async def ask_question(body: QuestionRequest, db: Session = Depends(get_db)):
+    async def ask_question(
+        body: QuestionRequest, db: Session = Depends(get_db), user: User | None = Depends(get_optional_user),
+    ):
         question = body.question.strip()
         if len(question) < 3:
             raise HTTPException(status_code=422, detail="请输入至少3个非空白字符")
@@ -672,6 +675,7 @@ def create_app() -> FastAPI:
 
         started_at = utcnow()
         official_only = bool(OFFICIAL_QUESTION.search(question))
+        retrieval_attempted = False
         if PRIVATE_REQUEST.search(question):
             answer_text = "本平台仅使用获准公开的课程资料。学生成绩排名、私人对话及未经授权的群聊内容无法查询。"
             evidence, model_mode, used_ids = [], "insufficient", []
@@ -679,6 +683,7 @@ def create_app() -> FastAPI:
             answer_text = "暂未确认你所指的课程，请先选择已收录的学校及课程后再提问。"
             evidence, model_mode, used_ids = [], "insufficient", []
         else:
+            retrieval_attempted = True
             evidence = await retrieve_evidence(db, question, course_id=course_id, term=term, official_only=official_only)
             answer_text, model_mode, used_ids = await answer_from_evidence(question, evidence)
             if official_only and not used_ids:
@@ -693,7 +698,10 @@ def create_app() -> FastAPI:
                 evidence = []
         used = [item for item in evidence if item["id"] in used_ids]
         conflicts = any(item.get("unresolved_conflict") for item in evidence)
+        stats_term = term if term and re.fullmatch(r"20[0-9]{2}[春夏秋冬]", term) else None
         answer = AnswerRecord(question=question, answer_text=answer_text,
+                              user_id=user.id if user else None, course_id=course_id, term=stats_term,
+                              evidence_gap=retrieval_attempted and not used,
                               sufficiency=("insufficient" if not used else "conflict" if conflicts else "limited" if len(used) == 1 else "supported"),
                               note="; ".join(sorted({item.get("scope_note", "") for item in evidence if item.get("scope_note")})), model_mode=model_mode)
         db.add(answer); db.flush()
@@ -717,7 +725,7 @@ def create_app() -> FastAPI:
                               "most_credible": bool(item.get("most_credible")) and not conflicts,
                               "score_a": item.get("score_a"), "score_s": item.get("score_s"), "score_t": item.get("score_t"), "score_d": item.get("score_d"),
                               "limitations": item.get("limitations", []), "scope_note": item.get("scope_note", ""), "demo_data": item.get("demo_data", False)})
-        return {"answer_id": answer.id, "question": body.question, "answer": answer_text, "sufficiency": answer.sufficiency,
+        return {"answer_id": answer.id, "can_vote": user is not None, "question": body.question, "answer": answer_text, "sufficiency": answer.sufficiency,
                 "model_mode": model_mode, "citations": citations,
                 "notice": "可信度分数是证据质量提示，不是事实为真的概率。" + ("存在冲突，需并列核对来源。" if conflicts else ""),
                 "demo_warning": "部分候选为合成演示数据。" if any(item.get("demo_data") for item in citations) else ""}
@@ -914,18 +922,6 @@ def create_app() -> FastAPI:
             "limit": limit,
             "has_more": {"operation_logs": len(operation_rows) > limit, "review_logs": len(review_rows) > limit},
         }
-
-    @app.get("/api/admin/metrics")
-    def anonymized_metrics(db: Session = Depends(get_db), user: User = Depends(require_roles("admin"))):
-        # P2: aggregated counts only, no personal identifiers or per-user ranking.
-        return {"published_experiences": db.scalar(select(func.count(Experience.id)).where(Experience.status == "published")) or 0,
-                "pending_review": db.scalar(select(func.count(Experience.id)).where(Experience.status == "pending_review")) or 0,
-                "feedback_total": db.scalar(select(func.count(Feedback.id)) ) or 0,
-                "feedback_pending": db.scalar(select(func.count(Feedback.id)).where(Feedback.status.in_(["pending", "needs_more_evidence"]))) or 0,
-                "active_permitted_sources": db.scalar(select(func.count(SourceRecord.id)).where(
-                    *public_source_filters(include_link_only=False)
-                )) or 0,
-                "privacy_note": "仅聚合统计，不返回个人敏感信息；此视图属于P2扩展。"}
 
     return app
 

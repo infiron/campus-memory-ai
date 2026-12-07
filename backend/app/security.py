@@ -63,6 +63,17 @@ def get_current_user(authorization: str | None = Header(default=None), db: Sessi
     return user
 
 
+def get_optional_user(authorization: str | None = Header(default=None), db: Session = Depends(get_db)) -> User | None:
+    if not authorization:
+        return None
+    try:
+        return get_current_user(authorization, db)
+    except HTTPException as exc:
+        if exc.status_code != 401:
+            raise
+        return None
+
+
 def require_roles(*roles: str):
     def dependency(user: User = Depends(get_current_user)) -> User:
         if not set(roles).intersection(user.roles or []):

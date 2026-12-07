@@ -48,3 +48,11 @@ def ensure_schema_compatibility() -> None:
         if "resolution_log_id" not in feedback_columns:
             with engine.begin() as connection:
                 connection.execute(text("ALTER TABLE feedback ADD COLUMN resolution_log_id INTEGER REFERENCES operation_logs(id)"))
+    if "answer_records" in tables:
+        answer_columns = {column["name"] for column in inspect(engine).get_columns("answer_records")}
+        optional = {"course_id": "INTEGER REFERENCES courses(id)", "term": "VARCHAR(80)",
+                    "evidence_gap": "BOOLEAN", "helpfulness": "VARCHAR(20)"}
+        with engine.begin() as connection:
+            for column, definition in optional.items():
+                if column not in answer_columns:
+                    connection.execute(text(f"ALTER TABLE answer_records ADD COLUMN {column} {definition}"))
