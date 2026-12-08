@@ -13,13 +13,14 @@ from pydantic import BaseModel, Field, ConfigDict, SecretStr, StrictBool
 from sqlalchemy import String, and_, cast, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.sql import Select
 
 from .admin_insights import active_course_experience_count, router as insights_router
 from .config import settings
 from .course_management import router as course_router, initialize_catalog_lock, lock_catalog
 from .maintenance import router as maintenance_router
 from .database import Base, engine, get_db, SessionLocal, ensure_schema_compatibility
-from .models import (User, Course, Experience, SourceRecord, AnswerRecord, EvidenceLink,
+from .models import (User, Course, Experience, ExperienceEvidenceReply, SourceRecord, AnswerRecord, EvidenceLink,
                      ReviewLog, Feedback, OperationLog, SystemSetting, utcnow)
 from .security import (
     DEMO_SUPER_ADMIN_USERNAME, RoleName, can_manage_account_status, demo_super_admin_enabled,
@@ -72,11 +73,16 @@ class ConfirmExperience(ExperienceEdit):
     confirm: bool = True
 
 class ReviewAction(BaseModel):
-    action: Literal["approve", "return", "reject", "unpublish"]
+    action: Literal["approve", "return", "reject", "unpublish", "request_evidence"]
     reason: str = Field(default="", max_length=2000)
     claim_group: str = Field(default="", max_length=180)
     unresolved_conflict: bool = False
     major_course_change: bool = False
+    expected_updated_at: str | None = Field(default=None, max_length=32)
+
+class ExperienceEvidenceSubmit(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    description: str = Field(min_length=5, max_length=3000)
 
 class SourceCreate(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
@@ -221,6 +227,26 @@ def _experience_dict(exp: Experience, include_raw: bool = True) -> dict:
 
 def _record_operation(db: Session, actor_id: int | None, action: str, target_type: str, target_id, result="success", details=None):
     db.add(OperationLog(actor_id=actor_id, action=action, target_type=target_type, target_id=str(target_id), result=result, details=details or {}))
+
+
+def _experience_evidence_history(db: Session, experience_ids: list[int] | Select) -> dict[int, list[dict]]:
+    if isinstance(experience_ids, list) and not experience_ids:
+        return {}
+    rows = db.execute(
+        select(ReviewLog, ExperienceEvidenceReply)
+        .outerjoin(ExperienceEvidenceReply, ExperienceEvidenceReply.request_id == ReviewLog.id)
+        .where(ReviewLog.experience_id.in_(experience_ids), ReviewLog.action == "request_evidence")
+        .order_by(ReviewLog.id)
+    )
+    history = {}
+    for request, reply in rows:
+        history.setdefault(request.experience_id, []).append({
+            "id": request.id,
+            "reason": request.reason,
+            "requested_at": _iso(request.created_at),
+            "reply": {"description": reply.description, "submitted_at": _iso(reply.created_at)} if reply else None,
+        })
+    return history
 
 
 def _make_internal_source(db: Session, exp: Experience, reviewer: User, claim_group: str, unresolved_conflict: bool = False, major_course_change: bool = False) -> SourceRecord:
@@ -438,7 +464,8 @@ def create_app() -> FastAPI:
     @app.get("/api/experiences/mine")
     def my_experiences(db: Session = Depends(get_db), user: User = Depends(require_roles("contributor"))):
         rows = db.scalars(select(Experience).options(joinedload(Experience.course), joinedload(Experience.submitter), joinedload(Experience.source)).where(Experience.submitter_id == user.id).order_by(Experience.updated_at.desc())).all()
-        return {"results": [_experience_dict(row) for row in rows]}
+        history = _experience_evidence_history(db, select(Experience.id).where(Experience.submitter_id == user.id))
+        return {"results": [dict(_experience_dict(row), evidence_requests=history.get(row.id, [])) for row in rows]}
 
     @app.get("/api/experiences/{experience_id}")
     def get_experience(experience_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
@@ -538,6 +565,39 @@ def create_app() -> FastAPI:
         db.commit(); db.refresh(exp)
         return {"experience": _experience_dict(exp), "message": "已送交人工审核；在审核通过前不会公开。"}
 
+    @app.post("/api/experiences/{experience_id}/evidence-requests/{request_id}/reply")
+    def reply_to_experience_evidence_request(
+        experience_id: int, request_id: int, body: ExperienceEvidenceSubmit,
+        db: Session = Depends(get_db), user: User = Depends(require_roles("contributor")),
+    ):
+        lock_catalog(db)
+        exp = db.get(Experience, experience_id)
+        if not exp or exp.submitter_id != user.id:
+            raise HTTPException(status_code=404, detail="经验记录不存在或不可访问")
+        history = _experience_evidence_history(db, [exp.id]).get(exp.id, [])
+        request = next((entry for entry in history if entry["id"] == request_id), None)
+        if not request:
+            raise HTTPException(status_code=404, detail="补证请求不存在")
+        reply = request["reply"]
+        if reply:
+            if reply["description"] != body.description:
+                raise HTTPException(status_code=409, detail="该补证请求已回复，请刷新后查看")
+            return {"experience": dict(_experience_dict(exp), evidence_requests=history)}
+        if exp.status != "needs_more_evidence" or history[-1]["id"] != request_id or not exp.confirmed:
+            raise HTTPException(status_code=409, detail="该补证请求已失效，请刷新后查看")
+        if not exp.course or not exp.course.active:
+            raise HTTPException(status_code=409, detail="课程已停用，无法重新送审")
+
+        now = utcnow()
+        db.add(ExperienceEvidenceReply(request_id=request_id, description=body.description, created_at=now))
+        exp.status = "pending_review"
+        exp.review_reason = ""
+        exp.submitted_at = exp.updated_at = now
+        _record_operation(db, user.id, "experience.reply_evidence", "experience", exp.id, details={"request_id": request_id})
+        db.commit()
+        request["reply"] = {"description": body.description, "submitted_at": _iso(now)}
+        return {"experience": dict(_experience_dict(exp), evidence_requests=history)}
+
     @app.post("/api/experiences/{experience_id}/review")
     def review_experience(experience_id: int, body: ReviewAction, db: Session = Depends(get_db), user: User = Depends(require_roles("reviewer", "admin"))):
         lock_catalog(db)
@@ -546,24 +606,29 @@ def create_app() -> FastAPI:
             raise HTTPException(status_code=404, detail="经验记录不存在")
         if exp.submitter_id == user.id:
             raise HTTPException(status_code=403, detail="审核员不得审核自己提交的内容")
-        if body.action in {"return", "reject", "unpublish"} and not body.reason.strip():
-            raise HTTPException(status_code=422, detail="退回、拒绝或下架必须填写理由")
-        if body.action in {"approve", "return", "reject"} and exp.status != "pending_review":
+        if body.expected_updated_at is not None and body.expected_updated_at != _iso(exp.updated_at):
+            raise HTTPException(status_code=409, detail="记录已更新，请刷新审核队列后重试")
+        if body.action != "approve" and not body.reason.strip():
+            raise HTTPException(status_code=422, detail="退回、拒绝、下架或暂缓补证必须填写理由")
+        if body.action != "unpublish" and exp.status != "pending_review":
             raise HTTPException(status_code=409, detail="只有待审核记录可以执行该动作")
         if body.action == "unpublish" and exp.status != "published":
             raise HTTPException(status_code=409, detail="只有已发布记录可以下架")
+        if body.action in {"approve", "request_evidence"} and not exp.confirmed:
+            raise HTTPException(status_code=409, detail="贡献者尚未确认抽取字段")
         if body.action == "approve" and (not exp.course or not exp.course.active):
             raise HTTPException(status_code=409, detail="课程已停用，无法发布经验")
         expected = "published" if body.action == "unpublish" else "pending_review"
-        next_status = {"approve": "published", "return": "returned", "reject": "rejected", "unpublish": "withdrawn"}[body.action]
+        next_status = {
+            "approve": "published", "return": "returned", "reject": "rejected",
+            "unpublish": "withdrawn", "request_evidence": "needs_more_evidence",
+        }[body.action]
         # Claim the status transition before writing its source or audit entries.
         changed = db.execute(update(Experience).where(Experience.id == exp.id, Experience.status == expected)
                              .values(status=next_status).execution_options(synchronize_session=False))
         if changed.rowcount != 1:
             raise HTTPException(status_code=409, detail="记录状态已变化，请刷新后重试")
         if body.action == "approve":
-            if not exp.confirmed:
-                raise HTTPException(status_code=409, detail="贡献者尚未确认抽取字段")
             privacy = _privacy_warnings(exp.raw_text + " " + " ".join([exp.difficulty or "", exp.assignments or "", exp.assessment or "", exp.advice or ""]))
             if privacy:
                 raise HTTPException(status_code=422, detail="发布前检测到可能的个人信息（" + "、".join(privacy) + "）。请退回或让贡献者修订文本并再次审核。")
@@ -585,6 +650,9 @@ def create_app() -> FastAPI:
             exp.status = "withdrawn"; exp.review_reason = body.reason.strip()
             if exp.source:
                 exp.source.status = "withdrawn"; exp.source.withdrawal_reason = body.reason.strip()
+        elif body.action == "request_evidence":
+            exp.status = next_status
+            exp.review_reason = body.reason.strip()
         exp.updated_at = utcnow()
         db.add(ReviewLog(reviewer_id=user.id, experience_id=exp.id, action=body.action, reason=body.reason.strip()))
         _record_operation(db, user.id, f"experience.{body.action}", "experience", exp.id, details={"reason": body.reason.strip(), "claim_group": body.claim_group})
@@ -630,8 +698,10 @@ def create_app() -> FastAPI:
             select(Course).where(or_(Course.active.is_(True), Course.experiences.any(and_(*eligible))))
             .order_by(Course.name, Course.school, Course.id)
         ).all()
+        history = _experience_evidence_history(db, [row.id for row in rows])
         return {
-            "results": [dict(_experience_dict(row), original_raw_text=row.original_raw_text or row.raw_text)
+            "results": [dict(_experience_dict(row), original_raw_text=row.original_raw_text or row.raw_text,
+                             evidence_requests=history.get(row.id, []))
                         for row in rows],
             "count": len(rows), "total": total, "queue_total": queue_total,
             "page": current_page, "page_size": limit, "total_pages": total_pages,

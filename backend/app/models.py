@@ -190,6 +190,13 @@ class ReviewLog(Base):
     reason: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
 
+class ExperienceEvidenceReply(Base):
+    __tablename__ = "experience_evidence_replies"
+    request_id: Mapped[int] = mapped_column(ForeignKey("review_logs.id"), primary_key=True)
+    description: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
 class Feedback(Base):
     __tablename__ = "feedback"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)

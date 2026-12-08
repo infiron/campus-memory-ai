@@ -1,11 +1,13 @@
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
+from threading import Barrier
 
 import pytest
 from sqlalchemy import create_engine, delete, inspect, select, text
 
 from app import database, main
 from app.database import SessionLocal
-from app.models import Course, Experience, OperationLog, ReviewLog, SourceRecord, User
+from app.models import Course, Experience, ExperienceEvidenceReply, OperationLog, ReviewLog, SourceRecord, User
 
 
 QUEUE = "/api/review/queue"
@@ -26,6 +28,8 @@ def courses():
     with SessionLocal() as db:
         exp_ids = list(db.scalars(select(Experience.id).where(Experience.course_id.in_(ids))))
         source_ids = list(db.scalars(select(SourceRecord.id).where(SourceRecord.course_id.in_(ids))))
+        review_ids = list(db.scalars(select(ReviewLog.id).where(ReviewLog.experience_id.in_(exp_ids))))
+        db.execute(delete(ExperienceEvidenceReply).where(ExperienceEvidenceReply.request_id.in_(review_ids)))
         db.execute(delete(ReviewLog).where(ReviewLog.experience_id.in_(exp_ids)))
         for target_type, target_ids in (("experience", exp_ids), ("source", source_ids)):
             db.execute(delete(OperationLog).where(
@@ -160,3 +164,98 @@ def test_submission_timestamp_migrates_as_unknown_for_legacy_rows(tmp_path, monk
             )
     finally:
         backend.dispose()
+
+
+def test_evidence_reply_requeues_the_same_experience_without_publishing_it(client, tokens, courses):
+    owner, reviewer, admin, reader = (tokens(name) for name in (
+        "contributor_demo", "reviewer_demo", "admin_demo", "reader_demo",
+    ))
+    course = courses[0]
+    original = "归纳证明复习时，我使用蓝色标签整理了实际步骤。"
+    created = client.post("/api/experiences", headers=owner, json={
+        "course_id": course, "term": TERM, "raw_text": original,
+    })
+    assert created.status_code == 200, created.text
+    experience_id = created.json()["experience"]["id"]
+    path = f"/api/experiences/{experience_id}"
+    confirmed = client.post(f"{path}/confirm", headers=owner, json={"difficulty": "归纳证明的复习顺序"})
+    assert confirmed.status_code == 200, confirmed.text
+    submitted = confirmed.json()["experience"]
+    params = {"experience_id": experience_id}
+    reason = "请补充能核查的课程公告出处。"
+    decision = {"action": "request_evidence", "reason": reason, "expected_updated_at": submitted["updated_at"]}
+    assert client.post(f"{path}/review", headers=owner, json=decision).status_code == 403
+    assert client.post(f"{path}/review", headers=reviewer, json=decision | {"reason": "  "}).status_code == 422
+    paused = client.post(f"{path}/review", headers=reviewer, json=decision)
+    assert paused.status_code == 200, paused.text
+    assert paused.json()["experience"]["status"] == "needs_more_evidence"
+    assert client.get(QUEUE, headers=reviewer, params=params).json()["total"] == 0
+    assert client.post(f"{path}/review", headers=reviewer,
+                       json={"action": "approve", "claim_group": "归纳证明复习"}).status_code == 409
+    assert client.post(f"{path}/confirm", headers=owner, json={}).status_code == 409
+    assert client.patch(path, headers=owner, json={"raw_text": original + "追加说明。"}).status_code == 409
+
+    def mine():
+        return next(row for row in client.get("/api/experiences/mine", headers=owner).json()["results"]
+                    if row["id"] == experience_id)
+
+    request, = mine()["evidence_requests"]
+    assert (request["reason"], request["reply"]) == (reason, None)
+    reply_path = f"{path}/evidence-requests/{request['id']}/reply"
+    description = "可在课程公告栏的归纳证明复习通知中核查。"
+    assert client.post(reply_path, json={"description": description}).status_code == 401
+    assert client.post(reply_path, headers=reader, json={"description": description}).status_code == 403
+    assert client.post(reply_path, headers=reviewer, json={"description": description}).status_code == 403
+    assert client.post(reply_path, headers=owner, json={"description": "  abc  "}).status_code == 422
+
+    ready = Barrier(2)
+
+    def reply():
+        ready.wait(timeout=5)
+        return client.post(reply_path, headers=owner, json={"description": description})
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        futures = [executor.submit(reply), executor.submit(reply)]
+        first, second = [future.result(timeout=10) for future in futures]
+    assert first.status_code == second.status_code == 200
+    exp = first.json()["experience"]
+    assert first.json() == second.json()
+    assert (exp["id"], exp["status"], exp["raw_text"], exp["difficulty"]) == (
+        experience_id, "pending_review", original, submitted["difficulty"],
+    )
+    assert exp["submitted_at"] > submitted["submitted_at"]
+    assert exp["submitted_at"] == exp["evidence_requests"][0]["reply"]["submitted_at"]
+    assert client.post(reply_path, headers=owner,
+                       json={"description": "这是另一份已经迟到的回复。"}).status_code == 409
+    current, = client.get(QUEUE, headers=reviewer, params=params).json()["results"]
+    assert current["original_raw_text"] == original
+    assert current["evidence_requests"] == mine()["evidence_requests"]
+    assert current["evidence_requests"][0]["reply"]["description"] == description
+    assert client.post(f"{path}/review", headers=reviewer, json=decision).status_code == 409
+    assert client.get("/api/search", params={"course_id": course}).json()["total"] == 0
+    answer = client.post("/api/qa", json={"course_id": course, "question": "归纳证明如何复习？"})
+    assert answer.status_code == 200, answer.text
+    assert answer.json()["citations"] == []
+
+    paused_again = client.post(f"{path}/review", headers=reviewer, json=decision | {
+        "expected_updated_at": current["updated_at"], "reason": "请补充公告的版本。",
+    })
+    assert paused_again.status_code == 200, paused_again.text
+    _, followup = mine()["evidence_requests"]
+    assert followup["id"] != request["id"] and followup["reply"] is None
+    replay = client.post(reply_path, headers=owner, json={"description": description})
+    assert replay.json()["experience"]["status"] == "needs_more_evidence"
+    assert mine()["evidence_requests"][-1]["reply"] is None
+
+    final_reply = client.post(f"{path}/evidence-requests/{followup['id']}/reply", headers=owner,
+                              json={"description": "复习通知标注为课程公告第二版。"})
+    assert final_reply.status_code == 200, final_reply.text
+    approved = client.post(f"{path}/review", headers=reviewer, json={"action": "approve", "claim_group": "归纳证明复习"})
+    assert approved.status_code == 200, approved.text
+    public = client.get(f"/api/sources/{approved.json()['experience']['source_id']}")
+    assert public.status_code == 200 and original in public.text
+    assert description not in public.text and reason not in public.text
+    audit = client.get("/api/admin/logs", headers=admin,
+                       params={"target_type": "experience", "target_id": experience_id}).json()
+    replies = [row["details"] for row in audit["operation_logs"] if row["action"] == "experience.reply_evidence"]
+    assert replies == [{"request_id": followup["id"]}, {"request_id": request["id"]}]

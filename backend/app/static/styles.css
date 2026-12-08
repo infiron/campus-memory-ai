@@ -530,6 +530,7 @@ a:hover { text-decoration: underline; }
 }
 #page-content[data-page="review"] .review-card .section-title-row,
 #page-content[data-page="review"] .review-card > .subsection-title,
+#page-content[data-page="review"] .review-card > .experience-evidence,
 #page-content[data-page="review"] .review-card > .notice,
 #page-content[data-page="review"] .review-card > .form-grid,
 #page-content[data-page="review"] .review-card > .grid,
@@ -541,6 +542,10 @@ a:hover { text-decoration: underline; }
 .review-card .review-texts { gap: 14px; }
 .review-texts h3 { margin: 0 0 6px; color: var(--ink); font-size: 12px; }
 .review-texts p { margin: 0; font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.experience-evidence { margin-block: 14px; }
+.experience-evidence-events { padding-inline-start: 22px; }
+.experience-evidence-events li + li { margin-top: 12px; }
+.experience-evidence-events p { margin: 4px 0 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* Sources and evidence: warmth identifies editable areas, white remains for records. */
 #page-content[data-page="sources"] .surface-results .result-item { padding-inline: 12px; }

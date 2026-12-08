@@ -107,7 +107,7 @@ function pageHeading(eyebrow, title, description, action="") {
 function cardHead(title, subtitle="", right="") { return `<div class="card-header"><div><h2 class="card-title">${esc(title)}</h2>${subtitle ? `<div class="card-subtitle">${esc(subtitle)}</div>` : ""}</div>${right}</div>`; }
 function emptyState(title, detail, icon="⌕") { return `<div class="empty-state"><div class="empty-icon">${icon}</div><strong>${esc(title)}</strong><p>${esc(detail)}</p></div>`; }
 function courseOptions(selected="") { return `<option value="">全部课程</option>` + state.courses.map(c => `<option value="${c.id}" ${String(selected)===String(c.id)?"selected":""}>${esc(c.name)} · ${esc(c.school)}</option>`).join(""); }
-function statusTag(status) { const cls = status === "published" || status === "active" ? "green" : ["pending_review","pending"].includes(status) ? "amber" : ["rejected","withdrawn","prohibited"].includes(status) ? "red" : status === "returned" ? "purple" : "gray"; return tag(statusLabels[status] || status, cls); }
+function statusTag(status) { const cls = status === "published" || status === "active" ? "green" : ["pending_review","pending","needs_more_evidence"].includes(status) ? "amber" : ["rejected","withdrawn","prohibited"].includes(status) ? "red" : status === "returned" ? "purple" : "gray"; return tag(statusLabels[status] || status, cls); }
 function sourceTypeLabel(t) { return ({student_experience:"学生经验",external_answer:"外部公开回答",official_document:"官方资料",other:"其他来源"})[t] || t; }
 
 async function refreshShared() {
@@ -500,6 +500,12 @@ function experienceProgress(exp) {
       type: "normal",
       message: "经验已提交，正在等待审核员处理。"
     },
+    needs_more_evidence: {
+      index: 1,
+      type: "normal",
+      stageLabel: "待补充证据",
+      message: "请按审核员的要求补充证据。提交后会自动返回待审核。"
+    },
     published: {
       index: 2,
       type: "normal",
@@ -547,12 +553,13 @@ function experienceProgress(exp) {
     const symbol = stageState === "complete"
       ? "✓"
       : String(index + 1);
+    const stageLabel = {complete:"已完成", current:current.stageLabel || "进行中", upcoming:"未开始", alert:"异常"};
 
     return `
       <div class="experience-progress-stage is-${stageState}">
         <span class="experience-progress-dot"
               aria-hidden="true">${symbol}</span>
-        <span>${label} · ${({complete:"已完成", current:"进行中", upcoming:"未开始", alert:"异常"})[stageState]}</span>
+        <span>${label} · ${stageLabel[stageState]}</span>
       </div>
     `;
   }).join("");
@@ -571,13 +578,22 @@ function experienceProgress(exp) {
 }
 
 
+function mineExperienceCard(exp) {
+  return `<article class="result-item" data-mine-experience="${exp.id}"><div class="result-top"><div><h3 class="result-title">${esc(exp.course_name)} · ${esc(exp.term)}</h3><div class="result-meta"><span>#EXP-${exp.id}</span><span>更新于 ${prettyDate(exp.updated_at)}</span></div></div><div class="tag-line">${statusTag(exp.status)}${exp.demo_data?tag("演示记录","amber"):""}</div></div>${experienceProgress(exp)}<p class="result-excerpt">${esc(exp.raw_text)}</p>${exp.review_reason && exp.status !== "needs_more_evidence" ?`<div class="notice warning" style="margin-top:10px">处理意见：${esc(exp.review_reason)}</div>`:""}${renderExperienceEvidence(exp, true)}<div class="result-actions">${["draft","returned"].includes(exp.status)?`<button class="btn btn-primary btn-inline" data-edit-exp="${exp.id}">继续编辑 / 重新送审</button>`:""}${exp.status==="published"?`<button class="btn btn-ghost btn-inline" data-revise-exp="${exp.id}">修订已发布经验</button>`:""}<button class="btn btn-ghost btn-inline" data-view-exp="${exp.id}">查看结构化字段</button></div><div id="exp-details-${exp.id}" class="hidden policy-callout" style="margin-top:12px">难点：${esc(exp.difficulty)}<br>作业：${esc(exp.assignments)}<br>考核：${esc(exp.assessment)}<br>建议：${esc(exp.advice)}</div></article>`;
+}
+
 async function renderMine(host) {
   if (!roleHas("contributor")) {host.innerHTML=pageHeading("MY RECORDS","我的记录",titles.mine[1])+`<div class="card card-pad">${emptyState("需要贡献者权限","登录贡献者账号后才能查看个人记录。","▤")}<div class="form-footer"><button class="btn btn-primary" id="mine-login">登录为贡献者</button></div></div>`;$("mine-login").addEventListener("click",()=>openLogin("contributor_demo"));return;}
   const data=await api("/experiences/mine");
-  host.innerHTML=pageHeading("MY EXPERIENCE RECORDS","我的记录",titles.mine[1],`<button class="btn btn-primary" id="new-experience">＋ 新建经验</button>`)+`<div class="card"><div class="result-bar"><span>共 ${data.results.length} 条个人记录</span><span>原文与抽取字段分开保存</span></div>${data.results.length?`<div class="result-list">${data.results.map(exp=>`<article class="result-item"><div class="result-top"><div><h3 class="result-title">${esc(exp.course_name)} · ${esc(exp.term)}</h3><div class="result-meta"><span>#EXP-${exp.id}</span><span>更新于 ${prettyDate(exp.updated_at)}</span></div></div><div class="tag-line">${statusTag(exp.status)}${exp.demo_data?tag("演示记录","amber"):""}</div></div>${experienceProgress(exp)}<p class="result-excerpt">${esc(exp.raw_text)}</p>${exp.review_reason?`<div class="notice warning" style="margin-top:10px">处理意见：${esc(exp.review_reason)}</div>`:""}<div class="result-actions">${["draft","returned"].includes(exp.status)?`<button class="btn btn-primary btn-inline" data-edit-exp="${exp.id}">继续编辑 / 重新送审</button>`:""}${exp.status==="published"?`<button class="btn btn-ghost btn-inline" data-revise-exp="${exp.id}">修订已发布经验</button>`:""}<button class="btn btn-ghost btn-inline" data-view-exp="${exp.id}">查看结构化字段</button></div><div id="exp-details-${exp.id}" class="hidden policy-callout" style="margin-top:12px">难点：${esc(exp.difficulty)}<br>作业：${esc(exp.assignments)}<br>考核：${esc(exp.assessment)}<br>建议：${esc(exp.advice)}</div></article>`).join("")}</div>`:emptyState("你还没有提交记录","从“提交经验”开始，先保存真实原文，再确认 AI 整理结果。","＋")}</div>`;
+  host.innerHTML=pageHeading("MY EXPERIENCE RECORDS","我的记录",titles.mine[1],`<button class="btn btn-primary" id="new-experience">＋ 新建经验</button>`)+`<div class="card"><div class="result-bar"><span>共 ${data.results.length} 条个人记录</span><span>原文与抽取字段分开保存</span></div>${data.results.length?`<div class="result-list">${data.results.map(mineExperienceCard).join("")}</div>`:emptyState("你还没有提交记录","从“提交经验”开始，先保存真实原文，再确认 AI 整理结果。","＋")}</div>`;
   $("new-experience").addEventListener("click",()=>{state.draft=null;navigate("submit")});
-  host.querySelectorAll("[data-view-exp]").forEach(b=>b.addEventListener("click",()=>{$(`exp-details-${b.dataset.viewExp}`).classList.toggle("hidden")}));
-  host.querySelectorAll("[data-revise-exp]").forEach(button => button.addEventListener("click", async () => {
+  bindMineExperienceActions(host);
+}
+
+function bindMineExperienceActions(root) {
+  bindExperienceEvidenceReplies(root);
+  root.querySelectorAll("[data-view-exp]").forEach(b=>b.addEventListener("click",()=>{$(`exp-details-${b.dataset.viewExp}`).classList.toggle("hidden")}));
+  root.querySelectorAll("[data-revise-exp]").forEach(button => button.addEventListener("click", async () => {
     if (!confirm("开始修订后，此经验会暂时退出公开检索。重新审核通过后恢复公开。")) return;
     button.disabled = true;
     try {
@@ -588,7 +604,7 @@ async function renderMine(host) {
       button.disabled = false;
     }
   }));
-  host.querySelectorAll("[data-edit-exp]").forEach(b=>b.addEventListener("click",async()=>{try{state.draft=await api(`/experiences/${b.dataset.editExp}`);navigate("submit");}catch(e){toast(e.message,true);}}));
+  root.querySelectorAll("[data-edit-exp]").forEach(b=>b.addEventListener("click",async()=>{try{state.draft=await api(`/experiences/${b.dataset.editExp}`);navigate("submit");}catch(e){toast(e.message,true);}}));
 }
 
 async function renderReview(host) {
