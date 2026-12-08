@@ -58,6 +58,8 @@ def ensure_schema_compatibility() -> None:
                 connection.execute(text("ALTER TABLE experiences ADD COLUMN original_raw_text TEXT NOT NULL DEFAULT ''"))
             if "author_visibility" not in experience_columns:
                 connection.execute(text("ALTER TABLE experiences ADD COLUMN author_visibility VARCHAR(40) NOT NULL DEFAULT 'anonymous'"))
+            if "submitted_at" not in experience_columns:
+                connection.execute(text("ALTER TABLE experiences ADD COLUMN submitted_at TIMESTAMP"))
             if "create_request_id" not in experience_columns:
                 connection.execute(text("ALTER TABLE experiences ADD COLUMN create_request_id VARCHAR(32)"))
             connection.execute(text(

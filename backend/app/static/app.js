@@ -306,7 +306,15 @@ function bindTermOptions(courseSelect, termSelect, filters) {
   update();
 }
 
-function searchPageControls(current, totalPages) {
+function paginatedResultSummary(data, emptySummary) {
+  if (!data.total) return emptySummary;
+  const last = (data.page - 1) * data.page_size + data.count;
+  const first = last - data.count + 1;
+  const range = first === last ? String(first) : `${first}–${last}`;
+  return `第 ${range} 条，共 ${data.total} 条`;
+}
+
+function pageControls(current, totalPages, label) {
   if (totalPages < 2) return "";
   const pages = [...new Set([1, current - 1, current, current + 1, totalPages])]
     .filter(page => page >= 1 && page <= totalPages).sort((left, right) => left - right);
@@ -314,12 +322,12 @@ function searchPageControls(current, totalPages) {
     const separator = index > 0 && page - pages[index - 1] > 1 ? '<span aria-hidden="true">…</span>' : "";
     const active = page === current;
     return `${separator}<button class="btn ${active ? "btn-primary" : "btn-ghost"}" type="button"
-      data-search-page="${page}" aria-label="第 ${page} 页" ${active ? 'aria-current="page"' : ""}>${page}</button>`;
+      data-page-number="${page}" aria-label="第 ${page} 页" ${active ? 'aria-current="page"' : ""}>${page}</button>`;
   }).join("");
-  return `<nav class="search-pagination" aria-label="检索结果分页">
-    <button class="btn btn-ghost" type="button" data-search-page="${current - 1}" ${current === 1 ? "disabled" : ""}>上一页</button>
+  return `<nav class="page-controls" aria-label="${label}">
+    <button class="btn btn-ghost" type="button" data-page-number="${current - 1}" ${current === 1 ? "disabled" : ""}>上一页</button>
     ${numbers}
-    <button class="btn btn-ghost" type="button" data-search-page="${current + 1}" ${current === totalPages ? "disabled" : ""}>下一页</button>
+    <button class="btn btn-ghost" type="button" data-page-number="${current + 1}" ${current === totalPages ? "disabled" : ""}>下一页</button>
   </nav>`;
 }
 
@@ -346,21 +354,18 @@ async function renderSearch(host, filters) {
     try {
       const data = await api(`/search?${params}`);
       if (search !== latestSearch || !resultsHost.isConnected) return;
-      const last = (data.page - 1) * data.page_size + data.count;
-      const first = last - data.count + 1;
-      const range = first === last ? String(first) : `${first}–${last}`;
-      const summary = data.total ? `第 ${range} 条，共 ${data.total} 条` : "共 0 条匹配资料";
+      const summary = paginatedResultSummary(data, "共 0 条匹配资料");
       resultsHost.innerHTML = `<div class="result-bar" id="search-summary" tabindex="-1" role="status"><strong>${summary}</strong></div>`
         + (data.count ? `<div class="result-list">${data.results.map(resultCard).join("")}</div>`
           : emptyState("没有找到匹配资料", "可尝试移除学期限制或使用更短关键词。未发布与已下架记录不会出现在这里。"))
-        + searchPageControls(data.page, data.total_pages);
+        + pageControls(data.page, data.total_pages, "检索结果分页");
       bindSourceDetails(resultsHost);
       if (focusResults) resultsHost.querySelector("#search-summary").focus();
-      resultsHost.querySelectorAll("[data-search-page]").forEach(button => {
+      resultsHost.querySelectorAll("[data-page-number]").forEach(button => {
         button.addEventListener("click", () => {
           const selected = selectedFilters();
           if (selected.toString() !== appliedFilters.toString()) doSearch(selected, 1, true);
-          else doSearch(appliedFilters, Number(button.dataset.searchPage), true);
+          else doSearch(appliedFilters, Number(button.dataset.pageNumber), true);
         });
       });
     } catch (error) {
@@ -589,34 +594,32 @@ async function renderMine(host) {
 async function renderReview(host) {
   if (!roleHas("reviewer","admin")) {host.innerHTML=pageHeading("REVIEW WORKBENCH","审核工作台",titles.review[1])+`<div class="card card-pad">${emptyState("审核权限受限","请登录审核员或管理员账号。后端会再次检查权限，前端隐藏按钮不作为安全控制。","✓")}<div class="form-footer"><button class="btn btn-primary" id="review-login">登录审核员</button></div></div>`;$("review-login").addEventListener("click",()=>openLogin("reviewer_demo"));return;}
   const published = state.reviewQueue === "published";
-  const data=await api(`/review/queue?queue_status=${state.reviewQueue}`);
-  if (state.page !== "review" || published !== (state.reviewQueue === "published")) return;
-  const tabs = `<div class="heading-actions" role="group" aria-label="审核队列筛选">
-    <button class="btn btn-ghost" aria-pressed="${!published}" data-review-queue="pending_review">待审核</button>
-    <button class="btn btn-ghost" aria-pressed="${published}" data-review-queue="published">已发布管理</button>
+  const tabs = `<div class="heading-actions" role="group" aria-label="审核队列">
+    <button class="btn btn-ghost" type="button" aria-pressed="${!published}" data-review-queue="pending_review">待审核</button>
+    <button class="btn btn-ghost" type="button" aria-pressed="${published}" data-review-queue="published">已发布管理</button>
   </div>`;
-  host.innerHTML=pageHeading("REVIEW WORKBENCH","审核工作台",titles.review[1],tabs)+`<div class="notice" style="margin-bottom:16px"><span class="notice-icon">i</span><div>审核通过时需要填写具体“主张/主题组”，用于区分哪些资料可以互相佐证。转载不增加独立来源数；审核员不能审核本人提交的内容。</div></div><div class="grid">${data.results.length?data.results.map(exp=>published ? `<div class="card card-pad review-card" data-review-id="${exp.id}">
-    <div class="section-title-row"><h2>${esc(exp.course_name)} · ${esc(exp.term)}</h2>${statusTag(exp.status)}</div>
-    <div class="result-meta">#EXP-${exp.id}</div><p class="result-excerpt">${esc(exp.raw_text)}</p>
-    <label class="field"><span class="field-label">下架理由（必填）</span><input class="input review-reason" maxlength="2000" required></label>
-    <div class="form-footer"><button class="btn btn-danger btn-inline" data-review-action="unpublish">下架</button></div>
-  </div>` : `<div class="card card-pad review-card" data-review-id="${exp.id}"><div class="section-title-row"><div><h2 style="margin:0;font-size:15px">${esc(exp.course_name)} · ${esc(exp.term)}</h2><p>#EXP-${exp.id} · 提交者 ${esc(exp.submitter_name)} · ${prettyDate(exp.created_at)}</p></div>${statusTag(exp.status)}</div><div class="subsection-title">当前文本 / 原始提交快照已保留</div><div class="policy-callout" style="white-space:pre-wrap">${esc(exp.raw_text)}</div>${exp.original_raw_text !== exp.raw_text ? `<details><summary>查看首次提交原文</summary><p class="policy-callout" style="white-space:pre-wrap">${esc(exp.original_raw_text)}</p></details>` : ""}${exp.privacy_warnings?.length?`<div class="notice warning" style="margin-top:10px"><span class="notice-icon">!</span><div>隐私检查提示：${esc(exp.privacy_warnings.join("、"))}。请先要求贡献者修订，系统会阻止直接发布。</div></div>`:""}<div class="subsection-title">AI整理字段（贡献者已确认）</div><div class="grid grid-2"><div class="policy-callout">难点：${esc(exp.difficulty)}</div><div class="policy-callout">作业：${esc(exp.assignments)}</div><div class="policy-callout">考核：${esc(exp.assessment)}</div><div class="policy-callout">建议：${esc(exp.advice)}</div></div><div class="form-grid" style="margin-top:14px"><div class="field"><label class="field-label">主张 / 主题组（通过时必填）</label><input class="input review-claim" placeholder="例如：线性代数-期末复习方法"></div><div class="field"><label class="field-label">处理理由（退回/拒绝必填）</label><input class="input review-reason" placeholder="说明审核结论与依据"></div></div><div class="grid grid-2" style="margin-top:11px"><label class="checkline"><input type="checkbox" class="review-conflict">该主张存在尚未解决的实质性冲突（会降低一致性分并禁止“最可信参考”标签）</label><label class="checkline"><input type="checkbox" class="review-major-change">已知重大课程变化（时效分T=30，并限制适用范围）</label></div><div class="form-footer"><button class="btn btn-success btn-inline" data-review-action="approve">通过并发布</button><button class="btn btn-ghost btn-inline" data-review-action="return">退回修改</button><button class="btn btn-danger btn-inline" data-review-action="reject">拒绝</button></div></div>`).join(""):emptyState(published ? "没有已发布经验" : "审核队列为空", published ? "审核通过的经验将出现在这里。" : "新的提交只有在贡献者确认后才会进入这里。","✓")}</div>`;
-  host.querySelectorAll("[data-review-queue]").forEach(btn=>btn.addEventListener("click",async()=>{
-    state.reviewQueue = btn.dataset.reviewQueue;
-    await renderPage();
-  }));
-  host.querySelectorAll("[data-review-action]").forEach(btn=>btn.addEventListener("click",async()=>{
-    const card=btn.closest(".review-card"), id=card.dataset.reviewId, action=btn.dataset.reviewAction;
-    const reason=card.querySelector(".review-reason").value.trim(), claim_group=(card.querySelector(".review-claim")?.value || "").trim(), unresolved_conflict=!!card.querySelector(".review-conflict")?.checked, major_course_change=!!card.querySelector(".review-major-change")?.checked;
-    if(action!=="approve"&&!reason){toast("退回、拒绝或下架必须填写理由。",true);return;}
-    if(action==="approve"&&claim_group.length<2){toast("请填写该记录支持的具体主张/主题组。",true);return;}
-    if(!confirm(({approve:"确定审核通过并公开该经验？",return:"确定退回该经验？",reject:"确定拒绝该经验？",unpublish:"确定下架？此经验将不再用于公开检索、评分或新的问答。"})[action]))return;
-    card.querySelectorAll("[data-review-action]").forEach(button => button.disabled = true);
-    try{await api(`/experiences/${id}/review`,{method:"POST",body:{action,reason,claim_group,unresolved_conflict,major_course_change}});toast("审核结果已记录。");await renderReview(host);await refreshShared();}catch(e){toast(e.message,true);}
-    finally{card.querySelectorAll("[data-review-action]").forEach(button => button.disabled = false);}
-  }));
+  host.innerHTML = pageHeading("REVIEW WORKBENCH", "审核工作台", titles.review[1], tabs) + `
+    <div class="notice" style="margin-bottom:16px"><span class="notice-icon">i</span>
+      <div>审核通过须填写具体主张或主题组。审核员不能审核本人提交的内容。</div>
+    </div>
+    <section class="card" aria-label="经验审核筛选">
+      <form id="review-filters" class="filters">
+        <div class="field"><label class="field-label" for="review-course">课程</label>
+          <select class="select" id="review-course" name="course_id">${courseOptions()}</select>
+        </div>
+        <label class="field"><span class="field-label">学期</span>
+          <input class="input" name="term" maxlength="80" placeholder="例如：2026秋">
+        </label>
+        <label class="field"><span class="field-label">经验编号</span>
+          <input class="input" name="experience_id" maxlength="24" placeholder="例如：#EXP-12">
+        </label>
+        <button class="btn btn-primary" type="submit">筛选经验</button>
+      </form>
+    </section>
+    <div id="experience-review-results"></div>`;
   mountCourseReview(host);
   mountMaintenance(host);
+  await mountReviewQueue(host);
 }
 
 async function renderSources(host) {

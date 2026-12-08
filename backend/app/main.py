@@ -10,7 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ConfigDict, SecretStr, StrictBool
-from sqlalchemy import String, cast, select, func, update
+from sqlalchemy import String, and_, cast, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
@@ -209,7 +209,7 @@ def _experience_dict(exp: Experience, include_raw: bool = True) -> dict:
         "difficulty": exp.difficulty, "assignments": exp.assignments, "assessment": exp.assessment,
         "advice": exp.advice, "status": exp.status, "confirmed": exp.confirmed,
         "ai_mode": exp.ai_mode, "ai_processed_at": _iso(exp.ai_processed_at),
-        "review_reason": exp.review_reason, "demo_data": exp.demo_data,
+        "review_reason": exp.review_reason, "demo_data": exp.demo_data, "submitted_at": _iso(exp.submitted_at),
         "created_at": _iso(exp.created_at), "updated_at": _iso(exp.updated_at),
         "submitter_id": exp.submitter_id, "submitter_name": exp.submitter.display_name if exp.submitter else "",
         "source_id": exp.source.id if exp.source else None,
@@ -534,7 +534,7 @@ def create_app() -> FastAPI:
         exp.confirmed = True
         exp.status = "pending_review"
         exp.review_reason = ""
-        exp.updated_at = utcnow()
+        exp.submitted_at = exp.updated_at = utcnow()
         db.commit(); db.refresh(exp)
         return {"experience": _experience_dict(exp), "message": "已送交人工审核；在审核通过前不会公开。"}
 
@@ -592,14 +592,52 @@ def create_app() -> FastAPI:
         return {"experience": _experience_dict(exp), "message": "审核操作已记录；检索仅读取当前有效发布状态。"}
 
     @app.get("/api/review/queue")
-    def review_queue(queue_status: Literal["pending_review", "published"] = "pending_review",
-                     db: Session = Depends(get_db), user: User = Depends(require_roles("reviewer", "admin"))):
-        order = Experience.updated_at.desc() if queue_status == "published" else Experience.created_at.asc()
-        rows = db.scalars(select(Experience).options(joinedload(Experience.course), joinedload(Experience.submitter),
-                                                      joinedload(Experience.source))
-                          .where(Experience.status == queue_status).order_by(order, Experience.id)).all()
-        return {"results": [dict(_experience_dict(row), original_raw_text=row.original_raw_text or row.raw_text)
-                            for row in rows]}
+    def review_queue(
+        queue_status: Literal["pending_review", "published"] = "pending_review",
+        course_id: int | None = Query(default=None, ge=1, le=2**63 - 1),
+        term: str | None = Query(default=None, max_length=80),
+        experience_id: int | None = Query(default=None, ge=1, le=2**63 - 1),
+        page: int = Query(default=1, ge=1),
+        limit: int = Query(default=30, ge=1, le=100),
+        db: Session = Depends(get_db), user: User = Depends(require_roles("reviewer", "admin")),
+    ):
+        eligible = [Experience.status == queue_status]
+        order = Experience.updated_at.desc()
+        if queue_status == "pending_review":
+            eligible.append(Experience.confirmed.is_(True))
+            order = func.coalesce(Experience.submitted_at, Experience.updated_at).asc()
+
+        filters = []
+        if course_id is not None:
+            filters.append(Experience.course_id == course_id)
+        if term and term.strip():
+            filters.append(Experience.term == term.strip())
+        if experience_id is not None:
+            filters.append(Experience.id == experience_id)
+
+        count_statement = select(func.count(Experience.id)).where(*eligible)
+        total = db.scalar(count_statement.where(*filters))
+        queue_total = db.scalar(count_statement) if filters else total
+        total_pages = (total + limit - 1) // limit
+        current_page = min(page, max(1, total_pages))
+        rows = db.scalars(
+            select(Experience).options(joinedload(Experience.course), joinedload(Experience.submitter),
+                                       joinedload(Experience.source))
+            .where(*eligible, *filters).order_by(order, Experience.id)
+            .offset((current_page - 1) * limit).limit(limit)
+        ).all()
+        courses = db.scalars(
+            select(Course).where(or_(Course.active.is_(True), Course.experiences.any(and_(*eligible))))
+            .order_by(Course.name, Course.school, Course.id)
+        ).all()
+        return {
+            "results": [dict(_experience_dict(row), original_raw_text=row.original_raw_text or row.raw_text)
+                        for row in rows],
+            "count": len(rows), "total": total, "queue_total": queue_total,
+            "page": current_page, "page_size": limit, "total_pages": total_pages,
+            "courses": [{"id": course.id, "name": course.name, "school": course.school,
+                         "code": course.code, "active": course.active} for course in courses],
+        }
 
     @app.post("/api/sources")
     def register_source(body: SourceCreate, db: Session = Depends(get_db), user: User = Depends(require_roles("admin"))):
