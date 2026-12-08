@@ -259,3 +259,93 @@ def test_evidence_reply_requeues_the_same_experience_without_publishing_it(clien
                        params={"target_type": "experience", "target_id": experience_id}).json()
     replies = [row["details"] for row in audit["operation_logs"] if row["action"] == "experience.reply_evidence"]
     assert replies == [{"request_id": followup["id"]}, {"request_id": request["id"]}]
+
+
+def test_withdrawn_experience_reopens_privately_and_requires_fresh_approval(client, tokens, courses):
+    owner, reviewer, admin = (tokens(name) for name in ("contributor_demo", "reviewer_demo", "admin_demo"))
+    course = courses[0]
+    original = "归纳魔方复习时用了旧版课堂讲义中的步骤。"
+    revised = "归纳魔方复习时改用公开教学公告列出的新版步骤。"
+    created = client.post("/api/experiences", headers=owner, json={
+        "course_id": course, "term": TERM, "raw_text": original,
+    })
+    assert created.status_code == 200, created.text
+    experience_id = created.json()["experience"]["id"]
+    url = f"/api/experiences/{experience_id}"
+    review = f"{url}/review"
+    approve = {"action": "approve", "claim_group": "归纳魔方复习"}
+    withdraw = {"action": "unpublish", "reason": "下架旧版讲义内容。"}
+    reopen = {"action": "reopen_revision", "reason": "请核对新版公告后重新送审。"}
+    withdrawn_queue = {"queue_status": "withdrawn", "experience_id": experience_id}
+
+    assert client.post(f"{url}/confirm", headers=owner, json={}).status_code == 200
+    assert client.post(review, headers=reviewer, json=reopen).status_code == 409
+    approved = client.post(review, headers=reviewer, json=approve)
+    assert approved.status_code == 200, approved.text
+    source_id = approved.json()["experience"]["source_id"]
+    source_url = f"/api/sources/{source_id}"
+    qa = {"course_id": course, "term": TERM, "question": "归纳魔方复习该怎么做？"}
+    old_answer = client.post("/api/qa", json=qa).json()
+    assert [row["id"] for row in old_answer["citations"]] == [source_id]
+
+    assert client.post(review, headers=reviewer, json=withdraw).status_code == 200
+    assert client.post(f"{url}/revise", headers=owner).status_code == 409
+    assert client.post(review, headers=owner, json=reopen).status_code == 403
+    assert client.get(QUEUE, headers=owner, params=withdrawn_queue).status_code == 403
+    assert client.post(review, headers=reviewer, json=reopen | {"reason": "  "}).status_code == 422
+    entry, = client.get(QUEUE, headers=reviewer, params=withdrawn_queue).json()["results"]
+    assert entry["reopen_block_reason"] is None
+    expected = reopen | {"expected_updated_at": entry["updated_at"]}
+    ready = Barrier(2)
+
+    def reopen_once(headers):
+        ready.wait(timeout=5)
+        return client.post(review, headers=headers, json=expected)
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        attempts = [executor.submit(reopen_once, headers) for headers in (reviewer, admin)]
+        results = [attempt.result(timeout=10) for attempt in attempts]
+    assert sorted(result.status_code for result in results) == [200, 409]
+    draft = next(result.json()["experience"] for result in results if result.status_code == 200)
+    assert (draft["id"], draft["status"], draft["confirmed"], draft["submitted_at"]) == (
+        experience_id, "draft", False, None,
+    )
+    assert draft["raw_text"] == original
+    assert client.get(QUEUE, headers=reviewer, params=withdrawn_queue).json()["total"] == 0
+    assert client.post(review, headers=reviewer, json=approve).status_code == 409
+    assert client.get(source_url).status_code == 404
+    assert client.get("/api/search", params={"course_id": course}).json()["total"] == 0
+    assert client.post("/api/qa", json=qa).json()["citations"] == []
+
+    assert client.patch(url, headers=owner, json={"raw_text": revised}).status_code == 200
+    assert client.post(f"{url}/confirm", headers=owner, json={}).status_code == 200
+    pending, = client.get(QUEUE, headers=reviewer, params={"experience_id": experience_id}).json()["results"]
+    assert (pending["original_raw_text"], pending["raw_text"]) == (original, revised)
+    assert [(row["action"], row["reason"]) for row in pending["withdrawal_history"]] == [
+        ("unpublish", withdraw["reason"]), ("reopen_revision", reopen["reason"]),
+    ]
+    assert client.get(source_url).status_code == 404
+    republished = client.post(review, headers=reviewer, json=approve)
+    assert republished.status_code == 200, republished.text
+    assert republished.json()["experience"]["source_id"] == source_id
+    assert client.get(source_url).json()["raw_text"] == revised
+    assert client.get(f"/api/answers/{old_answer['answer_id']}").json()["citations"] == []
+    audit = client.get("/api/admin/logs", headers=admin,
+                       params={"target_type": "experience", "target_id": experience_id}).json()
+    entries = [row for row in audit["operation_logs"] if row["action"] == "experience.reopen_revision"]
+    assert len(entries) == 1 and entries[0]["details"]["withdrawal_reason"] == withdraw["reason"]
+
+    assert client.post(review, headers=reviewer, json=withdraw).status_code == 200
+    with SessionLocal() as db:
+        db.get(Course, course).active = False
+        db.commit()
+    assert client.post(review, headers=reviewer, json=reopen).status_code == 409
+    with SessionLocal() as db:
+        db.get(Course, course).active = True
+        db.commit()
+    revoked = client.put(f"{source_url}/permission", headers=admin,
+                         json={"permission": "prohibited", "reason": "撤销旧版正文使用许可。"})
+    assert revoked.status_code == 200, revoked.text
+    blocked, = client.get(QUEUE, headers=reviewer, params=withdrawn_queue).json()["results"]
+    assert "全文使用许可" in blocked["reopen_block_reason"]
+    assert client.post(review, headers=admin, json=reopen).status_code == 409
