@@ -29,6 +29,31 @@ function reviewExperienceText(exp) {
   </div>`;
 }
 
+function reviewExperienceMetadata(exp) {
+  const attribution = value => value === "display_name" ? "显示账户昵称" : "匿名展示";
+  const comparison = exp.metadata_comparison;
+  const previous = comparison?.previous;
+  const rows = [];
+  if (previous && previous.course_id !== exp.course_id) {
+    const course = value => [value.course_name, value.school].filter(Boolean).join(" · ");
+    rows.push(["课程", course(previous), course(exp)]);
+  }
+  if (previous && previous.term !== exp.term) rows.push(["经历学期", previous.term, exp.term]);
+  if (previous && previous.author_visibility !== exp.author_visibility) {
+    rows.push(["公开署名", attribution(previous.author_visibility), attribution(exp.author_visibility)]);
+  }
+  return `<div class="review-metadata">
+    <p class="small muted">公开署名：${attribution(exp.author_visibility)}</p>
+    ${rows.length ? `<div class="policy-callout">
+      <strong>${comparison.baseline === "published" ? "与上次发布相比" : "与首次提交相比"}</strong>
+      <dl class="review-metadata-changes">
+        ${rows.map(([field, before, after]) => `<dt>${field}</dt>
+          <dd><span>修改前：${esc(before)}</span><span>现在：${esc(after)}</span></dd>`).join("")}
+      </dl>
+    </div>` : ""}
+  </div>`;
+}
+
 function renderExperienceRevisionHistory(exp, open = false) {
   const groups = [
     { title: "下架与修订记录", entries: exp.withdrawal_history },
@@ -74,7 +99,7 @@ function reviewManagementCard(exp) {
 
 function reviewCard(exp) {
   if (exp.status !== "pending_review") return reviewManagementCard(exp);
-  return `<div class="card card-pad review-card" data-review-id="${exp.id}" data-review-updated-at="${esc(exp.updated_at)}"><div class="section-title-row"><div><h2 style="margin:0;font-size:15px">${esc(exp.course_name)} · ${esc(exp.term)}</h2><p>#EXP-${exp.id} · 提交者 ${esc(exp.submitter_name)} · ${reviewSubmissionTime(exp)}</p></div>${statusTag(exp.status)}</div>${reviewExperienceText(exp)}${renderExperienceRevisionHistory(exp, true)}${renderExperienceEvidence(exp)}${exp.privacy_warnings?.length?`<div class="notice warning" style="margin-top:10px"><span class="notice-icon">!</span><div>隐私检查提示：${esc(exp.privacy_warnings.join("、"))}。请先要求贡献者修订，系统会阻止直接发布。</div></div>`:""}<div class="subsection-title">AI整理字段（贡献者已确认）</div><div class="grid grid-2"><div class="policy-callout">难点：${esc(exp.difficulty)}</div><div class="policy-callout">作业：${esc(exp.assignments)}</div><div class="policy-callout">考核：${esc(exp.assessment)}</div><div class="policy-callout">建议：${esc(exp.advice)}</div></div><div class="form-grid" style="margin-top:14px"><div class="field"><label class="field-label">主张 / 主题组（通过时必填）</label><input class="input review-claim" placeholder="例如：线性代数-期末复习方法"></div><div class="field"><label class="field-label" for="review-reason-${exp.id}">处理理由（退回、拒绝、补证必填）</label><textarea id="review-reason-${exp.id}" class="textarea review-reason" rows="2" maxlength="2000"
+  return `<div class="card card-pad review-card" data-review-id="${exp.id}" data-review-updated-at="${esc(exp.updated_at)}"><div class="section-title-row"><div><h2 style="margin:0;font-size:15px">${esc(exp.course_name)} · ${esc(exp.term)}</h2><p>#EXP-${exp.id} · 提交者 ${esc(exp.submitter_name)} · ${reviewSubmissionTime(exp)}</p></div>${statusTag(exp.status)}</div>${reviewExperienceMetadata(exp)}${reviewExperienceText(exp)}${renderExperienceRevisionHistory(exp, true)}${renderExperienceEvidence(exp)}${exp.privacy_warnings?.length?`<div class="notice warning" style="margin-top:10px"><span class="notice-icon">!</span><div>隐私检查提示：${esc(exp.privacy_warnings.join("、"))}。请先要求贡献者修订，系统会阻止直接发布。</div></div>`:""}<div class="subsection-title">AI整理字段（贡献者已确认）</div><div class="grid grid-2"><div class="policy-callout">难点：${esc(exp.difficulty)}</div><div class="policy-callout">作业：${esc(exp.assignments)}</div><div class="policy-callout">考核：${esc(exp.assessment)}</div><div class="policy-callout">建议：${esc(exp.advice)}</div></div><div class="form-grid" style="margin-top:14px"><div class="field"><label class="field-label">主张 / 主题组（通过时必填）</label><input class="input review-claim" placeholder="例如：线性代数-期末复习方法"></div><div class="field"><label class="field-label" for="review-reason-${exp.id}">处理理由（退回、拒绝、补证必填）</label><textarea id="review-reason-${exp.id}" class="textarea review-reason" rows="2" maxlength="2000"
         aria-describedby="review-reason-hint-${exp.id}" placeholder="说明审核结论、标记依据或需要补充的证据"></textarea>
       <div class="field-hint" id="review-reason-hint-${exp.id}" data-review-reason-hint aria-live="polite">通过时可选；勾选冲突或重大课程变化后必填。</div></div></div><div class="grid grid-2" style="margin-top:11px"><label class="checkline"><input type="checkbox" class="review-conflict">该主张存在尚未解决的实质性冲突（会降低一致性分并禁止“最可信参考”标签）</label><label class="checkline"><input type="checkbox" class="review-major-change">已知重大课程变化（时效分T=30，并限制适用范围）</label></div><div class="form-footer"><button class="btn btn-success btn-inline" data-review-action="approve">通过并发布</button><button class="btn btn-ghost btn-inline" data-review-action="return">退回修改</button><button class="btn btn-ghost btn-inline" data-review-action="request_evidence">暂缓补证</button><button class="btn btn-danger btn-inline" data-review-action="reject">拒绝</button></div></div>`;
 }

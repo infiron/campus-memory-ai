@@ -64,6 +64,9 @@ class ExperienceCreate(BaseModel):
 
 class ExperienceEdit(BaseModel):
     raw_text: str | None = Field(default=None, min_length=8, max_length=12000)
+    course_id: int | None = Field(default=None, ge=1, le=2**63 - 1)
+    term: str | None = Field(default=None, min_length=1, max_length=80)
+    author_visibility: Literal["anonymous", "display_name"] | None = None
     difficulty: str = Field(default="未提及", max_length=4000)
     assignments: str = Field(default="未提及", max_length=4000)
     assessment: str = Field(default="未提及", max_length=4000)
@@ -205,11 +208,42 @@ async def _extract_draft(text: str, course: str, term: str):
     return await extract_experience(text, course, term)
 
 
+def _experience_metadata(exp: Experience) -> dict:
+    return {
+        "course_id": exp.course_id,
+        "course_name": exp.course.name if exp.course else "",
+        "school": exp.course.school if exp.course else "",
+        "term": exp.term,
+        "author_visibility": exp.author_visibility or "anonymous",
+    }
+
+
+def _experience_course_locked(exp: Experience) -> bool:
+    return exp.source is not None or exp.published_metadata is not None or exp.status == "published"
+
+
+def _experience_metadata_comparison(exp: Experience) -> dict | None:
+    current = _experience_metadata(exp)
+    previous = exp.published_metadata
+    baseline = "published" if previous or exp.source else "original"
+    if not previous and exp.source:
+        previous = {
+            "course_id": exp.source.course_id, "course_name": exp.source.course_name, "school": exp.source.school,
+            "term": exp.source.term,
+            "author_visibility": "anonymous" if exp.source.author in {"", "匿名贡献者"} else "display_name",
+        }
+    previous = previous or exp.original_metadata
+    if previous and any(previous[key] != current[key] for key in ("course_id", "term", "author_visibility")):
+        return {"baseline": baseline, "previous": previous}
+    return None
+
+
 def _experience_dict(exp: Experience, include_raw: bool = True) -> dict:
     result = {
         "id": exp.id, "course_id": exp.course_id, "course_name": exp.course.name if exp.course else "",
         "school": exp.course.school if exp.course else "", "term": exp.term,
         "author_visibility": exp.author_visibility or "anonymous",
+        "course_locked": _experience_course_locked(exp),
         "original_snapshot_kept": bool(exp.original_raw_text),
         "privacy_warnings": _privacy_warnings(exp.raw_text + " " + " ".join([exp.difficulty or "", exp.assignments or "", exp.assessment or "", exp.advice or ""])),
         "difficulty": exp.difficulty, "assignments": exp.assignments, "assessment": exp.assessment,
@@ -282,6 +316,9 @@ def _reopen_revision_block(exp: Experience, reviewer_id: int) -> str | None:
 
 
 def _make_internal_source(db: Session, exp: Experience, reviewer: User, claim_group: str, unresolved_conflict: bool = False, major_course_change: bool = False) -> SourceRecord:
+    course = exp.course
+    title = f"{course.name} · {exp.term} 课程经验（已审核）"
+    author = exp.submitter.display_name if exp.author_visibility == "display_name" else "匿名贡献者"
     existing = db.scalar(select(SourceRecord).where(SourceRecord.experience_id == exp.id))
     if existing:
         if existing.permission == "full_text_allowed":
@@ -293,13 +330,14 @@ def _make_internal_source(db: Session, exp: Experience, reviewer: User, claim_gr
         existing.unresolved_conflict = unresolved_conflict
         existing.major_course_change = major_course_change
         existing.term = exp.term
+        existing.title = title
+        existing.author = author
         existing.has_concrete_scenario = bool(exp.difficulty and exp.difficulty != "未提及")
         existing.has_actionable_detail = bool(exp.advice and exp.advice != "未提及")
         return existing
-    course = exp.course
     source = SourceRecord(
         source_code=f"EXP-{exp.id:04d}", experience_id=exp.id, course_id=course.id,
-        title=f"{course.name} · {exp.term} 课程经验（已审核）", author=(exp.submitter.display_name if exp.author_visibility == "display_name" else "匿名贡献者"),
+        title=title, author=author,
         school=course.school, course_name=course.name, term=exp.term,
         claim_group=claim_group, content_excerpt=exp.raw_text,
         permission="full_text_allowed", status="active", link_status="not_applicable", author_verified=True,
@@ -465,7 +503,9 @@ def create_app() -> FastAPI:
                 Experience.submitter_id == user.id, Experience.create_request_id == request_key,
             ))
             if existing:
-                stored_request = (existing.course_id, existing.term, existing.original_raw_text, existing.author_visibility)
+                metadata = existing.original_metadata or _experience_metadata(existing)
+                stored_request = (metadata["course_id"], metadata["term"], existing.original_raw_text,
+                                  metadata["author_visibility"])
                 if stored_request != (body.course_id, term, initial_text, body.author_visibility):
                     raise HTTPException(status_code=409, detail="此保存请求已关联其他版本，请从我的记录查看原草稿。")
                 return {"experience": _experience_dict(existing), "message": "已找回保存的原文。",
@@ -475,6 +515,8 @@ def create_app() -> FastAPI:
         if not course or not course.active:
             raise HTTPException(status_code=404, detail="课程不存在或未启用")
         exp = Experience(course_id=course.id, submitter_id=user.id, term=term, raw_text=initial_text,
+                         original_metadata={"course_id": course.id, "course_name": course.name, "school": course.school,
+                                            "term": term, "author_visibility": body.author_visibility},
                          original_raw_text=initial_text, author_visibility=body.author_visibility,
                          create_request_id=request_key, difficulty="未提及", assignments="未提及",
                          assessment="未提及", advice="未提及", status="draft", confirmed=False)
@@ -545,20 +587,45 @@ def create_app() -> FastAPI:
         raw_text = body.raw_text.strip() if body.raw_text is not None else exp.raw_text
         if len(raw_text) < 8:
             raise HTTPException(status_code=422, detail="请填写至少 8 个字符的经验原文")
-        changed = raw_text != exp.raw_text
+        term = body.term.strip() if body.term is not None else exp.term
+        if not term:
+            raise HTTPException(status_code=422, detail="请填写经历学期")
+        visibility = body.author_visibility or exp.author_visibility
+        course_changed = body.course_id is not None and body.course_id != exp.course_id
+        course = exp.course
+        if course_changed:
+            if _experience_course_locked(exp):
+                raise HTTPException(status_code=409, detail="经验首次发布后不能更改关联课程")
+            course = db.get(Course, body.course_id)
+            if not course or not course.active:
+                raise HTTPException(status_code=404, detail="课程不存在或未启用")
+        term_changed = term != exp.term
+        needs_extraction = raw_text != exp.raw_text or course_changed or term_changed
         fields = {key: getattr(body, key).strip() or "未提及"
-                  for key in ("difficulty", "assignments", "assessment", "advice")}
-        if changed:
-            fields, mode = await _extract_draft(raw_text, exp.course.name if exp.course else "", exp.term)
+                  for key in ("difficulty", "assignments", "assessment", "advice") if key in body.model_fields_set}
+        if needs_extraction:
+            fields, mode = await _extract_draft(raw_text, course.name if course else "", term)
+        if course_changed:
+            lock_catalog(db)
+            db.refresh(course)
+            if not course.active:
+                raise HTTPException(status_code=409, detail="课程已停用，请重新选择")
         now = utcnow()
         saved = db.execute(update(Experience).where(
             Experience.id == exp.id, Experience.status == exp.status, Experience.updated_at == exp.updated_at
         ).values(updated_at=now).execution_options(synchronize_session=False))
         if saved.rowcount != 1:
             raise HTTPException(status_code=409, detail="记录已更新，请刷新后重试")
-        if changed:
+        if course_changed or term_changed or visibility != exp.author_visibility:
+            exp.original_metadata = exp.original_metadata or _experience_metadata(exp)
+        if course_changed:
+            exp.course = course
+        exp.term = term
+        exp.author_visibility = visibility
+        if raw_text != exp.raw_text:
             exp.original_raw_text = exp.original_raw_text or exp.raw_text
             exp.raw_text = raw_text
+        if needs_extraction:
             exp.ai_mode = mode
             exp.ai_processed_at = now
         for key, value in fields.items():
@@ -577,6 +644,10 @@ def create_app() -> FastAPI:
             raise HTTPException(status_code=403, detail="只能确认自己的记录")
         if exp.status not in {"draft", "returned"}:
             raise HTTPException(status_code=409, detail="当前状态不能重新送审")
+        if (body.course_id is not None and body.course_id != exp.course_id
+                or body.term is not None and body.term.strip() != exp.term
+                or body.author_visibility is not None and body.author_visibility != exp.author_visibility):
+            raise HTTPException(status_code=409, detail="请先保存课程、学期及公开署名的修改，再提交审核")
         if not exp.course or not exp.course.active:
             raise HTTPException(status_code=409, detail="课程已停用，无法送审")
         if not body.confirm:
@@ -693,6 +764,7 @@ def create_app() -> FastAPI:
             details.update(claim_group=group, unresolved_conflict=body.unresolved_conflict,
                            major_course_change=body.major_course_change)
             _make_internal_source(db, exp, user, group, body.unresolved_conflict, body.major_course_change)
+            exp.published_metadata = _experience_metadata(exp)
         elif body.action == "return":
             exp.status = "returned"; exp.review_reason = reason
             if exp.source:
@@ -768,6 +840,7 @@ def create_app() -> FastAPI:
         revisions = _experience_revision_history(db, ids)
         return {
             "results": [dict(_experience_dict(row), original_raw_text=row.original_raw_text or row.raw_text,
+                             metadata_comparison=_experience_metadata_comparison(row) if queue_status == "pending_review" else None,
                              evidence_requests=evidence.get(row.id, []),
                              reopen_block_reason=_reopen_revision_block(row, user.id)
                              if queue_status in {"withdrawn", "rejected"} else None,

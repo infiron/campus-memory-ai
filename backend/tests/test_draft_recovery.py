@@ -107,6 +107,8 @@ def test_existing_experiences_can_migrate_without_request_ids(tmp_path, monkeypa
         database.ensure_schema_compatibility()
         assert any(index["name"] == "uq_experiences_submitter_create_request" and index["unique"]
                    for index in inspect(legacy).get_indexes("experiences"))
+        columns = {column["name"] for column in inspect(legacy).get_columns("experiences")}
+        assert {"original_metadata", "published_metadata"} <= columns
         with legacy.connect() as connection:
             rows = connection.execute(text("SELECT id, raw_text, create_request_id FROM experiences ORDER BY id")).all()
             assert rows == [(1, "legacy first", None), (2, "legacy second", None)]

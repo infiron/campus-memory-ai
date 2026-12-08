@@ -533,6 +533,7 @@ a:hover { text-decoration: underline; }
 }
 #page-content[data-page="review"] .review-card .section-title-row,
 #page-content[data-page="review"] .review-card > .subsection-title,
+#page-content[data-page="review"] .review-card > .review-metadata,
 #page-content[data-page="review"] .review-card > .experience-evidence,
 #page-content[data-page="review"] .review-card > .experience-revision-history,
 #page-content[data-page="review"] .review-card > .notice,
@@ -546,6 +547,11 @@ a:hover { text-decoration: underline; }
 .review-card .review-texts { gap: 14px; }
 .review-texts h3 { margin: 0 0 6px; color: var(--ink); font-size: 12px; }
 .review-texts p { margin: 0; font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.review-metadata { margin-block: 12px; }
+.review-metadata .small { margin: 0 0 8px; }
+.review-metadata-changes { margin: 6px 0 0; }
+.review-metadata-changes dt { font-weight: 700; }
+.review-metadata-changes dd { margin: 0 0 6px; display: flex; flex-wrap: wrap; gap: 4px 18px; overflow-wrap: anywhere; }
 .experience-evidence, .experience-revision-history { margin-block: 14px; }
 .experience-evidence-events { padding-inline-start: 22px; }
 .experience-evidence-events li + li { margin-top: 12px; }

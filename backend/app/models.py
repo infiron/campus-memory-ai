@@ -82,6 +82,8 @@ class Experience(Base):
     term: Mapped[str] = mapped_column(String(80), index=True)
     raw_text: Mapped[str] = mapped_column(Text)
     original_raw_text: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    original_metadata: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
+    published_metadata: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
     author_visibility: Mapped[str] = mapped_column(String(40), default="anonymous", nullable=False)
     difficulty: Mapped[str] = mapped_column(Text, default="未提及")
     assignments: Mapped[str] = mapped_column(Text, default="未提及")

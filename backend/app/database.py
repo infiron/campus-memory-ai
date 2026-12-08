@@ -62,6 +62,9 @@ def ensure_schema_compatibility() -> None:
                 connection.execute(text("ALTER TABLE experiences ADD COLUMN submitted_at TIMESTAMP"))
             if "create_request_id" not in experience_columns:
                 connection.execute(text("ALTER TABLE experiences ADD COLUMN create_request_id VARCHAR(32)"))
+            for column in ("original_metadata", "published_metadata"):
+                if column not in experience_columns:
+                    connection.execute(text(f"ALTER TABLE experiences ADD COLUMN {column} JSON"))
             connection.execute(text(
                 "CREATE UNIQUE INDEX IF NOT EXISTS uq_experiences_submitter_create_request "
                 "ON experiences (submitter_id, create_request_id)"

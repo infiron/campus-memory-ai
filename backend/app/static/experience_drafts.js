@@ -121,12 +121,12 @@ function bindExperienceDraftWorkflow(host, experience) {
   const fieldsForm = host.querySelector("#draft-edit-form");
   const rawStatus = rawForm.querySelector("[data-draft-status]");
   const key = experience?.id ?? "new";
-  const rawNames = experience ? ["raw_text"] : ["course_id", "term", "raw_text", "author_visibility"];
+  const rawNames = ["course_id", "term", "raw_text", "author_visibility"];
   const initial = trackExperienceInputs(rawForm, key, rawNames);
   if (fieldsForm) trackExperienceInputs(fieldsForm, key, draftFieldNames);
   if (experienceDraftChanges.has(key)) rawStatus.textContent = "已恢复当前页面会话中未保存的编辑。";
 
-  if (!experience) {
+  if (!experience?.course_locked) {
     const courseSelect = rawForm.elements.course_id;
     const unavailable = !courseSelect.value && experienceDraftChanges.get(key)?.course_id;
     if (unavailable && !experienceCreateAttempt) {
@@ -169,9 +169,8 @@ function bindExperienceDraftWorkflow(host, experience) {
     runSave(rawStatus, "正在保存原文…", async () => {
       let response;
       if (experience) {
-        const fields = Object.fromEntries(draftFieldNames.map(name => [name, experience[name]]));
         response = await api(`/experiences/${experience.id}`, {
-          method: "PATCH", body: { ...fields, raw_text: inputs.raw_text }
+          method: "PATCH", body: { ...inputs, course_id: Number(inputs.course_id) }
         });
       } else {
         experienceCreateAttempt ??= {
@@ -217,9 +216,11 @@ function bindExperienceDraftWorkflow(host, experience) {
 
   fieldsForm.addEventListener("submit", event => {
     event.preventDefault();
-    if (rawForm.elements.raw_text.value !== initial.raw_text) {
-      fieldStatus.textContent = "原文还有未保存的编辑，请先保存原文再送审。";
-      rawForm.elements.raw_text.focus();
+    const changed = rawNames.find(name => rawForm.elements[name].value !== initial[name]);
+    if (changed) {
+      fieldStatus.textContent = changed === "raw_text" ? "原文还有未保存的编辑，请先保存原文再送审。"
+        : "课程、学期或公开署名有未保存的修改，请先保存再送审。";
+      rawForm.elements[changed].focus();
       return;
     }
     const body = { ...readExperienceInputs(fieldsForm, draftFieldNames), confirm: true };

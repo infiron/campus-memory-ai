@@ -1,6 +1,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from threading import Barrier
+from uuid import uuid4
 
 import pytest
 from sqlalchemy import create_engine, delete, inspect, select, text
@@ -480,3 +481,86 @@ def test_approval_requires_reason_only_for_selected_flags(client, tokens, course
     assert operation["details"] == {"reason": reason, "claim_group": group, **flags}
     review_log, = [row for row in audit["review_logs"] if row["action"] == "approve"]
     assert review_log["reason"] == reason
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_contributor_can_correct_metadata_and_course_locks_after_publication(client, tokens, courses, monkeypatch, legacy):
+    owner, reviewer = (tokens(name) for name in ("contributor_demo", "reviewer_demo"))
+    first_course, other_course, disabled_course = courses
+    requests = []
+
+    async def extract(text, course_name, term):
+        requests.append((text, course_name, term))
+        return dict.fromkeys(("difficulty", "assignments", "assessment", "advice"), f"整理范围 {term}"), "rule-fallback"
+
+    monkeypatch.setattr(main, "_extract_draft", extract)
+    original = {
+        "course_id": first_course, "term": TERM, "raw_text": "复习时使用编号卡片整理证明。",
+        "author_visibility": "anonymous",
+    }
+    headers = owner | {"Idempotency-Key": uuid4().hex}
+    created = client.post("/api/experiences", headers=headers, json=original)
+    assert created.status_code == 200, created.text
+    exp_id = created.json()["experience"]["id"]
+    url = f"/api/experiences/{exp_id}"
+    if legacy:
+        with SessionLocal() as db:
+            db.get(Experience, exp_id).original_metadata = None
+            db.commit()
+
+    assert client.patch(url, headers=owner, json={"course_id": disabled_course}).status_code == 404
+    assert client.patch(url, headers=owner, json={"term": "   "}).status_code == 422
+    assert client.post(f"{url}/confirm", headers=owner, json={"course_id": other_course}).status_code == 409
+    changed = {"course_id": other_course, "term": "2027春", "author_visibility": "display_name"}
+    updated = client.patch(url, headers=owner, json=changed)
+    assert updated.status_code == 200, updated.text
+    draft = updated.json()["experience"]
+    assert {key: draft[key] for key in changed} == changed
+    assert draft["raw_text"] == original["raw_text"]
+    assert draft["difficulty"] == "整理范围 2027春"
+    assert requests[-1] == (original["raw_text"], draft["course_name"], "2027春")
+
+    replay = client.post("/api/experiences", headers=headers, json=original)
+    assert replay.status_code == 200 and replay.json()["experience"] == draft
+    altered_retry = client.post("/api/experiences", headers=headers, json=original | changed)
+    assert altered_retry.status_code == 409
+    assert client.post(f"{url}/confirm", headers=owner, json={"difficulty": draft["difficulty"]}).status_code == 200
+    assert client.patch(url, headers=owner, json={"term": "2027秋"}).status_code == 409
+    entry, = client.get(QUEUE, headers=reviewer, params={"experience_id": exp_id, "course_id": other_course}).json()["results"]
+    assert entry["original_raw_text"] == original["raw_text"]
+    before = entry["metadata_comparison"]
+    assert before["baseline"] == "original"
+    assert all(before["previous"][key] == original[key] for key in changed)
+
+    approve = {"action": "approve", "claim_group": "编号卡片复习"}
+    published = client.post(f"{url}/review", headers=reviewer, json=approve)
+    assert published.status_code == 200, published.text
+    source_id = published.json()["experience"]["source_id"]
+    public_url = f"/api/sources/{source_id}"
+    public = client.get(public_url).json()
+    assert public["term"] == "2027春" and "2027春" in public["title"]
+    assert public["author"] == draft["submitter_name"]
+    started = client.post(f"{url}/revise", headers=owner)
+    assert started.status_code == 200 and started.json()["course_locked"] is True
+    assert client.patch(url, headers=owner, json={"course_id": first_course, "term": TERM}).status_code == 409
+    assert client.get(url, headers=owner).json()["term"] == "2027春"
+    assert client.get(public_url).status_code == 404
+
+    corrected = client.patch(url, headers=owner, json={"term": TERM, "author_visibility": "anonymous"})
+    assert corrected.status_code == 200, corrected.text
+    assert corrected.json()["experience"]["course_id"] == other_course
+    with SessionLocal() as db:
+        source = db.get(SourceRecord, source_id)
+        assert (source.term, source.author) == (public["term"], public["author"])
+    assert client.post(f"{url}/confirm", headers=owner, json={}).status_code == 200
+    entry, = client.get(QUEUE, headers=reviewer, params={"experience_id": exp_id}).json()["results"]
+    assert entry["metadata_comparison"]["baseline"] == "published"
+    assert entry["metadata_comparison"]["previous"]["term"] == "2027春"
+    assert entry["metadata_comparison"]["previous"]["author_visibility"] == "display_name"
+    assert client.get(public_url).status_code == 404
+    republished = client.post(f"{url}/review", headers=reviewer, json=approve)
+    assert republished.status_code == 200, republished.text
+    assert republished.json()["experience"]["source_id"] == source_id
+    latest = client.get(public_url).json()
+    assert latest["author"] == "匿名贡献者" and latest["term"] == TERM and TERM in latest["title"]
+    assert latest["raw_text"] == original["raw_text"]
