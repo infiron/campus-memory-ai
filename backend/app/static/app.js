@@ -904,6 +904,7 @@ $("dismiss-banner").addEventListener("click",()=>$("demo-banner").classList.add(
 window.addEventListener("keydown",e=>{if(e.key==="Escape"&&$("detail-dialog").open)$("detail-dialog").close();});
 
 (async function init(){
+  const setupToken = takePasswordSetupToken();
   try { await api("/health"); } catch (_) { $("page-content").innerHTML = `<div class="card card-pad"><h1>本地服务未启动</h1><p>请根据项目 README 在 backend 目录运行服务，然后刷新此页面。</p></div>`; return; }
   api("/auth/demo-accounts").then(data => {
     if (data.accounts.some(account => account.username === "super_admin_demo")) {
@@ -911,4 +912,5 @@ window.addEventListener("keydown",e=>{if(e.key==="Escape"&&$("detail-dialog").op
     }
   }).catch(() => {});
   await tryRestoreUser(); renderHeader(); await renderPage();
+  if (setupToken !== null) openPasswordSetup(setupToken);
 })();

@@ -4,15 +4,20 @@ function displayAssignedRoles(roles) {
 
 function renderAdminUsers(users) {
   return `<section class="card card-pad">
-    <div class="section-title-row"><h2>用户角色</h2></div>
+    <div class="section-title-row"><h2>用户角色</h2>
+      <button class="btn btn-primary btn-inline" type="button" data-create-account>新建账号</button>
+    </div>
     <p class="card-subtitle">超级管理员可管理普通管理员的角色和账号状态。两类管理员均可启用或停用非管理员账号。</p>
     <div class="result-list">${users.results.map(user => `<article class="permission-row" data-role-account="${user.id}">
       <div><strong>${esc(user.display_name)}</strong><div class="small muted mono">${esc(user.username)}</div>
-        <div>${tag(user.active ? "已启用" : "已停用", user.active ? "green" : "gray")}</div>
+        <div>${user.active && user.password_setup_pending
+      ? tag("待设置密码", "amber") : tag(user.active ? "已启用" : "已停用", user.active ? "green" : "gray")}</div>
       </div>
       <div class="pill-list">${user.roles.map(role => tag(roleLabels[role] || role)).join("")}</div>
       <div class="role-account-actions">
         <button class="btn btn-ghost btn-inline" type="button" data-edit-roles="${user.id}">修改角色</button>
+        ${user.can_reissue_setup ? `<button class="btn btn-ghost btn-inline" type="button"
+          data-reissue-setup="${user.id}">重新生成设置链接</button>` : ""}
         ${user.can_change_status ? `<button class="btn btn-ghost btn-inline" type="button"
           data-edit-account-status="${user.id}">${user.active ? "停用账号" : "启用账号"}</button>` : ""}
       </div>
@@ -22,6 +27,10 @@ function renderAdminUsers(users) {
 
 function bindAdminUserActions(host, users) {
   const byId = new Map(users.results.map(user => [String(user.id), user]));
+  host.querySelector("[data-create-account]").addEventListener("click", () => openAdminSetupDialog(host));
+  host.querySelectorAll("[data-reissue-setup]").forEach(button => {
+    button.addEventListener("click", () => openAdminSetupDialog(host, byId.get(button.dataset.reissueSetup)));
+  });
   host.querySelectorAll("[data-edit-roles]").forEach(button => {
     button.addEventListener("click", () => {
       openAdminRoleEditor(host, byId.get(button.dataset.editRoles));
@@ -118,7 +127,10 @@ function openAdminRoleEditor(host, user) {
     if (updated.id === state.user?.id) setUser(updated);
     try {
       await renderAdmin(host);
-      toast("角色已更新并记录日志。");
+      const adminChanged = assigned.has("admin") !== updated.roles.includes("admin");
+      toast(user.password_setup_pending && adminChanged
+        ? "角色已更新，请为该账号重新生成设置链接。"
+        : "角色已更新并记录日志。");
     } catch (error) {
       status.textContent = `角色已保存，用户列表刷新失败：${error.message}`;
     }

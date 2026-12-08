@@ -7,10 +7,11 @@ from typing import Literal
 
 from fastapi import FastAPI, Depends, Header, HTTPException, Query, status
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field, ConfigDict, StrictBool
+from pydantic import BaseModel, Field, ConfigDict, SecretStr, StrictBool
 from sqlalchemy import String, cast, select, func, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
 from .admin_insights import active_course_experience_count, router as insights_router
@@ -22,10 +23,11 @@ from .models import (User, Course, Experience, SourceRecord, AnswerRecord, Evide
                      ReviewLog, Feedback, OperationLog, SystemSetting, utcnow)
 from .security import (
     DEMO_SUPER_ADMIN_USERNAME, RoleName, can_manage_account_status, demo_super_admin_enabled,
-    editable_roles_for, get_current_user,
+    editable_roles_for, get_current_user, hash_password,
     get_optional_user, has_role, issue_token, require_roles, serialize_user, user_can_sign_in, verify_password,
 )
 from .seed import seed_database
+from .services.account_setup import DEMO_USERNAMES, clear_setup_token, issue_setup_token, valid_setup_user
 from .services.ai import extract_experience, answer_from_evidence, evidence_excerpt, rule_based_extract
 from .services.feedback import (
     FEEDBACK_HANDLE_ACTION, FEEDBACK_SUPPLEMENT_ACTION, feedback_history, matching_supplement,
@@ -148,6 +150,19 @@ class FeedbackHandle(BaseModel):
 class RoleUpdate(BaseModel):
     roles: list[RoleName]
     expected_roles: list[RoleName] | None = None
+
+class AccountCreate(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    username: str = Field(min_length=1, max_length=80)
+    display_name: str = Field(default="", max_length=120)
+    roles: list[RoleName] = Field(min_length=1)
+
+
+class PasswordSetup(BaseModel):
+    token: str = Field(pattern=r"^[A-Za-z0-9_-]{43}$")
+    password: SecretStr
+
 
 class AccountStatusUpdate(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
@@ -297,6 +312,28 @@ def create_app() -> FastAPI:
         if not user or not user_can_sign_in(user) or not verify_password(body.password, user.password_hash):
             raise HTTPException(status_code=401, detail="用户名或密码错误")
         return {"access_token": issue_token(user), "token_type": "bearer", "user": serialize_user(user)}
+
+    @app.post("/api/auth/setup-password")
+    def setup_password(body: PasswordSetup, db: Session = Depends(get_db)):
+        password = body.password.get_secret_value()
+        if not 14 <= len(password) <= 256 or not password.strip():
+            raise HTTPException(status_code=422, detail="密码须为 14～256 个字符，并包含非空白字符。")
+        unusable_link = "设置链接无效、已过期或已使用，请联系管理员重新获取。"
+        if not db.scalar(valid_setup_user(body.token).with_only_columns(User.id)):
+            raise HTTPException(status_code=410, detail=unusable_link)
+
+        password_hash = hash_password(password)
+        lock_catalog(db)
+        target = db.scalar(valid_setup_user(body.token))
+        if not target:
+            raise HTTPException(status_code=410, detail=unusable_link)
+        target.password_hash = password_hash
+        target.password_setup_pending = False
+        target.session_version += 1
+        clear_setup_token(target)
+        _record_operation(db, target.id, "user.setup.complete", "user", target.id)
+        db.commit()
+        return {"username": target.username}
 
     @app.get("/api/auth/me")
     def whoami(user: User = Depends(get_current_user)):
@@ -984,12 +1021,79 @@ def create_app() -> FastAPI:
             "editable_roles": editable_roles_for(actor, item),
             "can_change_status": can_manage_account_status(actor, item),
             "status_version": item.session_version,
+            "password_setup_pending": item.password_setup_pending,
+            "can_reissue_setup": (item.active and item.password_setup_pending and can_manage_account_status(actor, item)),
         }
 
     @app.get("/api/admin/users")
     def list_users(db: Session = Depends(get_db), user: User = Depends(require_roles("admin"))):
         users = db.scalars(select(User).order_by(User.id)).all()
         return {"results": [account_for_admin(user, item) for item in users]}
+
+    def setup_link_response(actor: User, user: User, token: str, status_code: int = 200) -> JSONResponse:
+        return JSONResponse(
+            {
+                "user": account_for_admin(actor, user), "setup_token": token,
+                "expires_at": user.setup_expires_at.isoformat() + "Z",
+            },
+            status_code=status_code,
+            headers={"Cache-Control": "no-store"},
+        )
+
+    @app.post("/api/admin/users", status_code=201)
+    def create_account(
+        body: AccountCreate, db: Session = Depends(get_db), user: User = Depends(require_roles("admin")),
+    ):
+        if not body.username.isprintable() or body.username.casefold() in DEMO_USERNAMES:
+            raise HTTPException(status_code=422, detail="请使用可显示且非演示账号的用户名。")
+        lock_admin_account_edit(db, user)
+        roles = set(body.roles)
+        if "super_admin" in roles:
+            raise HTTPException(status_code=403, detail="超级管理员账号由部署人员创建。")
+        if "admin" in roles and not has_role(user, "super_admin"):
+            raise HTTPException(status_code=403, detail="只有超级管理员可开通普通管理员账号。")
+        username_lookup = select(User.id).where(User.username == body.username)
+        duplicate_username = "此用户名已存在。"
+        if db.scalar(username_lookup):
+            raise HTTPException(status_code=409, detail=duplicate_username)
+        target = User(
+            username=body.username, display_name=body.display_name or body.username,
+            password_hash="", roles=sorted(roles), active=True, password_setup_pending=True,
+        )
+        setup_token = issue_setup_token(target)
+        db.add(target)
+        try:
+            db.flush()
+            _record_operation(db, user.id, "user.create", "user", target.id, details={
+                "username": target.username, "roles": target.roles, "setup_expires_at": _iso(target.setup_expires_at),
+            })
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            if db.scalar(username_lookup):
+                raise HTTPException(status_code=409, detail=duplicate_username)
+            raise
+        return setup_link_response(user, target, setup_token, status_code=201)
+
+    @app.post("/api/admin/users/{target_user_id}/setup-link")
+    def reissue_setup_link(
+        target_user_id: int, db: Session = Depends(get_db), user: User = Depends(require_roles("admin")),
+    ):
+        if not 1 <= target_user_id <= 2**63 - 1:
+            raise HTTPException(status_code=404, detail="用户不存在")
+        lock_admin_account_edit(db, user)
+        target = db.get(User, target_user_id)
+        if not target:
+            raise HTTPException(status_code=404, detail="用户不存在")
+        if not can_manage_account_status(user, target):
+            raise HTTPException(status_code=403, detail="当前账号无权为该用户生成设置链接。")
+        if not target.active or not target.password_setup_pending:
+            raise HTTPException(status_code=409, detail="仅可为已启用且待设置密码的账号生成链接。")
+        setup_token = issue_setup_token(target)
+        _record_operation(db, user.id, "user.setup.reissue", "user", target.id,
+                          details={"setup_expires_at": _iso(target.setup_expires_at)})
+        db.commit()
+        return setup_link_response(user, target, setup_token)
 
     @app.patch("/api/admin/users/{target_user_id}/roles")
     def update_roles(
@@ -1015,6 +1119,8 @@ def create_app() -> FastAPI:
         if restricted:
             raise HTTPException(status_code=403, detail="只有超级管理员可授予或移除其他账号的管理员角色。")
         if new_roles != old_roles:
+            if target.password_setup_pending and "admin" in (old_roles ^ new_roles):
+                clear_setup_token(target)
             target.roles = sorted(new_roles)
             _record_operation(db, user.id, "user.roles.update", "user", target.id, details={
                 "old_roles": sorted(old_roles), "new_roles": target.roles,
@@ -1046,6 +1152,8 @@ def create_app() -> FastAPI:
             raise HTTPException(status_code=409, detail="账号状态已更新，请刷新列表后重试。")
         old_active = target.active
         target.active = body.active
+        if not target.active:
+            clear_setup_token(target)
         target.session_version += 1
         _record_operation(db, user.id, "user.status.update", "user", target.id, details={
             "old_active": old_active, "new_active": target.active, "reason": body.reason,

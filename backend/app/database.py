@@ -22,9 +22,19 @@ def ensure_schema_compatibility() -> None:
     tables = set(inspect(engine).get_table_names())
     if "users" in tables:
         user_columns = {column["name"] for column in inspect(engine).get_columns("users")}
-        if "session_version" not in user_columns:
-            with engine.begin() as connection:
-                connection.execute(text("ALTER TABLE users ADD COLUMN session_version INTEGER NOT NULL DEFAULT 0"))
+        optional = {
+            "session_version": "INTEGER NOT NULL DEFAULT 0",
+            "password_setup_pending": "BOOLEAN NOT NULL DEFAULT FALSE",
+            "setup_token_digest": "VARCHAR(64)",
+            "setup_expires_at": "TIMESTAMP",
+        }
+        with engine.begin() as connection:
+            for column, definition in optional.items():
+                if column not in user_columns:
+                    connection.execute(text(f"ALTER TABLE users ADD COLUMN {column} {definition}"))
+            connection.execute(text(
+                "CREATE UNIQUE INDEX IF NOT EXISTS ix_users_setup_token_digest ON users (setup_token_digest)"
+            ))
     if "source_records" in tables:
         columns = {column["name"] for column in inspect(engine).get_columns("source_records")}
         with engine.begin() as connection:

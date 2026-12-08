@@ -20,7 +20,8 @@ def demo_super_admin_enabled() -> bool:
 
 
 def user_can_sign_in(user: User) -> bool:
-    return user.active and (user.username != DEMO_SUPER_ADMIN_USERNAME or demo_super_admin_enabled())
+    return (user.active and not user.password_setup_pending
+            and (user.username != DEMO_SUPER_ADMIN_USERNAME or demo_super_admin_enabled()))
 
 
 def has_role(user: User, *roles: RoleName) -> bool:

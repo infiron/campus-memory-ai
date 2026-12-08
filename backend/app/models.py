@@ -1,5 +1,5 @@
 from datetime import datetime, timezone
-from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text, JSON, UniqueConstraint
+from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text, JSON, UniqueConstraint, false
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from .database import Base
 
@@ -16,6 +16,9 @@ class User(Base):
     roles: Mapped[list] = mapped_column(JSON, default=list)
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     session_version: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    password_setup_pending: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    setup_token_digest: Mapped[str | None] = mapped_column(String(64), nullable=True, unique=True, index=True)
+    setup_expires_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     experiences: Mapped[list["Experience"]] = relationship(back_populates="submitter")
 
