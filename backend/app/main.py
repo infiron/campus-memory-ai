@@ -10,7 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ConfigDict, SecretStr, StrictBool
-from sqlalchemy import String, and_, cast, func, or_, select, update
+from sqlalchemy import String, and_, cast, delete, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 from sqlalchemy.sql import Select
@@ -1117,7 +1117,7 @@ def create_app() -> FastAPI:
         response: Response, page: int = Query(1, ge=1), limit: int = Query(10, ge=1, le=50),
         db: Session = Depends(get_db), user: User = Depends(get_current_user),
     ):
-        owned = AnswerRecord.user_id == user.id
+        owned = and_(AnswerRecord.user_id == user.id, AnswerRecord.deleted_at.is_(None))
         total = db.scalar(select(func.count(AnswerRecord.id)).where(owned))
         total_pages = (total + limit - 1) // limit
         current_page = min(page, max(total_pages, 1))
@@ -1140,7 +1140,8 @@ def create_app() -> FastAPI:
         unavailable = "回答记录不存在或不可访问"
         if not 1 <= answer_id <= 2**63 - 1:
             raise HTTPException(status_code=404, detail=unavailable)
-        answer = db.scalar(select(AnswerRecord).where(AnswerRecord.id == answer_id, AnswerRecord.user_id == user.id))
+        answer = db.scalar(select(AnswerRecord).where(AnswerRecord.id == answer_id, AnswerRecord.user_id == user.id,
+                                                      AnswerRecord.deleted_at.is_(None)))
         if not answer:
             raise HTTPException(status_code=404, detail=unavailable)
         response.headers["Cache-Control"] = "private, no-store"
@@ -1162,6 +1163,24 @@ def create_app() -> FastAPI:
                 "claim": link.claim, "stance": link.stance, "relevance_score": link.relevance_score, "credibility_score": link.credibility_score,
                 "credibility_grade": link.credibility_grade, "rule_version": link.rule_version,
                 "score_reference_date": _iso(link.score_reference_date)} for link in links]}
+
+    @app.delete("/api/answers/{answer_id}", status_code=204, response_class=Response)
+    def delete_answer(answer_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+        unavailable = "回答记录不存在或不可访问"
+        if not 1 <= answer_id <= 2**63 - 1:
+            raise HTTPException(status_code=404, detail=unavailable)
+        now = utcnow()
+        # Reserve the ID so SQLite cannot reuse it for an answer referenced by earlier feedback.
+        erased = db.execute(update(AnswerRecord).where(
+            AnswerRecord.id == answer_id, AnswerRecord.user_id == user.id, AnswerRecord.deleted_at.is_(None),
+        ).values(user_id=None, question="", answer_text="", note="", course_id=None, term=None,
+                 evidence_gap=None, helpfulness=None, sufficiency="unknown", model_mode="", created_at=now,
+                 deleted_at=now))
+        if erased.rowcount != 1:
+            raise HTTPException(status_code=404, detail=unavailable)
+        db.execute(delete(EvidenceLink).where(EvidenceLink.answer_id == answer_id))
+        db.commit()
+        return Response(status_code=204, headers={"Cache-Control": "private, no-store"})
 
     @app.post("/api/feedback")
     def submit_feedback(body: FeedbackCreate, db: Session = Depends(get_db), user: User = Depends(get_current_user)):

@@ -72,6 +72,7 @@ async function api(path, options={}) {
 }
 function setUser(user, token) {
   if (state.user?.id !== user?.id) {
+    $("qa-history-delete-dialog")?.remove();
     $("qa-history-dialog")?.remove();
     $("qa-result")?.replaceChildren();
     if ($("qa-question")) $("qa-question").value = "";
@@ -403,6 +404,7 @@ async function renderQA(host, filters) {
     try {
       const result = await api("/qa", {method:"POST", body:{question:q,course_id:course?Number(course):null,term:term||null}});
       if (!output.isConnected || state.token !== questionToken) return;
+      output.dataset.answerId = String(result.answer_id);
       const citationHTML = result.citations.length ? `<div class="subsection-title">引用来源（${result.citations.length}）</div>${result.citations.map((c,i)=>`<div class="citation-item"><div class="citation-title">[${i+1}] ${esc(c.title)} <span class="mono muted">${esc(c.source_code)}</span></div><div class="citation-meta"><span>${esc(sourceTypeLabel(c.source_type))}</span><span>${esc(c.school || "学校未注明")}</span><span>${esc(c.course_name || "课程未注明")}</span><span>${esc(c.term || "学期未注明")}</span>${c.demo_data?`<span>${tag("演示数据","amber")}</span>`:""}</div><div style="margin-top:7px">${scorePill(c.score,c.grade)} ${c.most_credible?tag("最可信参考","green"):""}</div>${c.scope_note?`<p class="small muted">${esc(c.scope_note)}</p>`:""}<div class="citation-actions" style="margin-top:8px;display:flex;flex-wrap:wrap;gap:8px"><button class="btn btn-ghost btn-inline" data-cite-detail="${c.id}">展开评分依据</button><button type="button" class="btn btn-ghost btn-inline" data-report-citation="${i}" title="将此引用作为纠错反馈提交，来源 ID 与问题类型会自动填入">⚑ 报告引用问题</button></div></div>`).join("")}` : `<div class="notice warning" style="margin-top:13px">未找到足够的可用证据。系统没有生成无来源结论。</div>`;
       $("qa-result").innerHTML = `<div class="tag-line">${result.sufficiency === "supported"?tag("存在多条可用证据","green"):result.sufficiency === "limited"?tag("样本有限","amber"):result.sufficiency === "conflict"?tag("存在冲突","red"):tag("证据不足","gray")}${tag(result.model_mode === "configured-model"?"模型筛选 · 原文摘录":result.model_mode === "insufficient"?"证据不足":"证据模板模式", "blue")}</div><div class="qa-answer">${esc(result.answer)}</div><div class="notice" style="margin-top:12px"><span class="notice-icon">i</span><div>${esc(result.notice)} ${esc(result.demo_warning || "")}</div></div>${citationHTML}`;
       $("qa-result").querySelectorAll("[data-cite-detail]").forEach(b=>b.addEventListener("click",async()=>{try{const c=await api(`/sources/${b.dataset.citeDetail}`);showSourceDetail(c);}catch(e){toast(e.message,true);}}));
@@ -410,6 +412,7 @@ async function renderQA(host, filters) {
       mountAnswerVoting(output, result);
     } catch(err) {
       if (output.isConnected && state.token === questionToken) {
+        delete output.dataset.answerId;
         output.innerHTML = `<div class="notice danger">${esc(err.message)}</div>`;
       }
     }

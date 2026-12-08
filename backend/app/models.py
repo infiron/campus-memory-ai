@@ -162,6 +162,7 @@ class AnswerRecord(Base):
     note: Mapped[str] = mapped_column(Text, default="")
     model_mode: Mapped[str] = mapped_column(String(60), default="evidence-template")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     evidence: Mapped[list["EvidenceLink"]] = relationship(back_populates="answer", cascade="all, delete-orphan")
 
 class EvidenceLink(Base):

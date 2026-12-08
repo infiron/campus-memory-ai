@@ -144,10 +144,12 @@ def test_answer_schema_upgrade_preserves_legacy_rows(tmp_path, monkeypatch):
         database.ensure_schema_compatibility()
         database.ensure_schema_compatibility()
         columns = {column["name"] for column in inspect(legacy_db).get_columns("answer_records")}
-        assert columns >= {"course_id", "term", "evidence_gap", "helpfulness"}
+        assert columns >= {"course_id", "term", "evidence_gap", "helpfulness", "deleted_at"}
         with legacy_db.connect() as connection:
-            assert connection.execute(text("SELECT * FROM answer_records")).one() == (
-                7, "legacy answer question", None, None, None, None
+            assert connection.execute(text(
+                "SELECT id, question, course_id, term, evidence_gap, helpfulness, deleted_at FROM answer_records"
+            )).one() == (
+                7, "legacy answer question", None, None, None, None, None
             )
     finally:
         legacy_db.dispose()

@@ -9,10 +9,25 @@ function mountAnswerHistory(host) {
       <button class="btn btn-ghost btn-inline" type="button" data-close-history autofocus>关闭</button>
     </div>
     <div data-answer-history></div>
+  </dialog>
+  <dialog class="dialog-card" id="qa-history-delete-dialog" aria-labelledby="qa-history-delete-title"
+    aria-describedby="qa-history-delete-description">
+    <h2 id="qa-history-delete-title">永久删除这条问答？</h2>
+    <p id="qa-history-delete-description">问题、回答和引用快照将被永久删除，无法恢复。已提交的反馈仍会保留。</p>
+    <p class="small" role="alert" data-delete-error></p>
+    <form class="result-actions" method="dialog">
+      <button class="btn btn-ghost" type="submit" data-cancel-delete autofocus>取消</button>
+      <button class="btn btn-danger" type="button" data-confirm-delete>永久删除</button>
+    </form>
   </dialog>`);
   const dialog = host.querySelector("#qa-history-dialog");
   const body = dialog.querySelector("[data-answer-history]");
+  const confirmation = host.querySelector("#qa-history-delete-dialog");
+  const confirmDelete = confirmation.querySelector("[data-confirm-delete]");
+  const cancelDelete = confirmation.querySelector("[data-cancel-delete]");
+  const deleteError = confirmation.querySelector("[data-delete-error]");
   let sequence = 0;
+  let deletion = null;
 
   function current(request) {
     return dialog.open && dialog.isConnected && state.token === token && state.page === "qa" && request === sequence;
@@ -55,9 +70,15 @@ function mountAnswerHistory(host) {
       </li>`).join("")}</ul>` : ""}
     <div class="result-actions">
       <button class="btn btn-primary" type="button" data-use-history-question>使用原问题</button>
+      <button class="btn btn-ghost" type="button" data-delete-history-answer>永久删除</button>
     </div>`;
     body.querySelector("[data-history-back]").addEventListener("click", () => load(page));
     body.querySelector("[data-use-history-question]").addEventListener("click", () => useQuestion(answer));
+    body.querySelector("[data-delete-history-answer]").addEventListener("click", () => {
+      deletion = { answer, page, request };
+      deleteError.textContent = "";
+      confirmation.showModal();
+    });
     body.querySelectorAll("[data-history-source]").forEach(button => button.addEventListener("click", async () => {
       try {
         const source = await api(`/sources/${button.dataset.historySource}`);
@@ -113,6 +134,38 @@ function mountAnswerHistory(host) {
     }
   }
 
+  confirmDelete.addEventListener("click", async () => {
+    if (!deletion || confirmDelete.disabled) return;
+    const { answer, page, request } = deletion;
+    if (!current(request)) return;
+    confirmDelete.disabled = cancelDelete.disabled = true;
+    deleteError.textContent = "";
+    try {
+      await api(`/answers/${answer.id}`, { method: "DELETE" });
+    } catch (error) {
+      if (error.status !== 404) {
+        deleteError.textContent = error.message;
+        return;
+      }
+    } finally {
+      confirmDelete.disabled = cancelDelete.disabled = false;
+    }
+    confirmation.close();
+    if (!dialog.isConnected || state.token !== token) return;
+    const output = host.querySelector("#qa-result");
+    if (output.dataset.answerId === String(answer.id)) {
+      delete output.dataset.answerId;
+      output.innerHTML = emptyState("已删除历史回答", "提交新的问题后，这里会显示回答与引用。");
+      const question = host.querySelector("#qa-question");
+      if (question.value.trim() === answer.question.trim()) question.value = "";
+    }
+    toast("已永久删除这条问答。");
+    if (current(request)) load(page);
+  });
+  confirmation.addEventListener("cancel", event => {
+    if (confirmDelete.disabled) event.preventDefault();
+  });
+  confirmation.addEventListener("close", () => { deletion = null; });
   dialog.querySelector("[data-close-history]").addEventListener("click", () => dialog.close());
   dialog.addEventListener("close", () => {
     if (!dialog.open) body.replaceChildren();

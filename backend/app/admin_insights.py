@@ -27,7 +27,8 @@ def set_answer_vote(
     answer_id: AnswerID, body: AnswerVote, db: Session = Depends(get_db), user: User = Depends(get_current_user),
 ):
     matched = db.execute(
-        update(AnswerRecord).where(AnswerRecord.id == answer_id, AnswerRecord.user_id == user.id)
+        update(AnswerRecord).where(AnswerRecord.id == answer_id, AnswerRecord.user_id == user.id,
+                                   AnswerRecord.deleted_at.is_(None))
         .values(helpfulness=body.vote)
     )
     if matched.rowcount != 1:
@@ -46,7 +47,7 @@ def active_course_experience_count(db: Session, status: str) -> int:
 def anonymized_metrics(db: Session = Depends(get_db), _: User = Depends(admin_role)):
     now = utcnow()
     start = now - timedelta(days=METRICS_DAYS)
-    recent_answer = AnswerRecord.created_at.between(start, now)
+    recent_answer = and_(AnswerRecord.created_at.between(start, now), AnswerRecord.deleted_at.is_(None))
     gap_count = func.count(AnswerRecord.id)
     gap_rows = db.execute(
         select(Course.school, Course.name, AnswerRecord.term, gap_count)

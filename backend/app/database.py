@@ -86,7 +86,7 @@ def ensure_schema_compatibility() -> None:
     if "answer_records" in tables:
         answer_columns = {column["name"] for column in inspect(engine).get_columns("answer_records")}
         optional = {"course_id": "INTEGER REFERENCES courses(id)", "term": "VARCHAR(80)",
-                    "evidence_gap": "BOOLEAN", "helpfulness": "VARCHAR(20)"}
+                    "evidence_gap": "BOOLEAN", "helpfulness": "VARCHAR(20)", "deleted_at": "TIMESTAMP"}
         with engine.begin() as connection:
             for column, definition in optional.items():
                 if column not in answer_columns:
