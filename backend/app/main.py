@@ -23,7 +23,10 @@ from .models import (User, Course, Experience, SourceRecord, AnswerRecord, Evide
 from .security import get_current_user, get_optional_user, require_roles, issue_token, verify_password, serialize_user
 from .seed import seed_database
 from .services.ai import extract_experience, answer_from_evidence, evidence_excerpt, rule_based_extract
-from .services.feedback import needs_resolution, resolution_records
+from .services.feedback import (
+    FEEDBACK_HANDLE_ACTION, FEEDBACK_SUPPLEMENT_ACTION, feedback_history, matching_supplement,
+    needs_resolution, resolution_records,
+)
 from .services.input_policy import privacy_warnings as _privacy_warnings, validate_source_url as _validate_source_url
 from .services.permission_records import (
     clear_permission_basis, permission_snapshot, record_permission_basis, source_for_registry, validate_permission_basis,
@@ -125,6 +128,13 @@ class FeedbackCreate(BaseModel):
     target_id: int
     category: Literal["outdated", "incorrect", "irrelevant_citation", "privacy", "other"]
     description: str = Field(min_length=5, max_length=3000)
+
+class FeedbackSupplement(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    description: str = Field(min_length=5, max_length=3000)
+    requested_at: str | None = Field(min_length=1, max_length=40)
+
 
 class FeedbackHandle(BaseModel):
     status: Literal["maintained", "updated", "disputed", "withdrawn", "needs_more_evidence"]
@@ -844,9 +854,57 @@ def create_app() -> FastAPI:
             {"id": f.id, "feedback_code": f.feedback_code, "target_type": f.target_type, "target_id": f.target_id,
              "category": f.category, "description": f.description, "status": f.status,
              "handling_note": f.handling_note, "created_at": _iso(f.created_at), "handled_at": _iso(f.handled_at),
+             "can_supplement": f.user_id == user.id and f.status == "needs_more_evidence",
              **({"resolution_log_id": f.resolution_log_id} if can_review else {})}
             for f in db.scalars(statement)
         ]}
+
+    @app.get("/api/feedback/{feedback_id}/history")
+    def read_feedback_history(
+        feedback_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user),
+    ):
+        if not 1 <= feedback_id <= 2**63 - 1:
+            raise HTTPException(status_code=404, detail="反馈记录不存在或不可访问")
+        statement = select(Feedback).where(Feedback.id == feedback_id)
+        if not set(user.roles or []).intersection({"reviewer", "admin"}):
+            statement = statement.where(Feedback.user_id == user.id)
+        feedback = db.scalar(statement)
+        if not feedback:
+            raise HTTPException(status_code=404, detail="反馈记录不存在或不可访问")
+        return {"results": feedback_history(db, feedback)}
+
+    @app.post("/api/feedback/{feedback_id}/supplements")
+    def supplement_feedback(
+        feedback_id: int, body: FeedbackSupplement, db: Session = Depends(get_db),
+        user: User = Depends(get_current_user),
+    ):
+        if not 1 <= feedback_id <= 2**63 - 1:
+            raise HTTPException(status_code=404, detail="反馈记录不存在或不可访问")
+        owner_id = user.id
+        owned_case = select(Feedback).where(Feedback.id == feedback_id, Feedback.user_id == owner_id)
+        if not db.scalar(owned_case):
+            raise HTTPException(status_code=404, detail="反馈记录不存在或不可访问")
+        if _privacy_warnings(body.description):
+            raise HTTPException(status_code=422, detail="补充说明可能包含私人联系方式，请先脱敏。")
+        requested_at = _parse_date(body.requested_at)
+        saved = db.execute(update(Feedback).where(
+            Feedback.id == feedback_id, Feedback.user_id == owner_id,
+            Feedback.status == "needs_more_evidence", Feedback.handled_at == requested_at,
+        ).values(status="pending", resolution_log_id=None).execution_options(synchronize_session=False))
+        if saved.rowcount == 1:
+            _record_operation(db, owner_id, FEEDBACK_SUPPLEMENT_ACTION, "feedback", feedback_id, details={
+                "status": "pending", "previous_status": "needs_more_evidence",
+                "requested_at": _iso(requested_at), "description": body.description,
+            })
+            db.commit()
+            return {"id": feedback_id, "status": "pending"}
+
+        db.rollback()
+        if matching_supplement(db, feedback_id, _iso(requested_at), body.description):
+            feedback = db.scalar(owned_case)
+            if feedback:
+                return {"id": feedback_id, "status": feedback.status}
+        raise HTTPException(status_code=409, detail="补证请求已处理或发生变化，请刷新反馈列表。")
 
     @app.get("/api/feedback/{feedback_id}/resolutions")
     def list_feedback_resolutions(feedback_id: int, status: Literal["updated", "withdrawn"],
@@ -885,7 +943,7 @@ def create_app() -> FastAPI:
             raise HTTPException(status_code=409, detail="反馈已更新，请刷新后重试")
         if feedback.target_type == "experience":
             db.add(ReviewLog(reviewer_id=user.id, experience_id=feedback.target_id, action=f"feedback.{body.status}", reason=body.handling_note.strip()))
-        _record_operation(db, user.id, "feedback.handle", "feedback", feedback.id, details={
+        _record_operation(db, user.id, FEEDBACK_HANDLE_ACTION, "feedback", feedback.id, details={
             "status": body.status, "note": note, "resolution_log_id": resolution_id,
         })
         db.commit()

@@ -248,6 +248,10 @@ a:hover { text-decoration: underline; }
 .result-bar strong { color: var(--ink); font-weight: 780; }
 .search-pagination { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 8px; padding: 14px; border-top: 1px solid var(--line); }
 .search-pagination .btn { min-width: 36px; }
+.feedback-history, .feedback-supplement { margin: 12px 0; }
+.feedback-event-list { padding-inline-start: 22px; }
+.feedback-event-list li + li { margin-top: 8px; }
+.feedback-event-text { margin: 4px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .result-list { display: flex; flex-direction: column; }
 .result-item { padding: 22px 0 24px; border-bottom: 1px solid var(--line); background: transparent; transition: border-color .16s ease, padding-left .16s ease; }
 .result-item:hover { background: transparent; }
