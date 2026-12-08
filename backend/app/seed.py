@@ -2,9 +2,8 @@ from datetime import datetime
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 from .config import settings
-from .database import Base, engine
 from .models import User, Course, Experience, SourceRecord, SystemSetting
-from .security import hash_password
+from .security import DEMO_SUPER_ADMIN_USERNAME, hash_password
 
 DEMO_PASSWORD = "demo123!"
 
@@ -12,9 +11,21 @@ def dt(value: str) -> datetime:
     return datetime.fromisoformat(value)
 
 
+def demo_super_admin() -> User:
+    return User(
+        username=DEMO_SUPER_ADMIN_USERNAME, display_name="演示超级管理员",
+        password_hash=hash_password(DEMO_PASSWORD), roles=["reader", "super_admin"], active=True,
+    )
+
+
 def seed_database(db: Session) -> None:
-    Base.metadata.create_all(bind=engine)
     if db.scalar(select(User.id).limit(1)):
+        seeded_catalog = db.scalar(select(SourceRecord.id).where(
+            SourceRecord.source_code == "M1", SourceRecord.demo_data.is_(True)
+        ))
+        if seeded_catalog and not db.scalar(select(User.id).where(User.username == DEMO_SUPER_ADMIN_USERNAME)):
+            db.add(demo_super_admin())
+            db.commit()
         return
     users = [
         User(username="reader_demo", display_name="演示查询者", password_hash=hash_password(DEMO_PASSWORD), roles=["reader"], active=True),
@@ -22,6 +33,7 @@ def seed_database(db: Session) -> None:
         User(username="reviewer_demo", display_name="演示审核员", password_hash=hash_password(DEMO_PASSWORD), roles=["reader", "reviewer"], active=True),
         User(username="admin_demo", display_name="演示管理员", password_hash=hash_password(DEMO_PASSWORD), roles=["reader", "admin", "reviewer"], active=True),
     ]
+    users.append(demo_super_admin())
     db.add_all(users); db.flush()
     u = {item.username: item for item in users}
     courses = [

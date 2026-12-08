@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from .database import get_db
 from .models import Course, CourseApplication, CourseCatalogState, Experience, OperationLog, SourceRecord, User, utcnow
-from .security import require_roles
+from .security import has_role, require_roles
 from .services.input_policy import privacy_warnings, validate_source_url
 
 router = APIRouter(prefix="/api")
@@ -172,7 +172,7 @@ def list_mine(db: Session = Depends(get_db), user: User = Depends(applicant_role
 @router.get("/course-applications/queue")
 def list_queue(stage: Literal["pending_review", "pending_admin"] = "pending_review",
                db: Session = Depends(get_db), user: User = Depends(reviewer_role)):
-    if stage == "pending_admin" and "admin" not in user.roles:
+    if stage == "pending_admin" and not has_role(user, "admin"):
         raise HTTPException(403, "只有管理员可查看待确认队列")
     rows = db.scalars(select(CourseApplication).where(CourseApplication.status == stage)
                       .order_by(CourseApplication.submitted_at, CourseApplication.id))
@@ -236,7 +236,7 @@ def decide(application_id: int, body: Decision, db: Session = Depends(get_db), u
     row = application_for_update(db, application_id, body.version)
     before, action = row.status, body.action
     reason, verification = body.reason.strip(), body.verification.strip()
-    admin = "admin" in user.roles
+    admin = has_role(user, "admin")
     if user.id == row.applicant_id:
         raise HTTPException(403, "申请人不能审核或确认自己的课程申请")
     if (action in {"approve", "direct_approve"} or before == "pending_admin") and not admin:

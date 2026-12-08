@@ -3,11 +3,38 @@ import hashlib
 import hmac
 import json
 import time
+from typing import Literal
 from fastapi import Depends, Header, HTTPException
 from sqlalchemy.orm import Session
 from .config import settings
 from .database import get_db
 from .models import User
+
+
+RoleName = Literal["reader", "contributor", "reviewer", "admin", "super_admin"]
+DEMO_SUPER_ADMIN_USERNAME = "super_admin_demo"
+
+
+def demo_super_admin_enabled() -> bool:
+    return settings.seed_demo_data and settings.app_env.lower() != "production"
+
+
+def user_can_sign_in(user: User) -> bool:
+    return user.active and (user.username != DEMO_SUPER_ADMIN_USERNAME or demo_super_admin_enabled())
+
+
+def has_role(user: User, *roles: RoleName) -> bool:
+    assigned = set(user.roles or ())
+    if "super_admin" in assigned:
+        assigned.add("admin")
+    return bool(assigned.intersection(roles))
+
+
+def editable_roles_for(actor: User, target: User) -> list[RoleName]:
+    editable: list[RoleName] = ["reader", "contributor", "reviewer"]
+    if actor.id != target.id and has_role(actor, "super_admin") and not has_role(target, "super_admin"):
+        editable.append("admin")
+    return editable
 
 
 def hash_password(password: str, salt: bytes | None = None) -> str:
@@ -58,7 +85,7 @@ def get_current_user(authorization: str | None = Header(default=None), db: Sessi
         raise HTTPException(status_code=401, detail="此操作需要登录")
     payload = decode_token(authorization[7:])
     user = db.get(User, int(payload["sub"]))
-    if not user or not user.active:
+    if not user or not user_can_sign_in(user):
         raise HTTPException(status_code=401, detail="用户不存在或已停用")
     return user
 
@@ -74,9 +101,9 @@ def get_optional_user(authorization: str | None = Header(default=None), db: Sess
         return None
 
 
-def require_roles(*roles: str):
+def require_roles(*roles: RoleName):
     def dependency(user: User = Depends(get_current_user)) -> User:
-        if not set(roles).intersection(user.roles or []):
+        if not has_role(user, *roles):
             raise HTTPException(status_code=403, detail=f"需要以下角色之一：{'、'.join(roles)}")
         return user
     return dependency

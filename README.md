@@ -47,7 +47,7 @@ API 文档：<http://127.0.0.1:8000/docs>
 
 ## 3. 本地演示账号
 
-仅本地演示使用，四个账号的初始密码都是 `demo123!`。前端右上角可切换角色。
+仅本地演示使用，演示账号的初始密码都是 `demo123!`。前端右上角可切换角色。
 
 | 用户名 | 角色 | 典型验证操作 |
 |---|---|---|
@@ -55,6 +55,7 @@ API 文档：<http://127.0.0.1:8000/docs>
 | `contributor_demo` | 查询者 + 贡献者 | 提交原文、确认 AI 字段、查看个人记录 |
 | `reviewer_demo` | 查询者 + 审核员 | 审核队列、通过/退回/拒绝、反馈处理 |
 | `admin_demo` | 查询者 + 审核员 + 管理员 | 来源许可、角色和规则配置、日志与维护建议 |
+| `super_admin_demo` | 查询者 + 超级管理员 | 继承管理员权限，可授予或移除其他账号的管理员角色 |
 
 所有 API 都在后端校验角色。仅隐藏前端按钮并不构成权限控制。生产部署须禁用演示数据、创建安全管理员账号、设置强 `SECRET_KEY`、使用 HTTPS，并完成部署环境的安全审查。匿名署名是默认值；选择公开昵称会记录在经验中。若文本检测到邮箱或常见手机号，审核发布会被阻止；贡献者可修订当前文本，首次提交快照仍保留为私有记录。此规则检测只是初步防护，不替代人工隐私审核。
 
@@ -151,7 +152,7 @@ cp .env.example .env
 docker compose up --build
 ```
 
-打开 <http://localhost:8000>。正式上线前把 `APP_ENV` 设置为 `production`、`SEED_DEMO_DATA=false`、设置强密钥并执行部署与安全核查。首次生产环境的管理员账号应通过 `scripts/create_admin.py` 安全创建，不要沿用演示账号。使用 Docker Compose 时，先确认 `APP_ENV=production`、`SEED_DEMO_DATA=false`、强随机 `SECRET_KEY` 与数据库卷配置，再执行 `docker compose exec campus-memory python /app/scripts/create_admin.py`；该脚本会交互式读取强密码，不会打印密码。
+打开 <http://localhost:8000>。正式上线前把 `APP_ENV` 设置为 `production`、`SEED_DEMO_DATA=false`、设置强密钥并执行部署与安全核查。首次生产环境通过 `scripts/create_admin.py --super-admin` 创建超级管理员。已有的普通管理员账号保留其角色，部署人员可用同一命令创建一个新的超级管理员。使用 Docker Compose 时，先确认 `APP_ENV=production`、`SEED_DEMO_DATA=false`、强随机 `SECRET_KEY` 与数据库卷配置，再执行 `docker compose exec campus-memory python /app/scripts/create_admin.py --super-admin`。该脚本会交互式读取强密码。省略 `--super-admin` 可建立普通管理员，网页中的角色编辑只能授予普通管理员权限。
 
 ## 9. 许可与第三方依赖说明
 

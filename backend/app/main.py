@@ -20,7 +20,10 @@ from .maintenance import router as maintenance_router
 from .database import Base, engine, get_db, SessionLocal, ensure_schema_compatibility
 from .models import (User, Course, Experience, SourceRecord, AnswerRecord, EvidenceLink,
                      ReviewLog, Feedback, OperationLog, SystemSetting, utcnow)
-from .security import get_current_user, get_optional_user, require_roles, issue_token, verify_password, serialize_user
+from .security import (
+    DEMO_SUPER_ADMIN_USERNAME, RoleName, demo_super_admin_enabled, editable_roles_for, get_current_user,
+    get_optional_user, has_role, issue_token, require_roles, serialize_user, user_can_sign_in, verify_password,
+)
 from .seed import seed_database
 from .services.ai import extract_experience, answer_from_evidence, evidence_excerpt, rule_based_extract
 from .services.feedback import (
@@ -142,7 +145,8 @@ class FeedbackHandle(BaseModel):
     resolution_log_id: int | None = Field(default=None, ge=1)
 
 class RoleUpdate(BaseModel):
-    roles: list[Literal["reader", "contributor", "reviewer", "admin"]]
+    roles: list[RoleName]
+    expected_roles: list[RoleName] | None = None
 
 class ScoreConfigUpdate(BaseModel):
     A: float = Field(ge=0, le=1)
@@ -241,6 +245,7 @@ def create_app() -> FastAPI:
         with SessionLocal() as db:
             initialize_catalog_lock(db)
             if settings.seed_demo_data:
+                lock_catalog(db)
                 seed_database(db)
         yield
 
@@ -261,7 +266,7 @@ def create_app() -> FastAPI:
         return {"status": "ok", "app": settings.app_name, "environment": settings.app_env, "version": app.version}
 
     @app.get("/api/auth/demo-accounts")
-    def demo_accounts():
+    def demo_accounts(db: Session = Depends(get_db)):
         # Never expose demo account names as sign-in hints in a production deployment.
         local_only = settings.app_env.lower() != "production"
         accounts = [
@@ -270,12 +275,17 @@ def create_app() -> FastAPI:
             {"username": "reviewer_demo", "label": "审核员", "roles": ["reader", "reviewer"]},
             {"username": "admin_demo", "label": "管理员", "roles": ["reader", "admin", "reviewer"]},
         ] if local_only else []
+        if demo_super_admin_enabled():
+            demo_super_admin = db.scalar(select(User).where(User.username == DEMO_SUPER_ADMIN_USERNAME))
+            if demo_super_admin and user_can_sign_in(demo_super_admin) and has_role(demo_super_admin, "super_admin"):
+                accounts.append({"username": demo_super_admin.username, "label": "超级管理员",
+                                 "roles": demo_super_admin.roles})
         return {"local_demo_only": local_only, "accounts": accounts}
 
     @app.post("/api/auth/login")
     def login(body: LoginRequest, db: Session = Depends(get_db)):
         user = db.scalar(select(User).where(User.username == body.username))
-        if not user or not user.active or not verify_password(body.password, user.password_hash):
+        if not user or not user_can_sign_in(user) or not verify_password(body.password, user.password_hash):
             raise HTTPException(status_code=401, detail="用户名或密码错误")
         return {"access_token": issue_token(user), "token_type": "bearer", "user": serialize_user(user)}
 
@@ -380,7 +390,7 @@ def create_app() -> FastAPI:
         exp = db.scalar(select(Experience).options(joinedload(Experience.course), joinedload(Experience.submitter), joinedload(Experience.source)).where(Experience.id == experience_id))
         if not exp:
             raise HTTPException(status_code=404, detail="经验记录不存在")
-        if exp.submitter_id != user.id and not set(user.roles or []).intersection({"reviewer", "admin"}):
+        if exp.submitter_id != user.id and not has_role(user, "reviewer", "admin"):
             raise HTTPException(status_code=403, detail="只能查看自己的未发布记录")
         return _experience_dict(exp)
 
@@ -602,7 +612,7 @@ def create_app() -> FastAPI:
     @app.get("/api/sources")
     def list_sources(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
         stmt = select(SourceRecord).options(joinedload(SourceRecord.experience), joinedload(SourceRecord.duplicate_of))
-        privileged = bool(set(user.roles or []).intersection({"admin", "reviewer"}))
+        privileged = has_role(user, "admin", "reviewer")
         if privileged:
             stmt = stmt.options(joinedload(SourceRecord.permission_verifier))
         else:
@@ -822,7 +832,7 @@ def create_app() -> FastAPI:
         target = db.get(target_model, body.target_id)
         if not target:
             raise HTTPException(status_code=404, detail="反馈目标不存在或不可访问")
-        if not set(user.roles or []).intersection({"reviewer", "admin"}):
+        if not has_role(user, "reviewer", "admin"):
             if body.target_type == "source":
                 public_target = db.scalar(select(SourceRecord.id).where(
                     SourceRecord.id == target.id, *public_source_filters()
@@ -846,7 +856,7 @@ def create_app() -> FastAPI:
 
     @app.get("/api/feedback")
     def list_feedback(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-        can_review = bool(set(user.roles or []).intersection({"reviewer", "admin"}))
+        can_review = has_role(user, "admin", "reviewer")
         statement = select(Feedback).order_by(Feedback.created_at.desc(), Feedback.id.desc())
         if not can_review:
             statement = statement.where(Feedback.user_id == user.id)
@@ -866,7 +876,7 @@ def create_app() -> FastAPI:
         if not 1 <= feedback_id <= 2**63 - 1:
             raise HTTPException(status_code=404, detail="反馈记录不存在或不可访问")
         statement = select(Feedback).where(Feedback.id == feedback_id)
-        if not set(user.roles or []).intersection({"reviewer", "admin"}):
+        if not has_role(user, "reviewer", "admin"):
             statement = statement.where(Feedback.user_id == user.id)
         feedback = db.scalar(statement)
         if not feedback:
@@ -954,18 +964,41 @@ def create_app() -> FastAPI:
     @app.get("/api/admin/users")
     def list_users(db: Session = Depends(get_db), user: User = Depends(require_roles("admin"))):
         users = db.scalars(select(User).order_by(User.id)).all()
-        return {"results": [serialize_user(item) for item in users]}
+        return {"results": [serialize_user(item) | {"editable_roles": editable_roles_for(user, item)} for item in users]}
 
     @app.patch("/api/admin/users/{target_user_id}/roles")
-    def update_roles(target_user_id: int, body: RoleUpdate, db: Session = Depends(get_db), user: User = Depends(require_roles("admin"))):
+    def update_roles(
+        target_user_id: int, body: RoleUpdate, db: Session = Depends(get_db),
+        user: User = Depends(require_roles("admin")),
+    ):
+        new_roles = set(body.roles)
+        if not new_roles:
+            raise HTTPException(status_code=422, detail="用户至少需要一个角色")
+        if not 1 <= target_user_id <= 2**63 - 1:
+            raise HTTPException(status_code=404, detail="用户不存在")
+
+        # Serialize role writes and recheck the operator after any preceding revocation.
+        lock_catalog(db)
+        db.refresh(user)
+        if not user_can_sign_in(user) or not has_role(user, "admin"):
+            raise HTTPException(status_code=403, detail="当前账号已无管理员权限")
         target = db.get(User, target_user_id)
         if not target:
             raise HTTPException(status_code=404, detail="用户不存在")
-        if not body.roles:
-            raise HTTPException(status_code=422, detail="用户至少需要一个角色")
-        old = target.roles; target.roles = sorted(set(body.roles))
-        _record_operation(db, user.id, "user.roles.update", "user", target.id, details={"old_roles": old, "new_roles": target.roles})
-        db.commit(); db.refresh(target)
+        old_roles = set(target.roles or ())
+        if body.expected_roles is not None and set(body.expected_roles) != old_roles:
+            raise HTTPException(status_code=409, detail="该账号的角色已更新，请刷新列表后重试。")
+        restricted = (old_roles ^ new_roles) - set(editable_roles_for(user, target))
+        if "super_admin" in restricted:
+            raise HTTPException(status_code=403, detail="超级管理员角色由部署人员配置。")
+        if restricted:
+            raise HTTPException(status_code=403, detail="只有超级管理员可授予或移除其他账号的管理员角色。")
+        if new_roles != old_roles:
+            target.roles = sorted(new_roles)
+            _record_operation(db, user.id, "user.roles.update", "user", target.id, details={
+                "old_roles": sorted(old_roles), "new_roles": target.roles,
+            })
+            db.commit()
         return serialize_user(target)
 
     @app.get("/api/admin/scoring-config")
