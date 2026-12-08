@@ -665,8 +665,11 @@ def create_app() -> FastAPI:
                 raise HTTPException(status_code=409, detail=blocked)
         if body.action in {"approve", "request_evidence"} and not exp.confirmed:
             raise HTTPException(status_code=409, detail="贡献者尚未确认抽取字段")
-        if body.action == "approve" and (not exp.course or not exp.course.active):
-            raise HTTPException(status_code=409, detail="课程已停用，无法发布经验")
+        if body.action == "approve":
+            if not exp.course or not exp.course.active:
+                raise HTTPException(status_code=409, detail="课程已停用，无法发布经验")
+            if (body.unresolved_conflict or body.major_course_change) and not reason:
+                raise HTTPException(status_code=422, detail="带审核标记发布时，请填写标记依据和通过理由")
         next_status = {
             "approve": "published", "return": "returned", "reject": "rejected",
             "unpublish": "withdrawn", "request_evidence": "needs_more_evidence",
@@ -687,6 +690,8 @@ def create_app() -> FastAPI:
                 raise HTTPException(status_code=422, detail="通过发布前，审核员需填写该资料所支持的具体主张/主题组，避免把不同主张混算为独立证据")
             exp.status = "published"
             exp.review_reason = reason
+            details.update(claim_group=group, unresolved_conflict=body.unresolved_conflict,
+                           major_course_change=body.major_course_change)
             _make_internal_source(db, exp, user, group, body.unresolved_conflict, body.major_course_change)
         elif body.action == "return":
             exp.status = "returned"; exp.review_reason = reason

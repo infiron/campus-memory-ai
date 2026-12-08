@@ -74,25 +74,57 @@ function reviewManagementCard(exp) {
 
 function reviewCard(exp) {
   if (exp.status !== "pending_review") return reviewManagementCard(exp);
-  return `<div class="card card-pad review-card" data-review-id="${exp.id}" data-review-updated-at="${esc(exp.updated_at)}"><div class="section-title-row"><div><h2 style="margin:0;font-size:15px">${esc(exp.course_name)} · ${esc(exp.term)}</h2><p>#EXP-${exp.id} · 提交者 ${esc(exp.submitter_name)} · ${reviewSubmissionTime(exp)}</p></div>${statusTag(exp.status)}</div>${reviewExperienceText(exp)}${renderExperienceRevisionHistory(exp, true)}${renderExperienceEvidence(exp)}${exp.privacy_warnings?.length?`<div class="notice warning" style="margin-top:10px"><span class="notice-icon">!</span><div>隐私检查提示：${esc(exp.privacy_warnings.join("、"))}。请先要求贡献者修订，系统会阻止直接发布。</div></div>`:""}<div class="subsection-title">AI整理字段（贡献者已确认）</div><div class="grid grid-2"><div class="policy-callout">难点：${esc(exp.difficulty)}</div><div class="policy-callout">作业：${esc(exp.assignments)}</div><div class="policy-callout">考核：${esc(exp.assessment)}</div><div class="policy-callout">建议：${esc(exp.advice)}</div></div><div class="form-grid" style="margin-top:14px"><div class="field"><label class="field-label">主张 / 主题组（通过时必填）</label><input class="input review-claim" placeholder="例如：线性代数-期末复习方法"></div><div class="field"><label class="field-label" for="review-reason-${exp.id}">处理理由（退回、拒绝、补证必填）</label><input id="review-reason-${exp.id}" class="input review-reason" maxlength="2000" placeholder="说明审核结论或需要补充的证据"></div></div><div class="grid grid-2" style="margin-top:11px"><label class="checkline"><input type="checkbox" class="review-conflict">该主张存在尚未解决的实质性冲突（会降低一致性分并禁止“最可信参考”标签）</label><label class="checkline"><input type="checkbox" class="review-major-change">已知重大课程变化（时效分T=30，并限制适用范围）</label></div><div class="form-footer"><button class="btn btn-success btn-inline" data-review-action="approve">通过并发布</button><button class="btn btn-ghost btn-inline" data-review-action="return">退回修改</button><button class="btn btn-ghost btn-inline" data-review-action="request_evidence">暂缓补证</button><button class="btn btn-danger btn-inline" data-review-action="reject">拒绝</button></div></div>`;
+  return `<div class="card card-pad review-card" data-review-id="${exp.id}" data-review-updated-at="${esc(exp.updated_at)}"><div class="section-title-row"><div><h2 style="margin:0;font-size:15px">${esc(exp.course_name)} · ${esc(exp.term)}</h2><p>#EXP-${exp.id} · 提交者 ${esc(exp.submitter_name)} · ${reviewSubmissionTime(exp)}</p></div>${statusTag(exp.status)}</div>${reviewExperienceText(exp)}${renderExperienceRevisionHistory(exp, true)}${renderExperienceEvidence(exp)}${exp.privacy_warnings?.length?`<div class="notice warning" style="margin-top:10px"><span class="notice-icon">!</span><div>隐私检查提示：${esc(exp.privacy_warnings.join("、"))}。请先要求贡献者修订，系统会阻止直接发布。</div></div>`:""}<div class="subsection-title">AI整理字段（贡献者已确认）</div><div class="grid grid-2"><div class="policy-callout">难点：${esc(exp.difficulty)}</div><div class="policy-callout">作业：${esc(exp.assignments)}</div><div class="policy-callout">考核：${esc(exp.assessment)}</div><div class="policy-callout">建议：${esc(exp.advice)}</div></div><div class="form-grid" style="margin-top:14px"><div class="field"><label class="field-label">主张 / 主题组（通过时必填）</label><input class="input review-claim" placeholder="例如：线性代数-期末复习方法"></div><div class="field"><label class="field-label" for="review-reason-${exp.id}">处理理由（退回、拒绝、补证必填）</label><textarea id="review-reason-${exp.id}" class="textarea review-reason" rows="2" maxlength="2000"
+        aria-describedby="review-reason-hint-${exp.id}" placeholder="说明审核结论、标记依据或需要补充的证据"></textarea>
+      <div class="field-hint" id="review-reason-hint-${exp.id}" data-review-reason-hint aria-live="polite">通过时可选；勾选冲突或重大课程变化后必填。</div></div></div><div class="grid grid-2" style="margin-top:11px"><label class="checkline"><input type="checkbox" class="review-conflict">该主张存在尚未解决的实质性冲突（会降低一致性分并禁止“最可信参考”标签）</label><label class="checkline"><input type="checkbox" class="review-major-change">已知重大课程变化（时效分T=30，并限制适用范围）</label></div><div class="form-footer"><button class="btn btn-success btn-inline" data-review-action="approve">通过并发布</button><button class="btn btn-ghost btn-inline" data-review-action="return">退回修改</button><button class="btn btn-ghost btn-inline" data-review-action="request_evidence">暂缓补证</button><button class="btn btn-danger btn-inline" data-review-action="reject">拒绝</button></div></div>`;
 }
 
 function bindReviewDecisions(resultsHost, refreshQueue) {
   const token = state.token;
-  resultsHost.querySelectorAll("[data-review-action]").forEach(button => {
-    button.addEventListener("click", async () => {
-      const card = button.closest(".review-card");
+  resultsHost.querySelectorAll(".review-card").forEach(card => {
+    const buttons = card.querySelectorAll("[data-review-action]");
+    if (!buttons.length) return;
+    const reasonInput = card.querySelector(".review-reason");
+    const conflict = card.querySelector(".review-conflict");
+    const majorChange = card.querySelector(".review-major-change");
+    const hint = card.querySelector("[data-review-reason-hint]");
+
+    function updateReasonRequirement() {
+      const needsReason = conflict.checked || majorChange.checked;
+      reasonInput.required = needsReason;
+      reasonInput.removeAttribute("aria-invalid");
+      hint.textContent = needsReason
+        ? "已勾选审核标记。请说明标记依据及为何仍可发布。"
+        : "通过时可选；勾选冲突或重大课程变化后必填。";
+    }
+    if (hint) {
+      conflict.addEventListener("change", updateReasonRequirement);
+      majorChange.addEventListener("change", updateReasonRequirement);
+      reasonInput.addEventListener("input", () => reasonInput.removeAttribute("aria-invalid"));
+      updateReasonRequirement();
+    }
+
+    async function submitDecision(event) {
+      const button = event.currentTarget;
       const id = card.dataset.reviewId;
       const action = button.dataset.reviewAction;
       const reopening = ["reopen_revision", "reopen_rejected"].includes(action);
-      const reason = card.querySelector(".review-reason").value.trim();
+      const reason = reasonInput.value.trim();
       const claimGroup = (card.querySelector(".review-claim")?.value || "").trim();
+      const unresolvedConflict = !!conflict?.checked;
+      const majorCourseChange = !!majorChange?.checked;
       if (action !== "approve" && !reason) {
         toast(reopening ? "重新开启修订必须填写理由。" : "退回、拒绝、下架或暂缓补证必须填写理由。", true);
         return;
       }
       if (action === "approve" && claimGroup.length < 2) {
         toast("请填写该记录支持的具体主张/主题组。", true);
+        return;
+      }
+      if (action === "approve" && (unresolvedConflict || majorCourseChange) && !reason) {
+        toast("带审核标记发布时，请填写标记依据和通过理由。", true);
+        reasonInput.setAttribute("aria-invalid", "true");
+        reasonInput.focus();
         return;
       }
       const confirmation = {
@@ -102,13 +134,12 @@ function bindReviewDecisions(resultsHost, refreshQueue) {
       };
       const prompt = reopening ? "确定重新开启修订？原贡献者可以编辑草稿，重新审核通过前经验仍不公开。" : confirmation[action];
       if (!confirm(prompt)) return;
-      const buttons = card.querySelectorAll("[data-review-action]");
       buttons.forEach(control => { control.disabled = true; });
       try {
         await api(`/experiences/${id}/review`, { method: "POST", body: {
           action, reason, claim_group: claimGroup, expected_updated_at: card.dataset.reviewUpdatedAt,
-          unresolved_conflict: !!card.querySelector(".review-conflict")?.checked,
-          major_course_change: !!card.querySelector(".review-major-change")?.checked,
+          unresolved_conflict: unresolvedConflict,
+          major_course_change: majorCourseChange,
         } });
         if (resultsHost.isConnected && token === state.token) {
           const message = reopening ? "已重新开启修订，原贡献者可以编辑草稿。"
@@ -122,7 +153,8 @@ function bindReviewDecisions(resultsHost, refreshQueue) {
       } finally {
         buttons.forEach(control => { control.disabled = false; });
       }
-    });
+    }
+    buttons.forEach(button => button.addEventListener("click", submitDecision));
   });
 }
 

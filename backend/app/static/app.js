@@ -849,6 +849,20 @@ async function renderFeedback(host) {
     });
   });
 }
+function renderAuditOperationDetails(row) {
+  if (row.action !== "experience.approve") {
+    return `<pre style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(JSON.stringify(row.details, null, 2))}</pre>`;
+  }
+  const details = row.details || {};
+  const flagLabel = value => typeof value === "boolean" ? (value ? "已标记" : "未标记") : "未记录";
+  return `<dl class="audit-approval-details">
+    <dt>主张 / 主题组</dt><dd>${esc(details.claim_group || "未记录")}</dd>
+    <dt>通过理由</dt><dd>${esc(details.reason || "未填写")}</dd>
+    <dt>未解决的实质性冲突</dt><dd>${flagLabel(details.unresolved_conflict)}</dd>
+    <dt>重大课程变化</dt><dd>${flagLabel(details.major_course_change)}</dd>
+  </dl>`;
+}
+
 async function renderAdmin(host) {
   if (!roleHas("admin")) {host.innerHTML=pageHeading("ADMIN & DELIVERY","管理与交付",titles.admin[1])+`<div class="card card-pad">${emptyState("管理员权限受限","角色维护、规则变更和完整操作日志仅管理员可访问。","⚙")}<div class="form-footer"><button class="btn btn-primary" id="admin-login">登录管理员</button></div></div>`;$("admin-login").addEventListener("click",()=>openLogin("admin_demo"));return;}
   const requestToken = state.token;
@@ -880,7 +894,7 @@ async function renderAdmin(host) {
       }
       const limitNotice = data.has_more.operation_logs || data.has_more.review_logs
         ? `<p class="small muted">列表仅显示每类最近 ${data.limit} 条匹配记录。可缩小查询范围或增加显示条数。</p>` : "";
-      const operationTable = operations.length ? `<div class="subsection-title">操作日志（${operations.length}）</div><div class="table-wrap"><table class="data-table"><thead><tr><th>记录 ID</th><th>时间</th><th>操作者</th><th>动作</th><th>目标</th><th>结果</th><th>细节</th></tr></thead><tbody>${operations.map(row => `<tr><td>${esc(row.id)}</td><td>${logTime(row.created_at)}</td><td>${esc(row.actor_id ?? "系统")}</td><td>${esc(row.action)}</td><td>${esc(row.target_type)} #${esc(row.target_id)}</td><td>${esc(row.result === "success" ? "成功" : row.result)}</td><td><details><summary>查看细节</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(JSON.stringify(row.details, null, 2))}</pre></details></td></tr>`).join("")}</tbody></table></div>` : "";
+      const operationTable = operations.length ? `<div class="subsection-title">操作日志（${operations.length}）</div><div class="table-wrap"><table class="data-table"><thead><tr><th>记录 ID</th><th>时间</th><th>操作者</th><th>动作</th><th>目标</th><th>结果</th><th>细节</th></tr></thead><tbody>${operations.map(row => `<tr><td>${esc(row.id)}</td><td>${logTime(row.created_at)}</td><td>${esc(row.actor_id ?? "系统")}</td><td>${esc(row.action)}</td><td>${esc(row.target_type)} #${esc(row.target_id)}</td><td>${esc(row.result === "success" ? "成功" : row.result)}</td><td><details><summary>查看细节</summary>${renderAuditOperationDetails(row)}</details></td></tr>`).join("")}</tbody></table></div>` : "";
       const reviewTable = reviews.length ? `<div class="subsection-title">审核记录（${reviews.length}）</div><div class="table-wrap"><table class="data-table"><thead><tr><th>时间</th><th>审核员</th><th>经验 ID</th><th>动作</th><th>理由</th></tr></thead><tbody>${reviews.map(row => `<tr><td>${logTime(row.created_at)}</td><td>${esc(row.reviewer_id)}</td><td>${esc(row.experience_id)}</td><td>${esc(row.action)}</td><td>${esc(row.reason || "未填写")}</td></tr>`).join("")}</tbody></table></div>` : "";
       logsOutput.innerHTML = limitNotice + operationTable + reviewTable;
     } catch (error) {

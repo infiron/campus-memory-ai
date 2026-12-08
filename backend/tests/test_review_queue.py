@@ -437,3 +437,46 @@ def test_rejected_experience_can_only_be_reopened_by_administrators(client, toke
                        params={"target_type": "experience", "target_id": exp_id}).json()["operation_logs"]
     reopened, = [row for row in audit if row["action"] == "experience.reopen_rejected"]
     assert reopened["details"]["rejection_reason"] == rejected["reason"]
+
+
+@pytest.mark.parametrize(("conflict", "course_change"), [(False, False), (True, False), (False, True), (True, True)])
+def test_approval_requires_reason_only_for_selected_flags(client, tokens, courses, conflict, course_change):
+    owner, reviewer, admin = (tokens(name) for name in ("contributor_demo", "reviewer_demo", "admin_demo"))
+    course = courses[0]
+    created = client.post("/api/experiences", headers=owner, json={
+        "course_id": course, "term": TERM, "raw_text": "复习归纳证明时需要按章整理辅助练习。",
+    })
+    assert created.status_code == 200, created.text
+    exp_id = created.json()["experience"]["id"]
+    path = f"/api/experiences/{exp_id}"
+    assert client.post(f"{path}/confirm", headers=owner, json={}).status_code == 200
+    group = "归纳证明复习"
+    flags = {"unresolved_conflict": conflict, "major_course_change": course_change}
+    approval = {"action": "approve", "claim_group": f" {group} ", **flags}
+    audit_params = {"target_type": "experience", "target_id": exp_id}
+    reason = ""
+    if conflict or course_change:
+        for missing in ({}, {"reason": " \t\n "}):
+            response = client.post(f"{path}/review", headers=reviewer, json=approval | missing)
+            assert response.status_code == 422 and "标记依据" in response.json()["detail"]
+        pending, = client.get(QUEUE, headers=reviewer, params={"experience_id": exp_id}).json()["results"]
+        assert pending["source_id"] is None
+        before = client.get("/api/admin/logs", headers=admin, params=audit_params).json()
+        assert all(row["action"] != "experience.approve" for row in before["operation_logs"])
+        assert all(row["action"] != "approve" for row in before["review_logs"])
+        reason = "已核对课程说明，保留有明确学期边界的复习参考。"
+        approval["reason"] = f" {reason} "
+
+    outcome = client.post(f"{path}/review", headers=reviewer, json=approval)
+    assert outcome.status_code == 200, outcome.text
+    experience = outcome.json()["experience"]
+    assert experience["status"] == "published"
+    with SessionLocal() as db:
+        source = db.get(SourceRecord, experience["source_id"])
+        assert source.claim_group == group
+        assert (source.unresolved_conflict, source.major_course_change) == (conflict, course_change)
+    audit = client.get("/api/admin/logs", headers=admin, params=audit_params).json()
+    operation, = [row for row in audit["operation_logs"] if row["action"] == "experience.approve"]
+    assert operation["details"] == {"reason": reason, "claim_group": group, **flags}
+    review_log, = [row for row in audit["review_logs"] if row["action"] == "approve"]
+    assert review_log["reason"] == reason
