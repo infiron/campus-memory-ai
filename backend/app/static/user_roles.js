@@ -5,22 +5,31 @@ function displayAssignedRoles(roles) {
 function renderAdminUsers(users) {
   return `<section class="card card-pad">
     <div class="section-title-row"><h2>用户角色</h2></div>
-    <p class="card-subtitle">由超级管理员授予或移除管理员角色。</p>
+    <p class="card-subtitle">超级管理员可管理普通管理员的角色和账号状态。两类管理员均可启用或停用非管理员账号。</p>
     <div class="result-list">${users.results.map(user => `<article class="permission-row" data-role-account="${user.id}">
       <div><strong>${esc(user.display_name)}</strong><div class="small muted mono">${esc(user.username)}</div>
         <div>${tag(user.active ? "已启用" : "已停用", user.active ? "green" : "gray")}</div>
       </div>
       <div class="pill-list">${user.roles.map(role => tag(roleLabels[role] || role)).join("")}</div>
-      <button class="btn btn-ghost btn-inline" type="button" data-edit-roles="${user.id}">修改角色</button>
+      <div class="role-account-actions">
+        <button class="btn btn-ghost btn-inline" type="button" data-edit-roles="${user.id}">修改角色</button>
+        ${user.can_change_status ? `<button class="btn btn-ghost btn-inline" type="button"
+          data-edit-account-status="${user.id}">${user.active ? "停用账号" : "启用账号"}</button>` : ""}
+      </div>
     </article>`).join("")}</div>
   </section>`;
 }
 
-function bindAdminRoleEditor(host, users) {
+function bindAdminUserActions(host, users) {
   const byId = new Map(users.results.map(user => [String(user.id), user]));
   host.querySelectorAll("[data-edit-roles]").forEach(button => {
     button.addEventListener("click", () => {
       openAdminRoleEditor(host, byId.get(button.dataset.editRoles));
+    });
+  });
+  host.querySelectorAll("[data-edit-account-status]").forEach(button => {
+    button.addEventListener("click", () => {
+      openAccountStatusEditor(host, byId.get(button.dataset.editAccountStatus));
     });
   });
 }

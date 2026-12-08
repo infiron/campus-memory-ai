@@ -11,7 +11,7 @@ if not BACKEND.is_dir():  # In the Docker image, /app/app is the importable back
     BACKEND = PROJECT_ROOT
 sys.path.insert(0, str(BACKEND))
 
-from app.database import Base, engine, SessionLocal
+from app.database import Base, engine, ensure_schema_compatibility, SessionLocal
 from app.models import User
 from app.security import DEMO_SUPER_ADMIN_USERNAME, hash_password
 
@@ -29,6 +29,7 @@ def main():
     if len(password) < 14:
         raise SystemExit("Refusing to create admin: use at least 14 characters for the initial password.")
     Base.metadata.create_all(bind=engine)
+    ensure_schema_compatibility()
     with SessionLocal() as db:
         if db.query(User).filter(User.username == username).first():
             raise SystemExit("A user with that username already exists.")

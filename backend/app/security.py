@@ -30,6 +30,11 @@ def has_role(user: User, *roles: RoleName) -> bool:
     return bool(assigned.intersection(roles))
 
 
+def can_manage_account_status(actor: User, target: User) -> bool:
+    return (actor.id != target.id and not has_role(target, "super_admin")
+            and has_role(actor, "admin") and (has_role(actor, "super_admin") or not has_role(target, "admin")))
+
+
 def editable_roles_for(actor: User, target: User) -> list[RoleName]:
     editable: list[RoleName] = ["reader", "contributor", "reviewer"]
     if actor.id != target.id and has_role(actor, "super_admin") and not has_role(target, "super_admin"):
@@ -59,7 +64,10 @@ def _b64(data: bytes) -> str:
 
 
 def issue_token(user: User) -> str:
-    payload = {"sub": user.id, "exp": int(time.time()) + settings.token_ttl_hours * 3600}
+    payload = {
+        "sub": user.id, "sv": user.session_version,
+        "exp": int(time.time()) + settings.token_ttl_hours * 3600,
+    }
     body = _b64(json.dumps(payload, separators=(",", ":")).encode())
     signature = _b64(hmac.new(settings.secret_key.encode(), body.encode(), hashlib.sha256).digest())
     return body + "." + signature
@@ -87,6 +95,8 @@ def get_current_user(authorization: str | None = Header(default=None), db: Sessi
     user = db.get(User, int(payload["sub"]))
     if not user or not user_can_sign_in(user):
         raise HTTPException(status_code=401, detail="用户不存在或已停用")
+    if payload.get("sv", 0) != user.session_version:
+        raise HTTPException(status_code=401, detail="登录已失效，请重新登录")
     return user
 
 

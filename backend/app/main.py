@@ -9,7 +9,7 @@ from fastapi import FastAPI, Depends, Header, HTTPException, Query, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field, ConfigDict
+from pydantic import BaseModel, Field, ConfigDict, StrictBool
 from sqlalchemy import String, cast, select, func, update
 from sqlalchemy.orm import Session, joinedload
 
@@ -21,7 +21,8 @@ from .database import Base, engine, get_db, SessionLocal, ensure_schema_compatib
 from .models import (User, Course, Experience, SourceRecord, AnswerRecord, EvidenceLink,
                      ReviewLog, Feedback, OperationLog, SystemSetting, utcnow)
 from .security import (
-    DEMO_SUPER_ADMIN_USERNAME, RoleName, demo_super_admin_enabled, editable_roles_for, get_current_user,
+    DEMO_SUPER_ADMIN_USERNAME, RoleName, can_manage_account_status, demo_super_admin_enabled,
+    editable_roles_for, get_current_user,
     get_optional_user, has_role, issue_token, require_roles, serialize_user, user_can_sign_in, verify_password,
 )
 from .seed import seed_database
@@ -147,6 +148,14 @@ class FeedbackHandle(BaseModel):
 class RoleUpdate(BaseModel):
     roles: list[RoleName]
     expected_roles: list[RoleName] | None = None
+
+class AccountStatusUpdate(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    active: StrictBool
+    reason: str = Field(min_length=2, max_length=2000)
+    expected_version: int | None = Field(default=None, ge=0)
+
 
 class ScoreConfigUpdate(BaseModel):
     A: float = Field(ge=0, le=1)
@@ -961,10 +970,26 @@ def create_app() -> FastAPI:
         return {"id": feedback.id, "status": feedback.status, "handling_note": feedback.handling_note,
                 "handled_at": _iso(feedback.handled_at), "resolution_log_id": feedback.resolution_log_id}
 
+    def lock_admin_account_edit(db: Session, user: User) -> None:
+        session_version = user.session_version
+        lock_catalog(db)
+        db.refresh(user)
+        if not user_can_sign_in(user) or user.session_version != session_version:
+            raise HTTPException(status_code=401, detail="登录已失效，请重新登录")
+        if not has_role(user, "admin"):
+            raise HTTPException(status_code=403, detail="当前账号已无管理员权限")
+
+    def account_for_admin(actor: User, item: User) -> dict:
+        return serialize_user(item) | {
+            "editable_roles": editable_roles_for(actor, item),
+            "can_change_status": can_manage_account_status(actor, item),
+            "status_version": item.session_version,
+        }
+
     @app.get("/api/admin/users")
     def list_users(db: Session = Depends(get_db), user: User = Depends(require_roles("admin"))):
         users = db.scalars(select(User).order_by(User.id)).all()
-        return {"results": [serialize_user(item) | {"editable_roles": editable_roles_for(user, item)} for item in users]}
+        return {"results": [account_for_admin(user, item) for item in users]}
 
     @app.patch("/api/admin/users/{target_user_id}/roles")
     def update_roles(
@@ -977,11 +1002,7 @@ def create_app() -> FastAPI:
         if not 1 <= target_user_id <= 2**63 - 1:
             raise HTTPException(status_code=404, detail="用户不存在")
 
-        # Serialize role writes and recheck the operator after any preceding revocation.
-        lock_catalog(db)
-        db.refresh(user)
-        if not user_can_sign_in(user) or not has_role(user, "admin"):
-            raise HTTPException(status_code=403, detail="当前账号已无管理员权限")
+        lock_admin_account_edit(db, user)
         target = db.get(User, target_user_id)
         if not target:
             raise HTTPException(status_code=404, detail="用户不存在")
@@ -1000,6 +1021,37 @@ def create_app() -> FastAPI:
             })
             db.commit()
         return serialize_user(target)
+
+    @app.patch("/api/admin/users/{target_user_id}/status")
+    def update_account_status(
+        target_user_id: int, body: AccountStatusUpdate, db: Session = Depends(get_db),
+        user: User = Depends(require_roles("admin")),
+    ):
+        if not 1 <= target_user_id <= 2**63 - 1:
+            raise HTTPException(status_code=404, detail="用户不存在")
+        lock_admin_account_edit(db, user)
+        target = db.get(User, target_user_id)
+        if not target:
+            raise HTTPException(status_code=404, detail="用户不存在")
+        if not can_manage_account_status(user, target):
+            if has_role(target, "super_admin"):
+                raise HTTPException(status_code=403, detail="超级管理员账号状态由部署人员维护。")
+            if target.id == user.id:
+                raise HTTPException(status_code=403, detail="请由超级管理员处理当前账号的状态。")
+            raise HTTPException(status_code=403, detail="只有超级管理员可启用或停用管理员账号。")
+
+        if target.active == body.active:
+            return account_for_admin(user, target)
+        if body.expected_version is not None and body.expected_version != target.session_version:
+            raise HTTPException(status_code=409, detail="账号状态已更新，请刷新列表后重试。")
+        old_active = target.active
+        target.active = body.active
+        target.session_version += 1
+        _record_operation(db, user.id, "user.status.update", "user", target.id, details={
+            "old_active": old_active, "new_active": target.active, "reason": body.reason,
+        })
+        db.commit()
+        return account_for_admin(user, target)
 
     @app.get("/api/admin/scoring-config")
     def read_score_config(version: str | None = None, db: Session = Depends(get_db), user: User = Depends(require_roles("admin"))):
