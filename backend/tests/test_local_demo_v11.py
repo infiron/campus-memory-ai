@@ -85,7 +85,7 @@ def test_review_tabs_and_withdrawal_stop_public_use(client, tokens):
     assert sid is not None
     assert any(row["id"] == exp for row in client.get(queue, headers=reviewer).json()["results"])
     qa = {"course_id": course["id"], "term": "2026冬", "question": "归纳魔方复习该怎么做？"}
-    before = client.post("/api/qa", json=qa).json()
+    before = client.post("/api/qa", headers=contributor, json=qa).json()
     assert sid in [c["id"] for c in before["citations"]]
     assert client.post(f"/api/experiences/{exp}/review", json={"action": "unpublish"}, headers=reviewer).status_code == 422
     withdraw = {"action": "unpublish", "reason": "示例资料需要更新"}
@@ -98,8 +98,8 @@ def test_review_tabs_and_withdrawal_stop_public_use(client, tokens):
     assert sid not in [r["id"] for r in client.get("/api/search", params={"q": "归纳魔方"}).json()["results"]]
     assert sid not in [r["source_id"] for r in client.get("/api/credibility").json()["results"]]
     assert sid not in [c["id"] for c in client.post("/api/qa", json=qa).json()["citations"]]
-    history = client.get(f"/api/answers/{before['answer_id']}").json()
-    assert history["citations"] == [] and "归纳魔方整理证明" not in history["answer"]
+    history = client.get(f"/api/answers/{before['answer_id']}", headers=contributor).json()
+    assert history["evidence_unavailable"] and history["citations"] == [] and "归纳魔方整理证明" not in history["answer"]
 
 
 
@@ -152,7 +152,7 @@ def test_public_views_honor_current_summary_and_link_permissions(client, tokens)
     detail = f"/api/sources/{decision.json()['experience']['source_id']}"
     assert client.get(detail).json()["raw_text"] == raw
     before = client.get("/api/dashboard").json()["active_sources"]
-    answer = client.post("/api/qa", json={
+    answer = client.post("/api/qa", headers=owner, json={
         "question": "赤铁矿色复习笔记怎么使用？", "course_id": course["id"], "term": "2026秋"
     }).json()
     source_id = int(detail.rsplit("/", 1)[1])
@@ -166,8 +166,8 @@ def test_public_views_honor_current_summary_and_link_permissions(client, tokens)
     assert public_detail["content_excerpt"] == summary["content_excerpt"]
     results = client.get("/api/search", params={"q": "赤铁矿色"}).json()["results"]
     assert all(item["id"] != source_id for item in results)
-    history = client.get(f"/api/answers/{answer['answer_id']}").json()
-    assert history["citations"] == [] and raw not in history["answer"]
+    history = client.get(f"/api/answers/{answer['answer_id']}", headers=owner).json()
+    assert history["evidence_unavailable"] and history["citations"] == [] and raw not in history["answer"]
 
     assert client.put(detail + "/permission", json={
         "permission": "link_only", "reason": "仅保留来源定位"

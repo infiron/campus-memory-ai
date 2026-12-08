@@ -5,7 +5,7 @@ from uuid import UUID, uuid4
 import re
 from typing import Literal
 
-from fastapi import FastAPI, Depends, Header, HTTPException, Query, status
+from fastapi import FastAPI, Depends, Header, HTTPException, Query, Response, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -1112,22 +1112,53 @@ def create_app() -> FastAPI:
                 "notice": "可信度分数是证据质量提示，不是事实为真的概率。" + ("存在冲突，需并列核对来源。" if conflicts else ""),
                 "demo_warning": "部分候选为合成演示数据。" if any(item.get("demo_data") for item in citations) else ""}
 
+    @app.get("/api/answers")
+    def answer_history(
+        response: Response, page: int = Query(1, ge=1), limit: int = Query(10, ge=1, le=50),
+        db: Session = Depends(get_db), user: User = Depends(get_current_user),
+    ):
+        owned = AnswerRecord.user_id == user.id
+        total = db.scalar(select(func.count(AnswerRecord.id)).where(owned))
+        total_pages = (total + limit - 1) // limit
+        current_page = min(page, max(total_pages, 1))
+        rows = db.execute(
+            select(AnswerRecord.id, AnswerRecord.question, AnswerRecord.term, AnswerRecord.created_at,
+                   Course.name.label("course_name"))
+            .outerjoin(Course, Course.id == AnswerRecord.course_id).where(owned)
+            .order_by(AnswerRecord.created_at.desc(), AnswerRecord.id.desc())
+            .offset((current_page - 1) * limit).limit(limit)
+        ).all()
+        response.headers["Cache-Control"] = "private, no-store"
+        return {"results": [{"id": row.id, "question": row.question, "term": row.term,
+                             "course_name": row.course_name, "created_at": _iso(row.created_at)} for row in rows],
+                "count": len(rows), "total": total, "page": current_page, "page_size": limit, "total_pages": total_pages}
+
     @app.get("/api/answers/{answer_id}")
-    def answer_detail(answer_id: int, db: Session = Depends(get_db)):
-        answer = db.get(AnswerRecord, answer_id)
+    def answer_detail(
+        answer_id: int, response: Response, db: Session = Depends(get_db), user: User = Depends(get_current_user),
+    ):
+        unavailable = "回答记录不存在或不可访问"
+        if not 1 <= answer_id <= 2**63 - 1:
+            raise HTTPException(status_code=404, detail=unavailable)
+        answer = db.scalar(select(AnswerRecord).where(AnswerRecord.id == answer_id, AnswerRecord.user_id == user.id))
         if not answer:
-            raise HTTPException(status_code=404, detail="回答记录不存在")
-        links = db.scalars(select(EvidenceLink).options(joinedload(EvidenceLink.source)).where(EvidenceLink.answer_id == answer_id)).all()
+            raise HTTPException(status_code=404, detail=unavailable)
+        response.headers["Cache-Control"] = "private, no-store"
+        course = db.get(Course, answer.course_id) if answer.course_id is not None else None
+        summary = {"id": answer.id, "question": answer.question, "created_at": _iso(answer.created_at),
+                   "course_id": answer.course_id, "course_name": course.name if course else None, "term": answer.term}
+        links = db.scalars(select(EvidenceLink).options(joinedload(EvidenceLink.source))
+                           .where(EvidenceLink.answer_id == answer_id).order_by(EvidenceLink.id)).all()
         current_source_ids = set(db.scalars(
             select(SourceRecord.id).join(EvidenceLink, EvidenceLink.source_id == SourceRecord.id)
             .where(EvidenceLink.answer_id == answer_id, SourceRecord.updated_at <= answer.created_at,
                    *public_source_filters(include_link_only=False))
         ))
         if any(link.source_id not in current_source_ids for link in links):
-            return {"id": answer.id, "question": answer.question, "answer": "原回答的资料已下架或使用权限发生变化，请重新提问。",
-                    "sufficiency": "insufficient", "created_at": _iso(answer.created_at), "citations": []}
-        return {"id": answer.id, "question": answer.question, "answer": answer.answer_text, "sufficiency": answer.sufficiency,
-                "created_at": _iso(answer.created_at), "citations": [{"source_id": link.source_id, "source_code": link.source.source_code, "title": link.source.title,
+            return {**summary, "answer": "原回答的资料已下架、修订或使用权限发生变化，请重新提问。",
+                    "sufficiency": "insufficient", "evidence_unavailable": True, "citations": []}
+        return {**summary, "answer": answer.answer_text, "sufficiency": answer.sufficiency, "evidence_unavailable": False,
+                "citations": [{"source_id": link.source_id, "source_code": link.source.source_code, "title": link.source.title,
                 "claim": link.claim, "stance": link.stance, "relevance_score": link.relevance_score, "credibility_score": link.credibility_score,
                 "credibility_grade": link.credibility_grade, "rule_version": link.rule_version,
                 "score_reference_date": _iso(link.score_reference_date)} for link in links]}
@@ -1136,7 +1167,7 @@ def create_app() -> FastAPI:
     def submit_feedback(body: FeedbackCreate, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
         target_model = {"experience": Experience, "answer": AnswerRecord, "source": SourceRecord}[body.target_type]
         target = db.get(target_model, body.target_id)
-        if not target:
+        if not target or (body.target_type == "answer" and target.user_id != user.id):
             raise HTTPException(status_code=404, detail="反馈目标不存在或不可访问")
         if not has_role(user, "reviewer", "admin"):
             if body.target_type == "source":

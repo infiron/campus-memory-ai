@@ -286,7 +286,7 @@ def test_withdrawn_experience_reopens_privately_and_requires_fresh_approval(clie
     source_id = approved.json()["experience"]["source_id"]
     source_url = f"/api/sources/{source_id}"
     qa = {"course_id": course, "term": TERM, "question": "归纳魔方复习该怎么做？"}
-    old_answer = client.post("/api/qa", json=qa).json()
+    old_answer = client.post("/api/qa", headers=owner, json=qa).json()
     assert [row["id"] for row in old_answer["citations"]] == [source_id]
 
     assert client.post(review, headers=reviewer, json=withdraw).status_code == 200
@@ -330,7 +330,8 @@ def test_withdrawn_experience_reopens_privately_and_requires_fresh_approval(clie
     assert republished.status_code == 200, republished.text
     assert republished.json()["experience"]["source_id"] == source_id
     assert client.get(source_url).json()["raw_text"] == revised
-    assert client.get(f"/api/answers/{old_answer['answer_id']}").json()["citations"] == []
+    history = client.get(f"/api/answers/{old_answer['answer_id']}", headers=owner).json()
+    assert history["evidence_unavailable"] and history["citations"] == []
     audit = client.get("/api/admin/logs", headers=admin,
                        params={"target_type": "experience", "target_id": experience_id}).json()
     entries = [row for row in audit["operation_logs"] if row["action"] == "experience.reopen_revision"]

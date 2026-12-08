@@ -326,6 +326,14 @@ a:hover { text-decoration: underline; }
 /* Dialogs are the few intentionally raised surfaces */
 .dialog-card { width: min(510px, calc(100vw - 28px)); max-height: 88vh; overflow: auto; padding: 27px; border: 1px solid var(--line); border-radius: 8px; color: var(--ink); background: #fff; box-shadow: var(--shadow-float); }
 .dialog-card::backdrop { background: rgba(0,7,16,.44); backdrop-filter: blur(4px); }
+.qa-history-dialog { width: min(660px, calc(100vw - 28px)); padding: clamp(16px, 4vw, 27px); }
+.qa-history-list, .qa-history-citations { list-style: none; padding: 0; margin: 12px 0; }
+.qa-history-list li + li, .qa-history-citations li + li { margin-top: 6px; }
+.qa-history-item { display: grid; width: 100%; text-align: left; gap: 4px; overflow-wrap: anywhere; }
+.qa-history-item span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.qa-history-item small { color: var(--muted); }
+.qa-history-question, .qa-history-citations button { overflow-wrap: anywhere; }
+#qa-history-scope:empty { display: none; }
 .wide-dialog { width: min(860px, calc(100vw - 28px)); }
 .dialog-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 15px; margin-bottom: 21px; }
 .dialog-head h2 { margin: 7px 0 8px; color: var(--ink); font-size: 24px; letter-spacing: -.05em; }

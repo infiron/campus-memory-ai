@@ -21,7 +21,7 @@ def test_answer_vote_is_private_and_can_be_changed(client, tokens):
     answer = client.post("/api/qa", headers=reader, json=question).json()
     assert answer["can_vote"] is True
     path = f"/api/answers/{answer['answer_id']}/vote"
-    public = client.get(f"/api/answers/{answer['answer_id']}").json()
+    saved = client.get(f"/api/answers/{answer['answer_id']}", headers=reader).json()
     assert client.put(path, json={"vote": "helpful"}).status_code == 401
     assert client.put(path, headers=reviewer, json={"vote": "helpful"}).status_code == 404
     assert client.put(path, headers=admin, json={"vote": "helpful"}).status_code == 404
@@ -38,7 +38,7 @@ def test_answer_vote_is_private_and_can_be_changed(client, tokens):
     assert changed.json() == {"vote": "unhelpful"}
     voted = client.get(METRICS, headers=admin).json()["answer_votes"]
     assert voted == before | {"unhelpful": before["unhelpful"] + 1, "unrated": before["unrated"] - 1}
-    assert client.get(f"/api/answers/{answer['answer_id']}").json() == public
+    assert client.get(f"/api/answers/{answer['answer_id']}", headers=reader).json() == saved
 
 
 def test_knowledge_gap_scope_window_and_feedback_categories(client, tokens):

@@ -119,7 +119,7 @@ def test_catalog_deactivation_preserves_history_and_restores_only_eligible_conte
     public_url = f"/api/sources/{source_id}"
     before = client.get("/api/dashboard").json()
     question = {"question": "如何用琥珀色卡片复习归纳证明？", "course_id": id_, "term": "2026秋"}
-    answer = client.post("/api/qa", json=question).json()
+    answer = client.post("/api/qa", headers=contributor, json=question).json()
     assert any(row["id"] == source_id for row in answer["citations"])
 
     aliased = client.patch(path, headers=admin, json=details | {"name":"合成目录新显示名","version":course["version"]})
@@ -135,7 +135,8 @@ def test_catalog_deactivation_preserves_history_and_restores_only_eligible_conte
     assert not client.get("/api/credibility", params={"course_id":id_}).json()["results"]
     assert client.get(public_url).status_code == 404
     assert client.post("/api/qa", json=question).status_code == 404
-    assert not client.get(f"/api/answers/{answer['answer_id']}").json()["citations"]
+    history = client.get(f"/api/answers/{answer['answer_id']}", headers=contributor).json()
+    assert history["evidence_unavailable"] and not history["citations"]
     assert client.get(public_exp, headers=contributor).status_code == 200
     assert client.post("/api/experiences", json=payload, headers=contributor).status_code == 404
     assert client.post("/api/sources", headers=admin, json={

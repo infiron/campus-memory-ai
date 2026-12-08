@@ -1,6 +1,6 @@
 const API = "/api";
 const $ = (id) => document.getElementById(id);
-const state = { token: localStorage.getItem("campus_token") || "", user: null, page: "overview", courses: [], dashboard: null, draft: null, editing: false, dismissDemo: false, lastAnswer: null, feedbackDraft: null, reviewQueue: "pending_review" };
+const state = { token: localStorage.getItem("campus_token") || "", user: null, page: "overview", courses: [], dashboard: null, draft: null, editing: false, dismissDemo: false, feedbackDraft: null, reviewQueue: "pending_review" };
 const titles = {
   overview: ["项目概览", "从课程经验入库到引用式问答，先跑通可验证的知识闭环。"],
   search: ["经验检索", "按课程、学期和关键词查找已发布且允许公开的经验与资料。"],
@@ -71,6 +71,11 @@ async function api(path, options={}) {
   return data;
 }
 function setUser(user, token) {
+  if (state.user?.id !== user?.id) {
+    $("qa-history-dialog")?.remove();
+    $("qa-result")?.replaceChildren();
+    if ($("qa-question")) $("qa-question").value = "";
+  }
   state.user = user || null;
   if (token !== undefined) {
     state.token = token || "";
@@ -385,8 +390,11 @@ async function renderSearch(host, filters) {
 }
 
 async function renderQA(host, filters) {
-  host.innerHTML = pageHeading("RETRIEVAL AUGMENTED ANSWERS", "AI 问答", titles.qa[1]) + `<div class="qa-layout"><div class="card qa-input-card"><div class="eyebrow">ASK CAMPUS MEMORY</div><h2 style="margin:7px 0 8px;font-size:18px">你想了解哪门课程？</h2><p class="card-subtitle" style="margin:0 0 18px">问题尽量包含课程、学期或具体主题。当前无模型密钥时使用证据片段模板，不会声称已调用外部大模型。</p><form id="qa-form"><div class="field"><label class="field-label">问题</label><textarea class="textarea qa-question" id="qa-question" required minlength="3" placeholder="例如：线性代数期末复习可以怎么准备？"></textarea></div><div class="form-grid" style="margin-top:13px"><div class="field"><label class="field-label">课程（可选）</label><select class="select" id="qa-course">${courseOptions()}</select></div><div class="field"><label class="field-label">学期（可选）</label><select class="select" id="qa-term"><option value="">不指定</option></select></div></div><div class="form-footer"><button class="btn btn-primary" type="submit">检索证据并回答　→</button></div></form><div class="policy-callout" style="margin-top:14px">回答规则：只引用当前已审核且使用许可有效的内容。若无足够证据，系统应明确提示不足，而不是编造结论或引用。</div></div><div class="card"><div class="card-header"><div><h2 class="card-title">回答与引用</h2><div class="card-subtitle">引用源可定位；参考分附带分项依据。</div></div>${tag("RAG", "blue")}</div><div id="qa-result" class="card-body">${emptyState("等待提问", "提交问题后，这里会显示回答、证据来源与适用限制。", "✳")}</div></div></div>`;
+  host.innerHTML = pageHeading("RETRIEVAL AUGMENTED ANSWERS", "AI 问答", titles.qa[1], state.user
+    ? '<button class="btn btn-ghost" id="qa-history-open" type="button">历史问答</button>' : "") + `<div class="qa-layout"><div class="card qa-input-card"><div class="eyebrow">ASK CAMPUS MEMORY</div><h2 style="margin:7px 0 8px;font-size:18px">你想了解哪门课程？</h2><p class="card-subtitle" style="margin:0 0 18px">问题尽量包含课程、学期或具体主题。当前无模型密钥时使用证据片段模板，不会声称已调用外部大模型。</p><form id="qa-form"><div class="field"><label class="field-label" for="qa-question">问题</label><textarea class="textarea qa-question" id="qa-question" required minlength="3" placeholder="例如：线性代数期末复习可以怎么准备？"></textarea></div><div class="form-grid" style="margin-top:13px"><div class="field"><label class="field-label" for="qa-course">课程（可选）</label><select class="select" id="qa-course">${courseOptions()}</select></div><div class="field"><label class="field-label" for="qa-term">学期（可选）</label><select class="select" id="qa-term"><option value="">不指定</option></select></div></div><div id="qa-history-scope" class="field-hint" role="status"></div><div class="form-footer"><button class="btn btn-primary" type="submit">检索证据并回答　→</button></div></form><div class="policy-callout" style="margin-top:14px">回答规则：只引用当前已审核且使用许可有效的内容。若无足够证据，系统应明确提示不足，而不是编造结论或引用。</div></div><div class="card"><div class="card-header"><div><h2 class="card-title">回答与引用</h2><div class="card-subtitle">引用源可定位；参考分附带分项依据。</div></div>${tag("RAG", "blue")}</div><div id="qa-result" class="card-body">${emptyState("等待提问", "提交问题后，这里会显示回答、证据来源与适用限制。", "✳")}</div></div></div>`;
   bindTermOptions($("qa-course"), $("qa-term"), filters);
+  $("qa-course").addEventListener("change", () => { $("qa-history-scope").textContent = ""; });
+  mountAnswerHistory(host);
   $("qa-form").addEventListener("submit", async e => {
     e.preventDefault(); const btn = e.currentTarget.querySelector("button[type=submit]"); btn.disabled = true; btn.textContent = "正在检索证据…";
     const q = $("qa-question").value.trim(), course = $("qa-course").value, term = $("qa-term").value;
@@ -395,7 +403,6 @@ async function renderQA(host, filters) {
     try {
       const result = await api("/qa", {method:"POST", body:{question:q,course_id:course?Number(course):null,term:term||null}});
       if (!output.isConnected || state.token !== questionToken) return;
-      state.lastAnswer = result;
       const citationHTML = result.citations.length ? `<div class="subsection-title">引用来源（${result.citations.length}）</div>${result.citations.map((c,i)=>`<div class="citation-item"><div class="citation-title">[${i+1}] ${esc(c.title)} <span class="mono muted">${esc(c.source_code)}</span></div><div class="citation-meta"><span>${esc(sourceTypeLabel(c.source_type))}</span><span>${esc(c.school || "学校未注明")}</span><span>${esc(c.course_name || "课程未注明")}</span><span>${esc(c.term || "学期未注明")}</span>${c.demo_data?`<span>${tag("演示数据","amber")}</span>`:""}</div><div style="margin-top:7px">${scorePill(c.score,c.grade)} ${c.most_credible?tag("最可信参考","green"):""}</div>${c.scope_note?`<p class="small muted">${esc(c.scope_note)}</p>`:""}<div class="citation-actions" style="margin-top:8px;display:flex;flex-wrap:wrap;gap:8px"><button class="btn btn-ghost btn-inline" data-cite-detail="${c.id}">展开评分依据</button><button type="button" class="btn btn-ghost btn-inline" data-report-citation="${i}" title="将此引用作为纠错反馈提交，来源 ID 与问题类型会自动填入">⚑ 报告引用问题</button></div></div>`).join("")}` : `<div class="notice warning" style="margin-top:13px">未找到足够的可用证据。系统没有生成无来源结论。</div>`;
       $("qa-result").innerHTML = `<div class="tag-line">${result.sufficiency === "supported"?tag("存在多条可用证据","green"):result.sufficiency === "limited"?tag("样本有限","amber"):result.sufficiency === "conflict"?tag("存在冲突","red"):tag("证据不足","gray")}${tag(result.model_mode === "configured-model"?"模型筛选 · 原文摘录":result.model_mode === "insufficient"?"证据不足":"证据模板模式", "blue")}</div><div class="qa-answer">${esc(result.answer)}</div><div class="notice" style="margin-top:12px"><span class="notice-icon">i</span><div>${esc(result.notice)} ${esc(result.demo_warning || "")}</div></div>${citationHTML}`;
       $("qa-result").querySelectorAll("[data-cite-detail]").forEach(b=>b.addEventListener("click",async()=>{try{const c=await api(`/sources/${b.dataset.citeDetail}`);showSourceDetail(c);}catch(e){toast(e.message,true);}}));
