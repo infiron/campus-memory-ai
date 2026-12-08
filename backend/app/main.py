@@ -74,6 +74,7 @@ class ExperienceEdit(BaseModel):
 
 class ConfirmExperience(ExperienceEdit):
     confirm: bool = True
+    publication_authorized: StrictBool = False
 
 class ReviewAction(BaseModel):
     action: Literal["approve", "return", "reject", "unpublish", "request_evidence", "reopen_revision", "reopen_rejected"]
@@ -250,6 +251,7 @@ def _experience_dict(exp: Experience, include_raw: bool = True) -> dict:
         "advice": exp.advice, "status": exp.status, "confirmed": exp.confirmed,
         "ai_mode": exp.ai_mode, "ai_processed_at": _iso(exp.ai_processed_at),
         "review_reason": exp.review_reason, "demo_data": exp.demo_data, "submitted_at": _iso(exp.submitted_at),
+        "publication_authorized_at": _iso(exp.publication_authorized_at),
         "created_at": _iso(exp.created_at), "updated_at": _iso(exp.updated_at),
         "submitter_id": exp.submitter_id, "submitter_name": exp.submitter.display_name if exp.submitter else "",
         "source_id": exp.source.id if exp.source else None,
@@ -652,6 +654,8 @@ def create_app() -> FastAPI:
             raise HTTPException(status_code=409, detail="课程已停用，无法送审")
         if not body.confirm:
             raise HTTPException(status_code=400, detail="需确认AI整理结果后再送审")
+        if not body.publication_authorized:
+            raise HTTPException(status_code=422, detail="请确认发布授权声明后再提交审核")
         raw_text = body.raw_text.strip() if body.raw_text is not None else exp.raw_text
         if len(raw_text) < 8:
             raise HTTPException(status_code=422, detail="请填写至少 8 个字符的经验原文")
@@ -668,7 +672,11 @@ def create_app() -> FastAPI:
         exp.confirmed = True
         exp.status = "pending_review"
         exp.review_reason = ""
-        exp.submitted_at = exp.updated_at = utcnow()
+        exp.publication_authorized_at = exp.submitted_at = exp.updated_at = utcnow()
+        _record_operation(db, user.id, "experience.submit_for_review", "experience", exp.id, details={
+            "publication_statement_version": 1,
+            "publication_authorized_at": _iso(exp.publication_authorized_at),
+        })
         db.commit(); db.refresh(exp)
         return {"experience": _experience_dict(exp), "message": "已送交人工审核；在审核通过前不会公开。"}
 

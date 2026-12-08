@@ -61,7 +61,7 @@ def test_submit_confirm_review_publish_cycle(client, tokens):
     assert exp["status"] == "draft"
     assert created.json()["saved_original_first"] is True
     confirmed = client.post(f"/api/experiences/{exp['id']}/confirm", headers=headers, json={
-        "difficulty":"逻辑题容易遗漏步骤", "assignments":"未提及", "assessment":"未提及", "advice":"先整理定义，再逐步写出证明过程，先画真值表", "confirm":True
+        "difficulty":"逻辑题容易遗漏步骤", "assignments":"未提及", "assessment":"未提及", "advice":"先整理定义，再逐步写出证明过程，先画真值表", "confirm":True, "publication_authorized":True
     })
     assert confirmed.status_code == 200, confirmed.text
     assert confirmed.json()["experience"]["status"] == "pending_review"
@@ -194,7 +194,7 @@ def test_contributor_cannot_review_own_submission(client, tokens):
     assert created.status_code == 200
     exp = created.json()["experience"]
     confirmed = client.post(f"/api/experiences/{exp['id']}/confirm", headers=contributor, json={
-        "difficulty":"未提及", "assignments":"未提及", "assessment":"未提及", "advice":"未提及", "confirm":True
+        "difficulty":"未提及", "assignments":"未提及", "assessment":"未提及", "advice":"未提及", "confirm":True, "publication_authorized":True
     })
     assert confirmed.status_code == 200
     denied = client.post(f"/api/experiences/{exp['id']}/review", headers=contributor, json={
@@ -229,7 +229,7 @@ def test_privacy_scan_blocks_publish_and_redaction_keeps_original_snapshot(clien
     assert exp["original_snapshot_kept"] is True
     assert "可能包含邮箱地址" in exp["privacy_warnings"]
     confirmed = client.post(f"/api/experiences/{exp['id']}/confirm", headers=contributor, json={
-        "difficulty":"未提及", "assignments":"未提及", "assessment":"未提及", "advice":"先列定义和证明步骤", "confirm":True
+        "difficulty":"未提及", "assignments":"未提及", "assessment":"未提及", "advice":"先列定义和证明步骤", "confirm":True, "publication_authorized":True
     })
     assert confirmed.status_code == 200
     blocked = client.post(f"/api/experiences/{exp['id']}/review", headers=reviewer, json={
@@ -247,7 +247,7 @@ def test_privacy_scan_blocks_publish_and_redaction_keeps_original_snapshot(clien
     assert edited.json()["experience"]["original_snapshot_kept"] is True
     assert edited.json()["experience"]["privacy_warnings"] == []
     confirmed2 = client.post(f"/api/experiences/{exp['id']}/confirm", headers=contributor, json={
-        "difficulty":"证明步骤容易遗漏", "assignments":"未提及", "assessment":"未提及", "advice":"逐步检查推导过程", "confirm":True
+        "difficulty":"证明步骤容易遗漏", "assignments":"未提及", "assessment":"未提及", "advice":"逐步检查推导过程", "confirm":True, "publication_authorized":True
     })
     assert confirmed2.status_code == 200
     approved = client.post(f"/api/experiences/{exp['id']}/review", headers=reviewer, json={

@@ -76,7 +76,7 @@ def test_review_tabs_and_withdrawal_stop_public_use(client, tokens):
     draft = client.post("/api/experiences", json=payload, headers=contributor)
     assert draft.status_code == 200, draft.text
     exp = draft.json()["experience"]["id"]
-    assert client.post(f"/api/experiences/{exp}/confirm", json={"confirm": True}, headers=contributor).status_code == 200
+    assert client.post(f"/api/experiences/{exp}/confirm", json={"confirm": True, "publication_authorized": True}, headers=contributor).status_code == 200
     queue = "/api/review/queue?queue_status=published"
     assert client.get(queue, headers=contributor).status_code == 403
     approved = client.post(f"/api/experiences/{exp}/review", json={"action": "approve", "claim_group": "归纳魔方复习"}, headers=reviewer)
@@ -115,7 +115,7 @@ def test_published_revision_requires_review_and_preserves_original(client, token
     assert created.status_code == 200, created.text
     url = f"/api/experiences/{created.json()['experience']['id']}"
     decision = {"action": "approve", "claim_group": "证明复习用纸条"}
-    assert client.post(f"{url}/confirm", json={}, headers=owner).status_code == 200
+    assert client.post(f"{url}/confirm", json={"publication_authorized": True}, headers=owner).status_code == 200
     published = client.post(f"{url}/review", json=decision, headers=reviewer)
     assert published.status_code == 200, published.text
     source_id = published.json()["experience"]["source_id"]
@@ -129,7 +129,7 @@ def test_published_revision_requires_review_and_preserves_original(client, token
     assert client.get(detail).status_code == 404
     assert client.post(f"{url}/revise", headers=owner).status_code == 409
     assert client.patch(url, json={"raw_text": revised}, headers=owner).status_code == 200
-    assert client.post(f"{url}/confirm", json={}, headers=owner).status_code == 200
+    assert client.post(f"{url}/confirm", json={"publication_authorized": True}, headers=owner).status_code == 200
 
     queue = client.get("/api/review/queue", headers=reviewer).json()["results"]
     record = next(item for item in queue if item["source_id"] == source_id)
@@ -147,7 +147,7 @@ def test_public_views_honor_current_summary_and_link_permissions(client, tokens)
         "course_id": course["id"], "term": "2026秋", "raw_text": raw
     }, headers=owner).json()["experience"]
     url = f"/api/experiences/{experience['id']}"
-    assert client.post(f"{url}/confirm", json={}, headers=owner).status_code == 200
+    assert client.post(f"{url}/confirm", json={"publication_authorized": True}, headers=owner).status_code == 200
     decision = client.post(f"{url}/review", json={"action": "approve", "claim_group": "笔记整理"}, headers=reviewer)
     detail = f"/api/sources/{decision.json()['experience']['source_id']}"
     assert client.get(detail).json()["raw_text"] == raw
@@ -513,7 +513,7 @@ def test_experience_feedback_uses_the_reviewers_withdrawal_record(client, tokens
     assert drafted.status_code == 200, drafted.text
     experience_id = drafted.json()["experience"]["id"]
     experience_url = f"/api/experiences/{experience_id}"
-    assert client.post(experience_url + "/confirm", headers=owner, json={}).status_code == 200
+    assert client.post(experience_url + "/confirm", headers=owner, json={"publication_authorized": True}).status_code == 200
     published = client.post(experience_url + "/review", headers=reviewer,
                             json={"action": "approve", "claim_group": "证明复习经验"})
     assert published.status_code == 200, published.text

@@ -54,6 +54,7 @@ def exercise(browser):
     expect(current_record().get_by_text("草稿", exact=True)).to_be_visible()
     expect(current_record().get_by_text("保存草稿 · 进行中", exact=True)).to_be_visible()
     current_record().locator("[data-edit-exp]").click()
+    page.locator('[name="publication_authorized"]').check()
     page.locator('#draft-edit-form button[type=submit]').click()
     expect(page.locator("#toast")).to_contain_text("已送审")
     nav("mine")
@@ -70,6 +71,7 @@ def exercise(browser):
     expect(current_record().get_by_text("退回修改", exact=True)).to_be_visible()
     expect(current_record()).to_contain_text("请补充具体步骤")
     current_record().locator("[data-edit-exp]").click()
+    page.locator('[name="publication_authorized"]').check()
     page.locator('#draft-edit-form button[type=submit]').click()
     expect(page.locator("#toast")).to_contain_text("已送审")
 
@@ -130,6 +132,7 @@ def exercise(browser):
     with page.expect_response(lambda r: r.url.endswith("/api/experiences") and r.request.method == "POST") as request:
         page.locator('#submit-form button[type="submit"]').click()
     reject_id = request.value.json()["experience"]["id"]
+    page.locator('[name="publication_authorized"]').check()
     page.locator('#draft-edit-form button[type=submit]').click()
     expect(page.locator("#toast")).to_contain_text("已送审")
     login("reviewer_demo")

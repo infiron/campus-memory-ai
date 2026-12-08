@@ -223,7 +223,11 @@ function bindExperienceDraftWorkflow(host, experience) {
       rawForm.elements[changed].focus();
       return;
     }
-    const body = { ...readExperienceInputs(fieldsForm, draftFieldNames), confirm: true };
+    const body = {
+      ...readExperienceInputs(fieldsForm, draftFieldNames),
+      confirm: true,
+      publication_authorized: fieldsForm.elements.publication_authorized.checked
+    };
     runSave(fieldStatus, "正在提交审核…", async () => {
       await api(`/experiences/${experience.id}/confirm`, { method: "POST", body });
       experienceDraftChanges.delete(key);

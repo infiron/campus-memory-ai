@@ -112,7 +112,7 @@ def test_catalog_deactivation_preserves_history_and_restores_only_eligible_conte
 
     public_exp, trial, pending = (make_experience() for _ in range(3))
     for exp in (public_exp, pending):
-        assert client.post(exp + "/confirm", headers=contributor, json={}).status_code == 200
+        assert client.post(exp + "/confirm", headers=contributor, json={"publication_authorized": True}).status_code == 200
     published = client.post(public_exp + "/review", headers=reviewer, json={"action": "approve", "claim_group": "归纳证明"})
     assert published.status_code == 200, published.text
     source_id = published.json()["experience"]["source_id"]

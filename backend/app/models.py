@@ -92,6 +92,7 @@ class Experience(Base):
     status: Mapped[str] = mapped_column(String(40), default="draft", index=True)
     confirmed: Mapped[bool] = mapped_column(Boolean, default=False)
     submitted_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    publication_authorized_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     ai_mode: Mapped[str] = mapped_column(String(40), default="rule-fallback")
     ai_processed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     review_reason: Mapped[str] = mapped_column(Text, default="")

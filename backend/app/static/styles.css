@@ -236,6 +236,7 @@ a:hover { text-decoration: underline; }
 .form-footer { display: flex; justify-content: flex-end; align-items: center; flex-wrap: wrap; gap: 15px; margin-top: 18px; }
 .checkline { display: flex; align-items: flex-start; gap: 8px; color: #626468; font-size: 11px; line-height: 1.7; }
 .checkline input { margin-top: 3px; accent-color: var(--orange); }
+.publication-authorization { margin-top: 16px; font-size: 12px; }
 .small-note { color: #898b8d; font-size: 10px; line-height: 1.7; }
 .form-error { margin-top: 9px; color: var(--red); font-size: 11px; line-height: 1.5; }
 .subsection-title { margin: 24px 0 11px; color: var(--ink); font-size: 12px; font-weight: 760; letter-spacing: -.015em; }
