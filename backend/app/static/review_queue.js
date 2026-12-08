@@ -8,13 +8,30 @@ function reviewSubmissionTime(experience) {
     : `提交时间未记录 · 最近更新 ${esc(reviewTime(experience.updated_at))}`;
 }
 
+function reviewExperienceText(exp) {
+  const hasSnapshot = exp.original_snapshot_kept && Boolean(exp.original_raw_text);
+  const revised = hasSnapshot && exp.original_raw_text !== exp.raw_text;
+  const currentLabel = revised ? "当前送审文本"
+    : hasSnapshot ? "当前送审文本（与首次提交一致）" : "当前送审文本（首次提交原文未记录）";
+  return `<div class="grid ${revised ? "grid-2 " : ""}review-texts">
+    ${revised ? `<div class="policy-callout">
+      <h3>首次提交原文</h3>
+      <p>${esc(exp.original_raw_text)}</p>
+    </div>` : ""}
+    <div class="policy-callout">
+      <h3>${currentLabel}</h3>
+      <p>${esc(exp.raw_text)}</p>
+    </div>
+  </div>`;
+}
+
 function reviewCard(exp, published) {
   return published ? `<div class="card card-pad review-card" data-review-id="${exp.id}">
     <div class="section-title-row"><h2>${esc(exp.course_name)} · ${esc(exp.term)}</h2>${statusTag(exp.status)}</div>
     <div class="result-meta">#EXP-${exp.id} · 最近更新 ${esc(reviewTime(exp.updated_at))}</div><p class="result-excerpt">${esc(exp.raw_text)}</p>
     <label class="field"><span class="field-label">下架理由（必填）</span><input class="input review-reason" maxlength="2000" required></label>
     <div class="form-footer"><button class="btn btn-danger btn-inline" data-review-action="unpublish">下架</button></div>
-  </div>` : `<div class="card card-pad review-card" data-review-id="${exp.id}"><div class="section-title-row"><div><h2 style="margin:0;font-size:15px">${esc(exp.course_name)} · ${esc(exp.term)}</h2><p>#EXP-${exp.id} · 提交者 ${esc(exp.submitter_name)} · ${reviewSubmissionTime(exp)}</p></div>${statusTag(exp.status)}</div><div class="subsection-title">当前文本 / 原始提交快照已保留</div><div class="policy-callout" style="white-space:pre-wrap">${esc(exp.raw_text)}</div>${exp.original_raw_text !== exp.raw_text ? `<details><summary>查看首次提交原文</summary><p class="policy-callout" style="white-space:pre-wrap">${esc(exp.original_raw_text)}</p></details>` : ""}${exp.privacy_warnings?.length?`<div class="notice warning" style="margin-top:10px"><span class="notice-icon">!</span><div>隐私检查提示：${esc(exp.privacy_warnings.join("、"))}。请先要求贡献者修订，系统会阻止直接发布。</div></div>`:""}<div class="subsection-title">AI整理字段（贡献者已确认）</div><div class="grid grid-2"><div class="policy-callout">难点：${esc(exp.difficulty)}</div><div class="policy-callout">作业：${esc(exp.assignments)}</div><div class="policy-callout">考核：${esc(exp.assessment)}</div><div class="policy-callout">建议：${esc(exp.advice)}</div></div><div class="form-grid" style="margin-top:14px"><div class="field"><label class="field-label">主张 / 主题组（通过时必填）</label><input class="input review-claim" placeholder="例如：线性代数-期末复习方法"></div><div class="field"><label class="field-label">处理理由（退回/拒绝必填）</label><input class="input review-reason" placeholder="说明审核结论与依据"></div></div><div class="grid grid-2" style="margin-top:11px"><label class="checkline"><input type="checkbox" class="review-conflict">该主张存在尚未解决的实质性冲突（会降低一致性分并禁止“最可信参考”标签）</label><label class="checkline"><input type="checkbox" class="review-major-change">已知重大课程变化（时效分T=30，并限制适用范围）</label></div><div class="form-footer"><button class="btn btn-success btn-inline" data-review-action="approve">通过并发布</button><button class="btn btn-ghost btn-inline" data-review-action="return">退回修改</button><button class="btn btn-danger btn-inline" data-review-action="reject">拒绝</button></div></div>`;
+  </div>` : `<div class="card card-pad review-card" data-review-id="${exp.id}"><div class="section-title-row"><div><h2 style="margin:0;font-size:15px">${esc(exp.course_name)} · ${esc(exp.term)}</h2><p>#EXP-${exp.id} · 提交者 ${esc(exp.submitter_name)} · ${reviewSubmissionTime(exp)}</p></div>${statusTag(exp.status)}</div>${reviewExperienceText(exp)}${exp.privacy_warnings?.length?`<div class="notice warning" style="margin-top:10px"><span class="notice-icon">!</span><div>隐私检查提示：${esc(exp.privacy_warnings.join("、"))}。请先要求贡献者修订，系统会阻止直接发布。</div></div>`:""}<div class="subsection-title">AI整理字段（贡献者已确认）</div><div class="grid grid-2"><div class="policy-callout">难点：${esc(exp.difficulty)}</div><div class="policy-callout">作业：${esc(exp.assignments)}</div><div class="policy-callout">考核：${esc(exp.assessment)}</div><div class="policy-callout">建议：${esc(exp.advice)}</div></div><div class="form-grid" style="margin-top:14px"><div class="field"><label class="field-label">主张 / 主题组（通过时必填）</label><input class="input review-claim" placeholder="例如：线性代数-期末复习方法"></div><div class="field"><label class="field-label">处理理由（退回/拒绝必填）</label><input class="input review-reason" placeholder="说明审核结论与依据"></div></div><div class="grid grid-2" style="margin-top:11px"><label class="checkline"><input type="checkbox" class="review-conflict">该主张存在尚未解决的实质性冲突（会降低一致性分并禁止“最可信参考”标签）</label><label class="checkline"><input type="checkbox" class="review-major-change">已知重大课程变化（时效分T=30，并限制适用范围）</label></div><div class="form-footer"><button class="btn btn-success btn-inline" data-review-action="approve">通过并发布</button><button class="btn btn-ghost btn-inline" data-review-action="return">退回修改</button><button class="btn btn-danger btn-inline" data-review-action="reject">拒绝</button></div></div>`;
 }
 
 function bindReviewDecisions(resultsHost, refreshQueue) {
