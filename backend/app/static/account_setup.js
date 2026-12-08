@@ -1,9 +1,10 @@
-function takePasswordSetupToken() {
+function takePasswordLink() {
   const fragment = new URLSearchParams(window.location.hash.slice(1));
-  if (!fragment.has("setup")) return null;
-  const token = fragment.get("setup");
+  const mode = fragment.has("reset") ? "reset" : "setup";
+  if (!fragment.has(mode)) return null;
+  const token = fragment.get(mode);
   history.replaceState(history.state, "", window.location.pathname + window.location.search);
-  return token;
+  return { mode, token };
 }
 
 function accountSetupDialog(title) {
@@ -19,13 +20,15 @@ function accountSetupDialog(title) {
   return dialog;
 }
 
-function showIssuedSetupLink(content, result) {
+function showIssuedPasswordLink(content, result, reset) {
+  const label = reset ? "重置" : "设置";
   const url = new URL(window.location.pathname, window.location.origin);
-  url.hash = new URLSearchParams({ setup: result.setup_token }).toString();
+  const fragment = reset ? { reset: result.reset_token } : { setup: result.setup_token };
+  url.hash = new URLSearchParams(fragment).toString();
   const expiry = new Date(result.expires_at).toLocaleString("zh-CN");
   content.innerHTML = `<div class="grid">
-    <p>账号 <strong>${esc(result.user.username)}</strong> 待设置密码。请仅把链接交给这位用户。</p>
-    <label class="field"><span class="field-label">一次性设置链接</span>
+    <p>账号 <strong>${esc(result.user.username)}</strong> ${reset ? "的密码重置链接已生成" : "待设置密码"}。请仅把链接交给这位用户。</p>
+    <label class="field"><span class="field-label">一次性${label}链接</span>
       <input class="input" type="text" readonly data-created-setup-link spellcheck="false">
     </label>
     <p class="small muted">有效期至 ${esc(expiry)}。关闭后，可在用户列表重新生成链接。</p>
@@ -40,24 +43,26 @@ function showIssuedSetupLink(content, result) {
   copy.addEventListener("click", async () => {
     try {
       await navigator.clipboard.writeText(input.value);
-      status.textContent = "设置链接已复制。";
+      status.textContent = `${label}链接已复制。`;
     } catch (_) {
       input.select();
-      status.textContent = "请手动复制已选中的设置链接。";
+      status.textContent = "请手动复制已选中的链接。";
     }
   });
   input.focus();
   input.select();
 }
 
-function openAdminSetupDialog(host, user = null) {
+function openAdminSetupDialog(host, user = null, reset = false) {
+  const label = reset ? "重置" : "设置";
   const token = state.token;
-  const dialog = accountSetupDialog(user ? "重新生成设置链接" : "新建账号");
+  const dialog = accountSetupDialog(reset ? "重置密码" : user ? "重新生成设置链接" : "新建账号");
   const content = dialog.querySelector("[data-setup-content]");
   const roles = Object.keys(roleLabels).filter(role => role !== "super_admin" &&
     (role !== "admin" || roleHas("super_admin")));
   content.innerHTML = `<form class="grid">
-    ${user ? `<p>为 <strong>${esc(user.username)}</strong> 生成新链接后，旧链接会失效。</p>` : `
+    ${user ? `<p>为 <strong>${esc(user.username)}</strong> 生成新链接后，旧链接会失效。</p>
+      ${reset ? "<p>用户保存新密码时，现有登录会话才会失效。</p>" : ""}` : `
       <label class="field"><span class="field-label">用户名</span>
         <input class="input" name="username" required maxlength="80" autocomplete="off">
       </label>
@@ -87,7 +92,7 @@ function openAdminSetupDialog(host, user = null) {
       try {
         await renderAdmin(host);
       } catch (error) {
-        toast(`设置链接已生成，列表刷新失败：${error.message}`, true);
+        toast(`${label}链接已生成，列表刷新失败：${error.message}`, true);
       }
     }
   });
@@ -105,13 +110,14 @@ function openAdminSetupDialog(host, user = null) {
     saving = true;
     const controls = dialog.querySelectorAll("input, button");
     controls.forEach(control => { control.disabled = true; });
-    status.textContent = "正在生成设置链接…";
+    status.textContent = `正在生成${label}链接…`;
     try {
-      const result = await api(user ? `/admin/users/${user.id}/setup-link` : "/admin/users", { method: "POST", body });
+      const route = user ? `/admin/users/${user.id}/${reset ? "reset-link" : "setup-link"}` : "/admin/users";
+      const result = await api(route, { method: "POST", body });
       if (dialog.isConnected && state.token === token && state.page === "admin") {
         changed = true;
-        dialog.querySelector("#account-setup-title").textContent = "分享设置链接";
-        showIssuedSetupLink(content, result);
+        dialog.querySelector("#account-setup-title").textContent = `分享${label}链接`;
+        showIssuedPasswordLink(content, result, reset);
       }
     } catch (error) {
       status.textContent = error.message;
@@ -124,8 +130,11 @@ function openAdminSetupDialog(host, user = null) {
   dialog.showModal();
 }
 
-function openPasswordSetup(token) {
-  const dialog = accountSetupDialog("设置密码");
+function openPasswordLink({ mode, token }) {
+  const reset = mode === "reset";
+  document.querySelector("dialog[data-password-link][open]")?.close();
+  const dialog = accountSetupDialog(reset ? "重置密码" : "设置密码");
+  dialog.dataset.passwordLink = "";
   const content = dialog.querySelector("[data-setup-content]");
   content.innerHTML = `<form class="grid">
     <label class="field"><span class="field-label">新密码（至少 14 个字符）</span>
@@ -158,12 +167,14 @@ function openPasswordSetup(token) {
     close.disabled = true;
     status.textContent = "正在保存密码…";
     try {
-      const result = await api("/auth/setup-password", { method: "POST", body: { token, password } });
+      const route = reset ? "/auth/reset-password" : "/auth/setup-password";
+      const result = await api(route, { method: "POST", body: { token, password } });
+      if (!dialog.open) return;
       form.reset();
       dialog.close();
       $("login-password").value = "";
       openLogin(result.username);
-      toast("密码已设置，请登录。");
+      toast(reset ? "密码已重置，请重新登录。" : "密码已设置，请登录。");
     } catch (error) {
       status.textContent = error.message;
     } finally {

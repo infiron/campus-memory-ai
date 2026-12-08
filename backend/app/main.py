@@ -27,7 +27,7 @@ from .security import (
     get_optional_user, has_role, issue_token, require_roles, serialize_user, user_can_sign_in, verify_password,
 )
 from .seed import seed_database
-from .services.account_setup import DEMO_USERNAMES, clear_setup_token, issue_setup_token, valid_setup_user
+from .services.account_setup import DEMO_USERNAMES, clear_setup_token, issue_setup_token, valid_password_link
 from .services.ai import extract_experience, answer_from_evidence, evidence_excerpt, rule_based_extract
 from .services.feedback import (
     FEEDBACK_HANDLE_ACTION, FEEDBACK_SUPPLEMENT_ACTION, feedback_history, matching_supplement,
@@ -313,27 +313,36 @@ def create_app() -> FastAPI:
             raise HTTPException(status_code=401, detail="用户名或密码错误")
         return {"access_token": issue_token(user), "token_type": "bearer", "user": serialize_user(user)}
 
-    @app.post("/api/auth/setup-password")
-    def setup_password(body: PasswordSetup, db: Session = Depends(get_db)):
+    def redeem_password_link(body: PasswordSetup, db: Session, *, initial_setup: bool):
+        link_label = "设置" if initial_setup else "重置"
         password = body.password.get_secret_value()
         if not 14 <= len(password) <= 256 or not password.strip():
             raise HTTPException(status_code=422, detail="密码须为 14～256 个字符，并包含非空白字符。")
-        unusable_link = "设置链接无效、已过期或已使用，请联系管理员重新获取。"
-        if not db.scalar(valid_setup_user(body.token).with_only_columns(User.id)):
+        unusable_link = f"{link_label}链接无效、已过期或已使用，请联系管理员重新获取。"
+        if not db.scalar(valid_password_link(body.token, initial_setup=initial_setup).with_only_columns(User.id)):
             raise HTTPException(status_code=410, detail=unusable_link)
 
         password_hash = hash_password(password)
         lock_catalog(db)
-        target = db.scalar(valid_setup_user(body.token))
+        target = db.scalar(valid_password_link(body.token, initial_setup=initial_setup))
         if not target:
             raise HTTPException(status_code=410, detail=unusable_link)
         target.password_hash = password_hash
         target.password_setup_pending = False
         target.session_version += 1
         clear_setup_token(target)
-        _record_operation(db, target.id, "user.setup.complete", "user", target.id)
+        action = "user.setup.complete" if initial_setup else "user.password_reset.complete"
+        _record_operation(db, target.id, action, "user", target.id)
         db.commit()
         return {"username": target.username}
+
+    @app.post("/api/auth/setup-password")
+    def setup_password(body: PasswordSetup, db: Session = Depends(get_db)):
+        return redeem_password_link(body, db, initial_setup=True)
+
+    @app.post("/api/auth/reset-password")
+    def reset_password(body: PasswordSetup, db: Session = Depends(get_db)):
+        return redeem_password_link(body, db, initial_setup=False)
 
     @app.get("/api/auth/me")
     def whoami(user: User = Depends(get_current_user)):
@@ -1023,6 +1032,7 @@ def create_app() -> FastAPI:
             "status_version": item.session_version,
             "password_setup_pending": item.password_setup_pending,
             "can_reissue_setup": (item.active and item.password_setup_pending and can_manage_account_status(actor, item)),
+            "can_reset_password": (item.active and not item.password_setup_pending and can_manage_account_status(actor, item)),
         }
 
     @app.get("/api/admin/users")
@@ -1030,10 +1040,13 @@ def create_app() -> FastAPI:
         users = db.scalars(select(User).order_by(User.id)).all()
         return {"results": [account_for_admin(user, item) for item in users]}
 
-    def setup_link_response(actor: User, user: User, token: str, status_code: int = 200) -> JSONResponse:
+    def password_link_response(
+        actor: User, user: User, token: str, status_code: int = 200, *, reset: bool = False,
+    ) -> JSONResponse:
+        token_key = "reset_token" if reset else "setup_token"
         return JSONResponse(
             {
-                "user": account_for_admin(actor, user), "setup_token": token,
+                "user": account_for_admin(actor, user), token_key: token,
                 "expires_at": user.setup_expires_at.isoformat() + "Z",
             },
             status_code=status_code,
@@ -1073,7 +1086,7 @@ def create_app() -> FastAPI:
             if db.scalar(username_lookup):
                 raise HTTPException(status_code=409, detail=duplicate_username)
             raise
-        return setup_link_response(user, target, setup_token, status_code=201)
+        return password_link_response(user, target, setup_token, status_code=201)
 
     @app.post("/api/admin/users/{target_user_id}/setup-link")
     def reissue_setup_link(
@@ -1093,7 +1106,27 @@ def create_app() -> FastAPI:
         _record_operation(db, user.id, "user.setup.reissue", "user", target.id,
                           details={"setup_expires_at": _iso(target.setup_expires_at)})
         db.commit()
-        return setup_link_response(user, target, setup_token)
+        return password_link_response(user, target, setup_token)
+
+    @app.post("/api/admin/users/{target_user_id}/reset-link")
+    def issue_password_reset(
+        target_user_id: int, db: Session = Depends(get_db), user: User = Depends(require_roles("admin")),
+    ):
+        if not 1 <= target_user_id <= 2**63 - 1:
+            raise HTTPException(status_code=404, detail="用户不存在")
+        lock_admin_account_edit(db, user)
+        target = db.get(User, target_user_id)
+        if not target:
+            raise HTTPException(status_code=404, detail="用户不存在")
+        if not can_manage_account_status(user, target):
+            raise HTTPException(status_code=403, detail="当前账号无权为该用户生成密码重置链接。")
+        if not target.active or target.password_setup_pending:
+            raise HTTPException(status_code=409, detail="仅可为已启用且已设置密码的账号生成重置链接。")
+        reset_token = issue_setup_token(target)
+        _record_operation(db, user.id, "user.password_reset.issue", "user", target.id,
+                          details={"expires_at": _iso(target.setup_expires_at)})
+        db.commit()
+        return password_link_response(user, target, reset_token, reset=True)
 
     @app.patch("/api/admin/users/{target_user_id}/roles")
     def update_roles(
@@ -1119,7 +1152,7 @@ def create_app() -> FastAPI:
         if restricted:
             raise HTTPException(status_code=403, detail="只有超级管理员可授予或移除其他账号的管理员角色。")
         if new_roles != old_roles:
-            if target.password_setup_pending and "admin" in (old_roles ^ new_roles):
+            if "admin" in (old_roles ^ new_roles):
                 clear_setup_token(target)
             target.roles = sorted(new_roles)
             _record_operation(db, user.id, "user.roles.update", "user", target.id, details={

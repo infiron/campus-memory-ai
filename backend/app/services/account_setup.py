@@ -27,10 +27,10 @@ def clear_setup_token(user: User) -> None:
     user.setup_expires_at = None
 
 
-def valid_setup_user(token: str):
+def valid_password_link(token: str, *, initial_setup: bool):
     return select(User).where(
         User.setup_token_digest == setup_token_digest(token),
-        User.password_setup_pending.is_(True),
+        User.password_setup_pending.is_(initial_setup),
         User.active.is_(True),
         User.setup_expires_at > utcnow(),
     )

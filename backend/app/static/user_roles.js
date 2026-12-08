@@ -18,6 +18,8 @@ function renderAdminUsers(users) {
         <button class="btn btn-ghost btn-inline" type="button" data-edit-roles="${user.id}">修改角色</button>
         ${user.can_reissue_setup ? `<button class="btn btn-ghost btn-inline" type="button"
           data-reissue-setup="${user.id}">重新生成设置链接</button>` : ""}
+        ${user.can_reset_password ? `<button class="btn btn-ghost btn-inline" type="button"
+          data-reset-password="${user.id}">重置密码</button>` : ""}
         ${user.can_change_status ? `<button class="btn btn-ghost btn-inline" type="button"
           data-edit-account-status="${user.id}">${user.active ? "停用账号" : "启用账号"}</button>` : ""}
       </div>
@@ -35,6 +37,9 @@ function bindAdminUserActions(host, users) {
     button.addEventListener("click", () => {
       openAdminRoleEditor(host, byId.get(button.dataset.editRoles));
     });
+  });
+  host.querySelectorAll("[data-reset-password]").forEach(button => {
+    button.addEventListener("click", () => openAdminSetupDialog(host, byId.get(button.dataset.resetPassword), true));
   });
   host.querySelectorAll("[data-edit-account-status]").forEach(button => {
     button.addEventListener("click", () => {

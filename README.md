@@ -154,7 +154,7 @@ docker compose up --build
 
 打开 <http://localhost:8000>。正式上线前把 `APP_ENV` 设置为 `production`、`SEED_DEMO_DATA=false`、设置强密钥并执行部署与安全核查。首次生产环境通过 `scripts/create_admin.py --super-admin` 创建超级管理员。已有的普通管理员账号保留其角色，部署人员可用同一命令创建一个新的超级管理员。使用 Docker Compose 时，先确认 `APP_ENV=production`、`SEED_DEMO_DATA=false`、强随机 `SECRET_KEY` 与数据库卷配置，再执行 `docker compose exec campus-memory python /app/scripts/create_admin.py --super-admin`。该脚本会交互式读取强密码。省略 `--super-admin` 可建立普通管理员，网页中的角色编辑只能授予普通管理员权限。
 
-在「管理与交付 → 用户角色」选择「新建账号」，然后将一次性设置链接交给对应用户。已启用且待设置密码的账号可重新生成链接，旧链接随即失效。链接有效期为 24 小时，用户自行设置密码后即可登录。
+在「管理与交付 → 用户角色」选择「新建账号」，然后将一次性设置链接交给对应用户。已启用且待设置密码的账号可重新生成链接，旧链接随即失效。链接有效期为 24 小时，用户自行设置密码后即可登录。已启用且已设置密码的账号可以通过同一列表的「重置密码」生成一次性链接。用户保存新密码后，原会话失效。
 
 ## 9. 许可与第三方依赖说明
 
