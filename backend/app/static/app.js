@@ -579,10 +579,12 @@ function experienceProgress(exp) {
 
 
 function mineExperienceCard(exp) {
-  const showReviewReason = exp.review_reason && exp.status !== "needs_more_evidence"
-    && !(["draft", "withdrawn"].includes(exp.status) && exp.withdrawal_history?.some(
-      entry => entry.action === "unpublish" && entry.reason === exp.review_reason));
-  return `<article class="result-item" data-mine-experience="${exp.id}"><div class="result-top"><div><h3 class="result-title">${esc(exp.course_name)} · ${esc(exp.term)}</h3><div class="result-meta"><span>#EXP-${exp.id}</span><span>更新于 ${prettyDate(exp.updated_at)}</span></div></div><div class="tag-line">${statusTag(exp.status)}${exp.demo_data?tag("演示记录","amber"):""}</div></div>${experienceProgress(exp)}<p class="result-excerpt">${esc(exp.raw_text)}</p>${showReviewReason ?`<div class="notice warning" style="margin-top:10px">处理意见：${esc(exp.review_reason)}</div>`:""}${renderExperienceWithdrawalHistory(exp, ["draft","withdrawn"].includes(exp.status))}${renderExperienceEvidence(exp, true)}<div class="result-actions">${["draft","returned"].includes(exp.status)?`<button class="btn btn-primary btn-inline" data-edit-exp="${exp.id}">继续编辑 / 重新送审</button>`:""}${exp.status==="published"?`<button class="btn btn-ghost btn-inline" data-revise-exp="${exp.id}">修订已发布经验</button>`:""}<button class="btn btn-ghost btn-inline" data-view-exp="${exp.id}">查看结构化字段</button></div><div id="exp-details-${exp.id}" class="hidden policy-callout" style="margin-top:12px">难点：${esc(exp.difficulty)}<br>作业：${esc(exp.assignments)}<br>考核：${esc(exp.assessment)}<br>建议：${esc(exp.advice)}</div></article>`;
+  const revisionEntries = [...(exp.withdrawal_history || []), ...(exp.rejection_history || [])];
+  const alreadyShown = ["draft", "withdrawn", "rejected"].includes(exp.status) && revisionEntries.some(
+    entry => ["unpublish", "reject"].includes(entry.action) && entry.reason === exp.review_reason
+  );
+  const showReviewReason = exp.review_reason && exp.status !== "needs_more_evidence" && !alreadyShown;
+  return `<article class="result-item" data-mine-experience="${exp.id}"><div class="result-top"><div><h3 class="result-title">${esc(exp.course_name)} · ${esc(exp.term)}</h3><div class="result-meta"><span>#EXP-${exp.id}</span><span>更新于 ${prettyDate(exp.updated_at)}</span></div></div><div class="tag-line">${statusTag(exp.status)}${exp.demo_data?tag("演示记录","amber"):""}</div></div>${experienceProgress(exp)}<p class="result-excerpt">${esc(exp.raw_text)}</p>${showReviewReason ?`<div class="notice warning" style="margin-top:10px">处理意见：${esc(exp.review_reason)}</div>`:""}${renderExperienceRevisionHistory(exp, ["draft","withdrawn","rejected"].includes(exp.status))}${renderExperienceEvidence(exp, true)}<div class="result-actions">${["draft","returned"].includes(exp.status)?`<button class="btn btn-primary btn-inline" data-edit-exp="${exp.id}">继续编辑 / 重新送审</button>`:""}${exp.status==="published"?`<button class="btn btn-ghost btn-inline" data-revise-exp="${exp.id}">修订已发布经验</button>`:""}<button class="btn btn-ghost btn-inline" data-view-exp="${exp.id}">查看结构化字段</button></div><div id="exp-details-${exp.id}" class="hidden policy-callout" style="margin-top:12px">难点：${esc(exp.difficulty)}<br>作业：${esc(exp.assignments)}<br>考核：${esc(exp.assessment)}<br>建议：${esc(exp.advice)}</div></article>`;
 }
 
 async function renderMine(host) {
@@ -612,8 +614,11 @@ function bindMineExperienceActions(root) {
 
 async function renderReview(host) {
   if (!roleHas("reviewer","admin")) {host.innerHTML=pageHeading("REVIEW WORKBENCH","审核工作台",titles.review[1])+`<div class="card card-pad">${emptyState("审核权限受限","请登录审核员或管理员账号。后端会再次检查权限，前端隐藏按钮不作为安全控制。","✓")}<div class="form-footer"><button class="btn btn-primary" id="review-login">登录审核员</button></div></div>`;$("review-login").addEventListener("click",()=>openLogin("reviewer_demo"));return;}
+  const canManageRejected = roleHas("admin");
+  if (state.reviewQueue === "rejected" && !canManageRejected) state.reviewQueue = "pending_review";
+  const queues = Object.entries(reviewQueueLabels).filter(([status]) => status !== "rejected" || canManageRejected);
   const tabs = `<div class="heading-actions" role="group" aria-label="审核队列">
-    ${Object.entries(reviewQueueLabels).map(([status, label]) => `<button class="btn btn-ghost" type="button"
+    ${queues.map(([status, label]) => `<button class="btn btn-ghost" type="button"
       aria-pressed="${state.reviewQueue === status}" data-review-queue="${status}">${label}</button>`).join("")}
   </div>`;
   host.innerHTML = pageHeading("REVIEW WORKBENCH", "审核工作台", titles.review[1], tabs) + `

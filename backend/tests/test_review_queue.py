@@ -349,3 +349,91 @@ def test_withdrawn_experience_reopens_privately_and_requires_fresh_approval(clie
     blocked, = client.get(QUEUE, headers=reviewer, params=withdrawn_queue).json()["results"]
     assert "全文使用许可" in blocked["reopen_block_reason"]
     assert client.post(review, headers=admin, json=reopen).status_code == 409
+
+
+@pytest.mark.parametrize("previously_published", [False, True])
+def test_rejected_experience_can_only_be_reopened_by_administrators(client, tokens, courses, previously_published):
+    owner, reviewer, admin, super_admin = (tokens(name) for name in (
+        "contributor_demo", "reviewer_demo", "admin_demo", "super_admin_demo",
+    ))
+    course = courses[0]
+    original = "递推证明复习时参考了旧版练习册。"
+    revised = "递推证明复习时参考更新后的课程练习。"
+    created = client.post("/api/experiences", headers=owner,
+                          json={"course_id": course, "term": TERM, "raw_text": original})
+    assert created.status_code == 200, created.text
+    exp_id = created.json()["experience"]["id"]
+    path = f"/api/experiences/{exp_id}"
+    review = f"{path}/review"
+    approve = {"action": "approve", "claim_group": "递推证明复习"}
+    assert client.post(f"{path}/confirm", headers=owner, json={}).status_code == 200
+    old_source = None
+    if previously_published:
+        published = client.post(review, headers=reviewer, json=approve)
+        assert published.status_code == 200, published.text
+        old_source = published.json()["experience"]["source_id"]
+        assert client.post(f"{path}/revise", headers=owner).status_code == 200
+        assert client.post(f"{path}/confirm", headers=owner, json={}).status_code == 200
+
+    rejected = {"action": "reject", "reason": "旧版练习册的适用范围不明确。"}
+    assert client.post(review, headers=reviewer, json=rejected).status_code == 200
+    params = {"queue_status": "rejected", "experience_id": exp_id}
+    for account in (owner, reviewer):
+        assert client.get(QUEUE, headers=account, params=params).status_code == 403
+    for account in (admin, super_admin):
+        entry, = client.get(QUEUE, headers=account, params=params).json()["results"]
+        assert entry["reopen_block_reason"] is None
+        assert entry["rejection_history"][0]["reason"] == rejected["reason"]
+
+    reopen = {"action": "reopen_rejected", "reason": "有新版课程材料可核对。",
+              "expected_updated_at": entry["updated_at"]}
+    for account in (owner, reviewer):
+        assert client.post(review, headers=account, json=reopen).status_code == 403
+    assert client.post(review, headers=reviewer, json=reopen | {"action": "reopen_revision"}).status_code == 409
+    assert client.post(review, headers=admin, json=reopen | {"reason": "  "}).status_code == 422
+    assert client.post(f"{path}/confirm", headers=owner, json={}).status_code == 409
+
+    ready = Barrier(2)
+
+    def attempt(account):
+        ready.wait(timeout=5)
+        return client.post(review, headers=account, json=reopen)
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        futures = [executor.submit(attempt, account) for account in (admin, super_admin)]
+        results = [future.result(timeout=10) for future in futures]
+    assert sorted(row.status_code for row in results) == [200, 409]
+    draft = next(row.json()["experience"] for row in results if row.status_code == 200)
+    assert (draft["id"], draft["status"], draft["confirmed"], draft["submitted_at"], draft["source_id"]) == (
+        exp_id, "draft", False, None, old_source,
+    )
+    assert client.get(QUEUE, headers=admin, params=params).json()["total"] == 0
+    assert client.post(review, headers=admin, json=approve).status_code == 409
+    assert client.get("/api/search", params={"course_id": course}).json()["total"] == 0
+    if old_source:
+        assert client.get(f"/api/sources/{old_source}").status_code == 404
+
+    mine = next(row for row in client.get("/api/experiences/mine", headers=owner).json()["results"]
+                if row["id"] == exp_id)
+    assert [(row["action"], row["reason"]) for row in mine["rejection_history"]] == [
+        ("reject", rejected["reason"]), ("reopen_rejected", reopen["reason"]),
+    ]
+    assert client.patch(path, headers=owner, json={"raw_text": revised}).status_code == 200
+    assert client.post(f"{path}/confirm", headers=owner, json={}).status_code == 200
+    queued, = client.get(QUEUE, headers=reviewer, params={"experience_id": exp_id}).json()["results"]
+    assert (queued["original_raw_text"], queued["raw_text"]) == (original, revised)
+    assert queued["rejection_history"] == mine["rejection_history"]
+    assert client.get("/api/search", params={"course_id": course}).json()["total"] == 0
+    approved = client.post(review, headers=reviewer, json=approve)
+    assert approved.status_code == 200, approved.text
+    source_id = approved.json()["experience"]["source_id"]
+    assert source_id is not None
+    if old_source is not None:
+        assert source_id == old_source
+    public = client.get(f"/api/sources/{source_id}")
+    assert public.json()["raw_text"] == revised
+    assert rejected["reason"] not in public.text and reopen["reason"] not in public.text
+    audit = client.get("/api/admin/logs", headers=admin,
+                       params={"target_type": "experience", "target_id": exp_id}).json()["operation_logs"]
+    reopened, = [row for row in audit if row["action"] == "experience.reopen_rejected"]
+    assert reopened["details"]["rejection_reason"] == rejected["reason"]

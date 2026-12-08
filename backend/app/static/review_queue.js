@@ -1,4 +1,6 @@
-const reviewQueueLabels = { pending_review: "待审核", published: "已发布管理", withdrawn: "已下架管理" };
+const reviewQueueLabels = {
+  pending_review: "待审核", published: "已发布管理", withdrawn: "已下架管理", rejected: "已拒绝管理"
+};
 
 function reviewTime(value) {
   return value ? new Date(`${value}Z`).toLocaleString("zh-CN", { hour12: false }) : "时间未记录";
@@ -27,45 +29,52 @@ function reviewExperienceText(exp) {
   </div>`;
 }
 
-function renderExperienceWithdrawalHistory(exp, open = false) {
-  if (!exp.withdrawal_history?.length) return "";
-  return `<details class="experience-withdrawal-history" ${open ? "open" : ""}>
-    <summary>下架与修订记录</summary>
+function renderExperienceRevisionHistory(exp, open = false) {
+  const groups = [
+    { title: "下架与修订记录", entries: exp.withdrawal_history },
+    { title: "拒绝与修订记录", entries: exp.rejection_history }
+  ];
+  const labels = { unpublish: "下架理由", reject: "拒绝理由", reopen_revision: "重新开启修订", reopen_rejected: "重新开启修订" };
+  return groups.filter(group => group.entries?.length).map(group => `
+    <details class="experience-revision-history" ${open ? "open" : ""}>
+    <summary>${group.title}</summary>
     <ol class="experience-evidence-events">
-      ${exp.withdrawal_history.map(entry => `<li>
-        <strong>${entry.action === "unpublish" ? "下架理由" : "重新开启修订"}</strong>
+      ${group.entries.map(entry => `<li>
+        <strong>${labels[entry.action]}</strong>
         <span class="small muted">${esc(reviewTime(entry.created_at))}</span>
         <p>${esc(entry.reason)}</p>
       </li>`).join("")}
     </ol>
-  </details>`;
+  </details>`).join("");
 }
 
-function reviewPublicationCard(exp) {
-  const withdrawn = exp.status === "withdrawn";
-  const action = withdrawn ? "reopen_revision" : "unpublish";
-  const reasonLabel = withdrawn ? "重新开启修订理由（必填）" : "下架理由（必填）";
-  const buttonLabel = withdrawn ? "重新开启修订" : "下架";
+function reviewManagementCard(exp) {
+  const reopening = exp.status !== "published";
+  const action = { published: "unpublish", withdrawn: "reopen_revision", rejected: "reopen_rejected" }[exp.status];
+  const history = exp.status === "withdrawn" ? exp.withdrawal_history : exp.rejection_history;
+  const decision = exp.status === "withdrawn" ? "下架理由" : "拒绝理由";
+  const reasonLabel = reopening ? "重新开启修订理由（必填）" : "下架理由（必填）";
+  const buttonLabel = reopening ? "重新开启修订" : "下架";
   return `<div class="card card-pad review-card" data-review-id="${exp.id}" data-review-updated-at="${esc(exp.updated_at)}">
     <div class="section-title-row"><h2>${esc(exp.course_name)} · ${esc(exp.term)}</h2>${statusTag(exp.status)}</div>
     <div class="result-meta">#EXP-${exp.id} · 最近更新 ${esc(reviewTime(exp.updated_at))}</div>
     <p class="result-excerpt">${esc(exp.raw_text)}</p>
-    ${renderExperienceWithdrawalHistory(exp, withdrawn)}
-    ${withdrawn && !exp.withdrawal_history?.length && exp.review_reason ? `<p class="result-excerpt">下架理由：${esc(exp.review_reason)}</p>` : ""}
+    ${renderExperienceRevisionHistory(exp, reopening)}
+    ${reopening && !history?.length && exp.review_reason ? `<p class="result-excerpt">${decision}：${esc(exp.review_reason)}</p>` : ""}
     ${renderExperienceEvidence(exp)}
     ${exp.reopen_block_reason ? `<p class="notice warning">${esc(exp.reopen_block_reason)}</p>` : `
       <label class="field"><span class="field-label">${reasonLabel}</span>
         <input class="input review-reason" maxlength="2000" required>
       </label>
       <div class="form-footer">
-        <button class="btn ${withdrawn ? "btn-primary" : "btn-danger"} btn-inline" data-review-action="${action}">${buttonLabel}</button>
+        <button class="btn ${reopening ? "btn-primary" : "btn-danger"} btn-inline" data-review-action="${action}">${buttonLabel}</button>
       </div>`}
   </div>`;
 }
 
 function reviewCard(exp) {
-  if (exp.status !== "pending_review") return reviewPublicationCard(exp);
-  return `<div class="card card-pad review-card" data-review-id="${exp.id}" data-review-updated-at="${esc(exp.updated_at)}"><div class="section-title-row"><div><h2 style="margin:0;font-size:15px">${esc(exp.course_name)} · ${esc(exp.term)}</h2><p>#EXP-${exp.id} · 提交者 ${esc(exp.submitter_name)} · ${reviewSubmissionTime(exp)}</p></div>${statusTag(exp.status)}</div>${reviewExperienceText(exp)}${renderExperienceWithdrawalHistory(exp, true)}${renderExperienceEvidence(exp)}${exp.privacy_warnings?.length?`<div class="notice warning" style="margin-top:10px"><span class="notice-icon">!</span><div>隐私检查提示：${esc(exp.privacy_warnings.join("、"))}。请先要求贡献者修订，系统会阻止直接发布。</div></div>`:""}<div class="subsection-title">AI整理字段（贡献者已确认）</div><div class="grid grid-2"><div class="policy-callout">难点：${esc(exp.difficulty)}</div><div class="policy-callout">作业：${esc(exp.assignments)}</div><div class="policy-callout">考核：${esc(exp.assessment)}</div><div class="policy-callout">建议：${esc(exp.advice)}</div></div><div class="form-grid" style="margin-top:14px"><div class="field"><label class="field-label">主张 / 主题组（通过时必填）</label><input class="input review-claim" placeholder="例如：线性代数-期末复习方法"></div><div class="field"><label class="field-label" for="review-reason-${exp.id}">处理理由（退回、拒绝、补证必填）</label><input id="review-reason-${exp.id}" class="input review-reason" maxlength="2000" placeholder="说明审核结论或需要补充的证据"></div></div><div class="grid grid-2" style="margin-top:11px"><label class="checkline"><input type="checkbox" class="review-conflict">该主张存在尚未解决的实质性冲突（会降低一致性分并禁止“最可信参考”标签）</label><label class="checkline"><input type="checkbox" class="review-major-change">已知重大课程变化（时效分T=30，并限制适用范围）</label></div><div class="form-footer"><button class="btn btn-success btn-inline" data-review-action="approve">通过并发布</button><button class="btn btn-ghost btn-inline" data-review-action="return">退回修改</button><button class="btn btn-ghost btn-inline" data-review-action="request_evidence">暂缓补证</button><button class="btn btn-danger btn-inline" data-review-action="reject">拒绝</button></div></div>`;
+  if (exp.status !== "pending_review") return reviewManagementCard(exp);
+  return `<div class="card card-pad review-card" data-review-id="${exp.id}" data-review-updated-at="${esc(exp.updated_at)}"><div class="section-title-row"><div><h2 style="margin:0;font-size:15px">${esc(exp.course_name)} · ${esc(exp.term)}</h2><p>#EXP-${exp.id} · 提交者 ${esc(exp.submitter_name)} · ${reviewSubmissionTime(exp)}</p></div>${statusTag(exp.status)}</div>${reviewExperienceText(exp)}${renderExperienceRevisionHistory(exp, true)}${renderExperienceEvidence(exp)}${exp.privacy_warnings?.length?`<div class="notice warning" style="margin-top:10px"><span class="notice-icon">!</span><div>隐私检查提示：${esc(exp.privacy_warnings.join("、"))}。请先要求贡献者修订，系统会阻止直接发布。</div></div>`:""}<div class="subsection-title">AI整理字段（贡献者已确认）</div><div class="grid grid-2"><div class="policy-callout">难点：${esc(exp.difficulty)}</div><div class="policy-callout">作业：${esc(exp.assignments)}</div><div class="policy-callout">考核：${esc(exp.assessment)}</div><div class="policy-callout">建议：${esc(exp.advice)}</div></div><div class="form-grid" style="margin-top:14px"><div class="field"><label class="field-label">主张 / 主题组（通过时必填）</label><input class="input review-claim" placeholder="例如：线性代数-期末复习方法"></div><div class="field"><label class="field-label" for="review-reason-${exp.id}">处理理由（退回、拒绝、补证必填）</label><input id="review-reason-${exp.id}" class="input review-reason" maxlength="2000" placeholder="说明审核结论或需要补充的证据"></div></div><div class="grid grid-2" style="margin-top:11px"><label class="checkline"><input type="checkbox" class="review-conflict">该主张存在尚未解决的实质性冲突（会降低一致性分并禁止“最可信参考”标签）</label><label class="checkline"><input type="checkbox" class="review-major-change">已知重大课程变化（时效分T=30，并限制适用范围）</label></div><div class="form-footer"><button class="btn btn-success btn-inline" data-review-action="approve">通过并发布</button><button class="btn btn-ghost btn-inline" data-review-action="return">退回修改</button><button class="btn btn-ghost btn-inline" data-review-action="request_evidence">暂缓补证</button><button class="btn btn-danger btn-inline" data-review-action="reject">拒绝</button></div></div>`;
 }
 
 function bindReviewDecisions(resultsHost, refreshQueue) {
@@ -75,10 +84,11 @@ function bindReviewDecisions(resultsHost, refreshQueue) {
       const card = button.closest(".review-card");
       const id = card.dataset.reviewId;
       const action = button.dataset.reviewAction;
+      const reopening = ["reopen_revision", "reopen_rejected"].includes(action);
       const reason = card.querySelector(".review-reason").value.trim();
       const claimGroup = (card.querySelector(".review-claim")?.value || "").trim();
       if (action !== "approve" && !reason) {
-        toast(action === "reopen_revision" ? "重新开启修订必须填写理由。" : "退回、拒绝、下架或暂缓补证必须填写理由。", true);
+        toast(reopening ? "重新开启修订必须填写理由。" : "退回、拒绝、下架或暂缓补证必须填写理由。", true);
         return;
       }
       if (action === "approve" && claimGroup.length < 2) {
@@ -88,10 +98,10 @@ function bindReviewDecisions(resultsHost, refreshQueue) {
       const confirmation = {
         approve: "确定审核通过并公开该经验？", return: "确定退回该经验？", reject: "确定拒绝该经验？",
         request_evidence: "确定要求贡献者补充证据？收到回复后，经验会自动返回待审核。",
-        unpublish: "确定下架？此经验将不再用于公开检索、评分或新的问答。",
-        reopen_revision: "确定重新开启修订？原贡献者可以编辑草稿，重新审核通过前经验仍不公开。"
+        unpublish: "确定下架？此经验将不再用于公开检索、评分或新的问答。"
       };
-      if (!confirm(confirmation[action])) return;
+      const prompt = reopening ? "确定重新开启修订？原贡献者可以编辑草稿，重新审核通过前经验仍不公开。" : confirmation[action];
+      if (!confirm(prompt)) return;
       const buttons = card.querySelectorAll("[data-review-action]");
       buttons.forEach(control => { control.disabled = true; });
       try {
@@ -101,8 +111,9 @@ function bindReviewDecisions(resultsHost, refreshQueue) {
           major_course_change: !!card.querySelector(".review-major-change")?.checked,
         } });
         if (resultsHost.isConnected && token === state.token) {
-          const messages = { request_evidence: "已请求贡献者补充证据。", reopen_revision: "已重新开启修订，原贡献者可以编辑草稿。" };
-          toast(messages[action] || "审核结果已记录。");
+          const message = reopening ? "已重新开启修订，原贡献者可以编辑草稿。"
+            : action === "request_evidence" ? "已请求贡献者补充证据。" : "审核结果已记录。";
+          toast(message);
           await refreshQueue();
           await refreshShared();
         }

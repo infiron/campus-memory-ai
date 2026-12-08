@@ -73,7 +73,7 @@ class ConfirmExperience(ExperienceEdit):
     confirm: bool = True
 
 class ReviewAction(BaseModel):
-    action: Literal["approve", "return", "reject", "unpublish", "request_evidence", "reopen_revision"]
+    action: Literal["approve", "return", "reject", "unpublish", "request_evidence", "reopen_revision", "reopen_rejected"]
     reason: str = Field(default="", max_length=2000)
     claim_group: str = Field(default="", max_length=180)
     unresolved_conflict: bool = False
@@ -249,24 +249,33 @@ def _experience_evidence_history(db: Session, experience_ids: list[int] | Select
     return history
 
 
-def _experience_withdrawal_history(db: Session, experience_ids: list[int] | Select) -> dict[int, list[dict]]:
+def _experience_revision_history(db: Session, experience_ids: list[int] | Select) -> dict[int, dict[str, list[dict]]]:
+    if isinstance(experience_ids, list) and not experience_ids:
+        return {}
+    action_history = {
+        "unpublish": "withdrawal_history", "reopen_revision": "withdrawal_history",
+        "reject": "rejection_history", "reopen_rejected": "rejection_history",
+    }
     rows = db.scalars(select(ReviewLog).where(
         ReviewLog.experience_id.in_(experience_ids),
-        ReviewLog.action.in_(("unpublish", "reopen_revision")),
+        ReviewLog.action.in_(tuple(action_history)),
     ).order_by(ReviewLog.id))
     history = {}
     for row in rows:
-        history.setdefault(row.experience_id, []).append({
+        entries = history.setdefault(row.experience_id, {"withdrawal_history": [], "rejection_history": []})
+        entries[action_history[row.action]].append({
             "action": row.action, "reason": row.reason, "created_at": _iso(row.created_at),
         })
     return history
 
 
-def _withdrawn_revision_block(exp: Experience, reviewer_id: int) -> str | None:
+def _reopen_revision_block(exp: Experience, reviewer_id: int) -> str | None:
     if exp.submitter_id == reviewer_id:
         return "审核员不能重新开启自己提交的经验。"
     if not exp.course or not exp.course.active:
         return "课程已停用，无法重新开启修订。"
+    if exp.status == "rejected" and not exp.source:
+        return None
     if not exp.source or exp.source.status != "withdrawn" or exp.source.permission != "full_text_allowed":
         return "关联来源须处于下架状态且仍具有全文使用许可，才能重新开启修订。"
     return None
@@ -489,9 +498,10 @@ def create_app() -> FastAPI:
         rows = db.scalars(select(Experience).options(joinedload(Experience.course), joinedload(Experience.submitter), joinedload(Experience.source)).where(Experience.submitter_id == user.id).order_by(Experience.updated_at.desc())).all()
         owned_ids = select(Experience.id).where(Experience.submitter_id == user.id)
         evidence = _experience_evidence_history(db, owned_ids)
-        withdrawals = _experience_withdrawal_history(db, owned_ids)
+        revisions = _experience_revision_history(db, owned_ids)
         return {"results": [dict(_experience_dict(row), evidence_requests=evidence.get(row.id, []),
-                                 withdrawal_history=withdrawals.get(row.id, [])) for row in rows]}
+                                 **revisions.get(row.id, {"withdrawal_history": [], "rejection_history": []}))
+                            for row in rows]}
 
     @app.get("/api/experiences/{experience_id}")
     def get_experience(experience_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
@@ -621,11 +631,14 @@ def create_app() -> FastAPI:
             _record_operation(db, user.id, "experience.reply_evidence", "experience", exp.id, details={"request_id": request_id})
             db.commit()
             request["reply"] = {"description": body.description, "submitted_at": _iso(now)}
+        revision_history = _experience_revision_history(db, [exp.id])
         return {"experience": dict(_experience_dict(exp), evidence_requests=history,
-                                   withdrawal_history=_experience_withdrawal_history(db, [exp.id]).get(exp.id, []))}
+                                   **revision_history.get(exp.id, {"withdrawal_history": [], "rejection_history": []}))}
 
     @app.post("/api/experiences/{experience_id}/review")
     def review_experience(experience_id: int, body: ReviewAction, db: Session = Depends(get_db), user: User = Depends(require_roles("reviewer", "admin"))):
+        if body.action == "reopen_rejected" and not has_role(user, "admin"):
+            raise HTTPException(status_code=403, detail="仅管理员可重新开启已拒绝的经验")
         lock_catalog(db)
         exp = db.scalar(select(Experience).options(joinedload(Experience.course), joinedload(Experience.submitter), joinedload(Experience.source)).where(Experience.id == experience_id))
         if not exp:
@@ -635,17 +648,19 @@ def create_app() -> FastAPI:
         if body.expected_updated_at is not None and body.expected_updated_at != _iso(exp.updated_at):
             raise HTTPException(status_code=409, detail="记录已更新，请刷新审核队列后重试")
         reason = body.reason.strip()
+        reopening = body.action in {"reopen_revision", "reopen_rejected"}
         if body.action != "approve" and not reason:
-            message = "重新开启修订必须填写理由" if body.action == "reopen_revision" else "退回、拒绝、下架或暂缓补证必须填写理由"
+            message = "重新开启修订必须填写理由" if reopening else "退回、拒绝、下架或暂缓补证必须填写理由"
             raise HTTPException(status_code=422, detail=message)
         expected, state_error = {
             "unpublish": ("published", "只有已发布记录可以下架"),
             "reopen_revision": ("withdrawn", "只有已下架记录可以重新开启修订"),
+            "reopen_rejected": ("rejected", "只有已拒绝记录可以重新开启修订"),
         }.get(body.action, ("pending_review", "只有待审核记录可以执行该动作"))
         if exp.status != expected:
             raise HTTPException(status_code=409, detail=state_error)
-        if body.action == "reopen_revision":
-            blocked = _withdrawn_revision_block(exp, user.id)
+        if reopening:
+            blocked = _reopen_revision_block(exp, user.id)
             if blocked:
                 raise HTTPException(status_code=409, detail=blocked)
         if body.action in {"approve", "request_evidence"} and not exp.confirmed:
@@ -654,7 +669,8 @@ def create_app() -> FastAPI:
             raise HTTPException(status_code=409, detail="课程已停用，无法发布经验")
         next_status = {
             "approve": "published", "return": "returned", "reject": "rejected",
-            "unpublish": "withdrawn", "request_evidence": "needs_more_evidence", "reopen_revision": "draft",
+            "unpublish": "withdrawn", "request_evidence": "needs_more_evidence",
+            "reopen_revision": "draft", "reopen_rejected": "draft",
         }[body.action]
         # Claim the status transition before writing its source or audit entries.
         changed = db.execute(update(Experience).where(Experience.id == exp.id, Experience.status == expected)
@@ -684,8 +700,11 @@ def create_app() -> FastAPI:
             exp.status = "withdrawn"; exp.review_reason = reason
             if exp.source:
                 exp.source.status = "withdrawn"; exp.source.withdrawal_reason = reason
-        elif body.action == "reopen_revision":
-            details["withdrawal_reason"] = exp.review_reason or exp.source.withdrawal_reason
+        elif reopening:
+            if body.action == "reopen_rejected":
+                details["rejection_reason"] = exp.review_reason
+            else:
+                details["withdrawal_reason"] = exp.review_reason or exp.source.withdrawal_reason
             exp.status = next_status
             exp.confirmed = False
             exp.submitted_at = None
@@ -700,7 +719,7 @@ def create_app() -> FastAPI:
 
     @app.get("/api/review/queue")
     def review_queue(
-        queue_status: Literal["pending_review", "published", "withdrawn"] = "pending_review",
+        queue_status: Literal["pending_review", "published", "withdrawn", "rejected"] = "pending_review",
         course_id: int | None = Query(default=None, ge=1, le=2**63 - 1),
         term: str | None = Query(default=None, max_length=80),
         experience_id: int | None = Query(default=None, ge=1, le=2**63 - 1),
@@ -708,6 +727,8 @@ def create_app() -> FastAPI:
         limit: int = Query(default=30, ge=1, le=100),
         db: Session = Depends(get_db), user: User = Depends(require_roles("reviewer", "admin")),
     ):
+        if queue_status == "rejected" and not has_role(user, "admin"):
+            raise HTTPException(status_code=403, detail="仅管理员可查看已拒绝管理队列")
         eligible = [Experience.status == queue_status]
         order = Experience.updated_at.desc()
         if queue_status == "pending_review":
@@ -739,12 +760,13 @@ def create_app() -> FastAPI:
         ).all()
         ids = [row.id for row in rows]
         evidence = _experience_evidence_history(db, ids)
-        withdrawals = _experience_withdrawal_history(db, ids)
+        revisions = _experience_revision_history(db, ids)
         return {
             "results": [dict(_experience_dict(row), original_raw_text=row.original_raw_text or row.raw_text,
                              evidence_requests=evidence.get(row.id, []),
-                             withdrawal_history=withdrawals.get(row.id, []),
-                             reopen_block_reason=_withdrawn_revision_block(row, user.id) if queue_status == "withdrawn" else None)
+                             reopen_block_reason=_reopen_revision_block(row, user.id)
+                             if queue_status in {"withdrawn", "rejected"} else None,
+                             **revisions.get(row.id, {"withdrawal_history": [], "rejection_history": []}))
                         for row in rows],
             "count": len(rows), "total": total, "queue_total": queue_total,
             "page": current_page, "page_size": limit, "total_pages": total_pages,
