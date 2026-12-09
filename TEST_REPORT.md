@@ -1,5 +1,18 @@
 # 本地验证记录
 
+## V1.2 Phase 1B traceability and content completeness
+
+Verified on 2026-12-10 on an isolated Windows checkout snapshot with synthetic SQLite data and the model configuration disabled.
+
+| Check | Result |
+|---|---|
+| Complete backend regression | **157 passed in 60.93 s**, including six new tests in `backend/tests/test_quality_review.py`. One existing Starlette/AnyIO deprecation warning. |
+| S/D and data coverage | Verified locator status, attribution basis, eligibility and roles, known time, legacy flags, generic advice, source changes, atomic approval, repeatable migration and preserved answer snapshots. |
+| Desktop Chrome | Verified external registration with a private basis, link verification, experience approval with scenario/detail evidence, and public scoring and source detail breakdowns. |
+| Chrome at 390 px | The scoring table showed no page-level horizontal overflow. |
+| Reference scores | M1 87.5, M2 81.0, M3 unscored and M4 57.0. M1 alone scored 75.5 without a top label. |
+| Offline 30-case AI evaluation | 21 automatic matches, 3 differences and 6 cases designated for manual checks. The case modes and automatic outcomes match the previous group. |
+
 ## V1.2 Phase 1B claim scope and independent support
 
 Verified on 2026-12-09 in a disposable Windows snapshot with seeded synthetic SQLite data and the model configuration disabled.

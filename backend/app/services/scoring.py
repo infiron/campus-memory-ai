@@ -3,7 +3,8 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, joinedload
 from ..models import SourceRecord, SystemSetting
 from .claim_review import independent_groups, reviewed_official_fact, score_eligibility_reason, source_scope
-from .source_policy import ALLOWED_RAG_PERMISSIONS, public_source_filters
+from .quality_review import completeness_components, traceability_components
+from .source_policy import public_source_filters
 
 DEFAULT_WEIGHTS = {"A": 0.40, "S": 0.25, "T": 0.20, "D": 0.15}
 DEFAULT_RULE_VERSION = "V1.0"
@@ -71,32 +72,11 @@ def _timeliness(source: SourceRecord, now: datetime) -> tuple[float, dict]:
     }
 
 
-def _completeness_score(source: SourceRecord) -> float:
-    score = 0.0
-    # The course field is meaningful only when the source is assigned to a course.
-    if source.course_name.strip():
-        score += 20
-    if source.term.strip():
-        score += 20
-    if source.has_concrete_scenario:
-        score += 30
-    if source.has_actionable_detail:
-        score += 30
-    return score
-
-
-def _traceability_score(source: SourceRecord) -> float:
-    score = 0.0
-    # A stable record ID is acceptable for internal experiences; external items need a URL.
-    if (source.experience_id is not None and source.id is not None) or source.url.strip():
-        score += 40
-    if source.author_verified or source.organization.strip():
-        score += 20
-    if source.source_type.strip():
-        score += 20
-    if source.permission in ALLOWED_RAG_PERMISSIONS:
-        score += 20
-    return min(score, 100.0)
+def _quality_components(source: SourceRecord) -> dict:
+    return {
+        "traceability": traceability_components(source),
+        "completeness": completeness_components(source, source_occurrence_date(source) is not None),
+    }
 
 
 def score_source(db: Session, source: SourceRecord, weights: dict | None = None, rule_version: str = DEFAULT_RULE_VERSION, now: datetime | None = None) -> dict:
@@ -138,9 +118,10 @@ def score_source(db: Session, source: SourceRecord, weights: dict | None = None,
     agreement = 100.0 if n >= 3 else 80.0 if n == 2 else 50.0
     official_fact = reviewed_official_fact(source)
     a = 20.0 if group_conflict else 80.0 if official_fact else agreement
-    s = _traceability_score(source)
+    quality = _quality_components(source)
+    s = sum(item["points"] for item in quality["traceability"].values())
     t, timeliness = _timeliness(source, now)
-    d = _completeness_score(source)
+    d = sum(item["points"] for item in quality["completeness"].values())
     total = round(weights["A"] * a + weights["S"] * s + weights["T"] * t + weights["D"] * d, 1)
 
     limitations: list[str] = []
@@ -152,9 +133,9 @@ def score_source(db: Session, source: SourceRecord, weights: dict | None = None,
         limitations.append("与相同出处或内容的资料合并计为一个来源")
     if n <= 1:
         limitations.append("独立来源单一，样本有限")
-    if not source.term:
+    if not quality["completeness"]["time"]["points"]:
         limitations.append("未注明经历学期或适用时间")
-    if not source.author_verified and not source.organization:
+    if not quality["traceability"]["attribution"]["points"]:
         limitations.append("作者或机构缺少可核验信息")
     if source.unresolved_conflict:
         limitations.append("存在未解决的实质性冲突")
@@ -173,9 +154,10 @@ def score_source(db: Session, source: SourceRecord, weights: dict | None = None,
         for item in group:
             if item.id not in ranked_origins:
                 continue
-            item_s = _traceability_score(item)
+            item_quality = quality if item.id == source.id else _quality_components(item)
+            item_s = sum(part["points"] for part in item_quality["traceability"].values())
             item_t, _ = _timeliness(item, item.score_reference_date or now)
-            item_d = _completeness_score(item)
+            item_d = sum(part["points"] for part in item_quality["completeness"].values())
             item_a = 80.0 if reviewed_official_fact(item) else agreement
             item_total = round(weights["A"] * item_a + weights["S"] * item_s
                                + weights["T"] * item_t + weights["D"] * item_d, 1)
@@ -206,6 +188,7 @@ def score_source(db: Session, source: SourceRecord, weights: dict | None = None,
             "unresolved_conflict": bool(group_conflict), "official_fact": official_fact,
         },
         "rule_version": rule_version, "score_reference_date": timeliness["reference_date"], "timeliness": timeliness,
+        "quality_breakdown": quality,
         "content_excerpt": source.content_excerpt, "url": source.url,
         "demo_data": source.demo_data,
     }

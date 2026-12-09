@@ -12,6 +12,18 @@ REFERENCE_CLAIM_REVIEW = {
     "basis": "M1、M2 为需求规格中的合成样例，预设为同一课程范围内独立编写的一般复习建议。",
 }
 
+REFERENCE_QUALITY_REVIEWS = {
+    "M1": {"scenario_basis": "合成样例说明在复习矩阵变换几何意义时遇到的具体困难。", "actionable_basis": ""},
+    "M2": {
+        "attribution_basis": "规格样例预设该虚构作者可核验。",
+        "reference_locator": True,
+        "scenario_basis": "规格样例预设为本校课程期末复习的合成资料。",
+        "actionable_basis": "按章节整理笔记、列出易错点并完成对应习题。",
+    },
+    "M4": {"scenario_basis": "", "actionable_basis": ""},
+}
+
+
 def dt(value: str) -> datetime:
     return datetime.fromisoformat(value)
 
@@ -91,7 +103,7 @@ def seed_database(db: Session) -> None:
         source_code="M1", experience_id=exp_m1.id, course_id=c["线性代数"].id,
         title="M1 本校课程经验（合成演示数据）", author="演示学生 A（稳定记录标识）", school=settings.app_school_name,
         course_name="线性代数", term="2026春", claim_group="linear-algebra-final-review",
-        claim_review=REFERENCE_CLAIM_REVIEW.copy(),
+        claim_review=REFERENCE_CLAIM_REVIEW.copy(), quality_review=REFERENCE_QUALITY_REVIEWS["M1"].copy(),
         content_excerpt="整理课堂笔记，并按章节提前完成对应练习。部分同学觉得矩阵变换的几何意义比较难理解。",
         permission="full_text_allowed", status="active", author_verified=True, has_concrete_scenario=True, has_actionable_detail=False,
         experience_date=dt("2026-06-15T12:00:00"), experience_date_reviewed=True, score_reference_date=reference_date,
@@ -101,7 +113,7 @@ def seed_database(db: Session) -> None:
         author="演示作者（可核验）", organization="示例公开问答平台（虚构）", url="https://example.org/demo-m2",
         source_type="external_answer", school=settings.app_school_name, course_name="线性代数", term="",
         claim_group="linear-algebra-final-review",
-        claim_review=REFERENCE_CLAIM_REVIEW.copy(),
+        claim_review=REFERENCE_CLAIM_REVIEW.copy(), quality_review=REFERENCE_QUALITY_REVIEWS["M2"].copy(),
         content_excerpt="建议按章节整理笔记、列出易错点，并提前完成对应习题。该示例未注明经历学期。",
         permission="abstract_allowed", status="active", link_status="demo_placeholder", author_verified=True, has_concrete_scenario=True, has_actionable_detail=True,
         published_at=dt("2025-02-15T12:00:00"), score_reference_date=reference_date,
@@ -118,6 +130,7 @@ def seed_database(db: Session) -> None:
         source_code="M4", experience_id=exp_m4.id, course_id=c["线性代数"].id,
         title="M4 本校课程经验（合成演示数据）", author="演示学生 B（稳定记录标识）", school=settings.app_school_name,
         course_name="线性代数", term="2024秋", claim_group="linear-algebra-generic-review",
+        quality_review=REFERENCE_QUALITY_REVIEWS["M4"].copy(),
         content_excerpt="期末要提前复习。", permission="full_text_allowed", status="active", author_verified=True,
         has_concrete_scenario=False, has_actionable_detail=False,
         experience_date=dt("2024-09-01T12:00:00"), experience_date_reviewed=True, score_reference_date=reference_date,

@@ -56,6 +56,18 @@ def ensure_schema_compatibility() -> None:
                         "WHERE demo_data = TRUE AND source_code IN ('M1', 'M2') AND claim_group = :claim"
                     ).bindparams(bindparam("review", type_=JSON)),
                         {"review": REFERENCE_CLAIM_REVIEW, "claim": REFERENCE_CLAIM_REVIEW["key"]})
+            if "quality_review" not in columns:
+                connection.execute(text("ALTER TABLE source_records ADD COLUMN quality_review JSON"))
+                if {"demo_data", "source_code"} <= columns:
+                    from .seed import REFERENCE_QUALITY_REVIEWS
+
+                    load_reference = text(
+                        "UPDATE source_records SET quality_review = :review "
+                        "WHERE demo_data = TRUE AND source_code = :source_code"
+                    ).bindparams(bindparam("review", type_=JSON))
+                    connection.execute(load_reference, [
+                        {"review": review, "source_code": code} for code, review in REFERENCE_QUALITY_REVIEWS.items()
+                    ])
             permission_columns = {
                 "permission_basis": "TEXT",
                 "permission_basis_url": "VARCHAR(2000)",
@@ -103,9 +115,10 @@ def ensure_schema_compatibility() -> None:
                 connection.execute(text("ALTER TABLE feedback ADD COLUMN resolution_log_id INTEGER REFERENCES operation_logs(id)"))
     if "evidence_links" in tables:
         evidence_columns = {column["name"] for column in inspect(engine).get_columns("evidence_links")}
-        if "timeliness" not in evidence_columns:
-            with engine.begin() as connection:
-                connection.execute(text("ALTER TABLE evidence_links ADD COLUMN timeliness JSON"))
+        with engine.begin() as connection:
+            for column in ("timeliness", "quality_breakdown"):
+                if column not in evidence_columns:
+                    connection.execute(text(f"ALTER TABLE evidence_links ADD COLUMN {column} JSON"))
     if "answer_records" in tables:
         answer_columns = {column["name"] for column in inspect(engine).get_columns("answer_records")}
         optional = {"course_id": "INTEGER REFERENCES courses(id)", "term": "VARCHAR(80)",

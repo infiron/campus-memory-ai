@@ -61,6 +61,7 @@ def source_dict(db: Session, source: SourceRecord, include_content: bool = True)
         "experience_date": occurrence.isoformat() if occurrence else None,
         "timeliness": score.get("timeliness"),
         "agreement": score.get("agreement"),
+        "quality_breakdown": score.get("quality_breakdown"),
         "score": score.get("score"),
         "grade": score.get("grade"),
         "score_a": score.get("score_a"),

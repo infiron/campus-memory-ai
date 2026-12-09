@@ -1,13 +1,13 @@
 # 实现状态与交付边界
 
 基线：`校园集体记忆 AI 传承助手——项目需求规格说明书 V1.2`（2026-12-07）
-更新时间：2026-12-09
+更新时间：2026-12-10
 
 ## V1.2 progress
 
 Phase 1A implements reviewed exact occurrence dates, a T=30 unknown-date policy for internal experiences, and an explanation shared by live scoring, search detail and answer citations. Revisions follow the existing re-review flow. Live scores for older published experiences without a reviewed occurrence date can decrease, while saved answer scores retain their recorded values. Migration runs at startup without filling unknown dates from submission timestamps. The other credibility scoring inputs and rule replay remain open.
 
-The first Phase 1B group adds reviewer-confirmed claim scope and independent-source review. Matching locators, repeated contributors and exact excerpt copies collapse to a single origin. Clearly scoped legacy records remain eligible for a single-source score until reviewed. S/D inputs, complete ranking and historical score replay are the remaining Phase 1B work.
+The first Phase 1B group adds reviewer-confirmed claim scope and independent-source review. Matching locators, repeated contributors and exact excerpt copies collapse to a single origin. Clearly scoped legacy records remain eligible for a single-source score until reviewed. The next Phase 1B group added private item-level S/D review, verified-link locator points and public-safe breakdowns for new answer snapshots. Complete ranking and historical replay remain open.
 
 The checkout also contains course application and catalog management, persistent maintenance reviews, private answer history, and answer voting and knowledge-gap counts. Their remaining gaps are recorded in [REQUIREMENTS_TRACEABILITY.md](REQUIREMENTS_TRACEABILITY.md).
 

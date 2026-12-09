@@ -115,6 +115,7 @@ function openSourceClaimReview(host, source) {
       <input class="input" name="claim_group" required minlength="2" maxlength="180" value="${esc(source.claim_group || "")}">
     </label>
     ${claimReviewFields(source.claim_review)}
+    ${qualityReviewFields(source.quality_review, source.experience_id == null)}
     <label class="checkline" style="margin-top:11px">
       <input type="checkbox" name="conflict" ${source.unresolved_conflict ? "checked" : ""}>存在尚未解决的实质性冲突
     </label>
@@ -141,7 +142,7 @@ function openSourceClaimReview(host, source) {
     try {
       const result = await api(`/sources/${source.id}/claim-review`, { method: "PUT", body: {
         ...readClaimReview(panel), claim_group: context().claim_group, expected_updated_at: source.updated_at,
-        unresolved_conflict: form.elements.conflict.checked
+        unresolved_conflict: form.elements.conflict.checked, quality_review: readQualityReview(form)
       } });
       dialog.close();
       if (token === state.token && host.isConnected && state.page === "sources") {

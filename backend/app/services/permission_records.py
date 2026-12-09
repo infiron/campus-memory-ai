@@ -44,6 +44,7 @@ def source_for_registry(db: Session, source: SourceRecord) -> dict:
     data = source_dict(db, source)
     data["updated_at"] = source.updated_at.isoformat()
     data["claim_review"] = source.claim_review
+    data["quality_review"] = source.quality_review
     data["unresolved_conflict"] = source.unresolved_conflict
     if source.experience_id is None:
         data["permission_record"] = permission_snapshot(source)
