@@ -121,6 +121,7 @@ class SourceRecord(Base):
     course_name: Mapped[str] = mapped_column(String(160), default="", index=True)
     term: Mapped[str] = mapped_column(String(80), default="")
     claim_group: Mapped[str] = mapped_column(String(180), default="general_course_experience", index=True)
+    claim_review: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
     content_excerpt: Mapped[str] = mapped_column(Text, default="")
     permission: Mapped[str] = mapped_column(String(40), default="pending", index=True)
     permission_basis: Mapped[str | None] = mapped_column(Text, nullable=True)

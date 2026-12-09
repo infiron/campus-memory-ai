@@ -1,5 +1,20 @@
 # 本地验证记录
 
+## V1.2 Phase 1B claim scope and independent support
+
+Verified on 2026-12-09 in a disposable Windows snapshot with seeded synthetic SQLite data and the model configuration disabled.
+
+| Check | Result |
+|---|---|
+| Complete backend regression | **151 passed in 46.04 s**, including seven new cases in `backend/tests/test_claim_review.py`. One existing Starlette/AnyIO deprecation warning. |
+| Claim and origin cases | Same-origin and transitive exact-copy collapse, single-source fallback, independent support and scope exclusion, unresolved conflict, official fact gate, missing scope/locator, suggestions and review permissions, stale and concurrent decisions, rollback, repeatable migration, and saved answer scoring. The existing semester/tie and relevance/tiebreak tests retain their assertions and use fixtures that satisfy the new scoring prerequisites. |
+| Desktop Chrome | Registered a reviewed independent external source, found it through reviewer suggestions, independently approved an experience, and saw two origins and A=80 in scoring and detail. Reclassified the external source as sharing the original and saw A=50. |
+| Chrome at 390×844 mobile emulation | Scoring table rendered with horizontal scrolling constrained to the table, with no page-level overflow. |
+| Reference probes | M1 87.5, M2 81.0, M3 unscored, M4 57.0. M1 alone 75.5 without a top label. Same author and origin with two eligible rows scored A=50, and a fixture lacking scope and locator was unscored. |
+| Offline 30-case AI runner | 21 automatic matches, 3 differences (ANS-02, EDGE-02, EDGE-05), and 6 designated human checks. Modes and outcomes matched Phase 1A. |
+
+Complete ranking and historical replay, live-model acceptance, and physical mobile acceptance are outside these results.
+
 ## V1.2 Phase 1A reviewed dates and timeliness
 
 Verified on 2026-12-09 using a disposable Windows checkout copy, Python 3.14.7, seeded synthetic SQLite data, and offline model configuration.

@@ -1,4 +1,4 @@
-from sqlalchemy import create_engine, inspect, text
+from sqlalchemy import JSON, bindparam, create_engine, inspect, text
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
 from .config import settings
 
@@ -46,6 +46,16 @@ def ensure_schema_compatibility() -> None:
                 connection.execute(text(
                     "ALTER TABLE source_records ADD COLUMN experience_date_reviewed BOOLEAN NOT NULL DEFAULT FALSE"
                 ))
+            if "claim_review" not in columns:
+                connection.execute(text("ALTER TABLE source_records ADD COLUMN claim_review JSON"))
+                if {"demo_data", "source_code", "claim_group"} <= columns:
+                    from .seed import REFERENCE_CLAIM_REVIEW
+
+                    connection.execute(text(
+                        "UPDATE source_records SET claim_review = :review "
+                        "WHERE demo_data = TRUE AND source_code IN ('M1', 'M2') AND claim_group = :claim"
+                    ).bindparams(bindparam("review", type_=JSON)),
+                        {"review": REFERENCE_CLAIM_REVIEW, "claim": REFERENCE_CLAIM_REVIEW["key"]})
             permission_columns = {
                 "permission_basis": "TEXT",
                 "permission_basis_url": "VARCHAR(2000)",

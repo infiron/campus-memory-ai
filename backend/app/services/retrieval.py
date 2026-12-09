@@ -60,6 +60,7 @@ def source_dict(db: Session, source: SourceRecord, include_content: bool = True)
         "published_at": source.published_at.isoformat() if source.published_at else None,
         "experience_date": occurrence.isoformat() if occurrence else None,
         "timeliness": score.get("timeliness"),
+        "agreement": score.get("agreement"),
         "score": score.get("score"),
         "grade": score.get("grade"),
         "score_a": score.get("score_a"),

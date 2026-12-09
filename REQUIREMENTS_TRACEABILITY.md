@@ -17,6 +17,18 @@ The V1.2 baseline includes P0, P1, P2 and the proposed FR-16–FR-20 scope. Hist
 
 See [TEST_REPORT.md](TEST_REPORT.md) for current isolated regression and browser evidence.
 
+## Phase 1B claim scope and independent support
+
+**Confirmed decisions (D-03 and D-04, 9 December 2026).** The interface suggests possible related sources from existing metadata. The reviewer confirms scope and independence. Otherwise eligible sources awaiting review get the single-source A=50 baseline, cannot contribute corroboration to peers, and cannot earn the top label. Reviewers may explicitly approve general advice as applicable across terms of the same course. Semester-specific facts require the corresponding term. Cross-school records remain separate.
+
+| V1.2 requirement | Implementation | Verification and remaining scope |
+|---|---|---|
+| FR-05-05/06/12, FR-07-01/04, BR-03–06 | Experience approval and authorized source management record a concrete claim, scope, origin decision and review basis. Suggested metadata matches are protected and require a human decision. The source review and its audit record commit together. | Tests cover scope, author/contributor duplication, privacy, role restrictions, stale and concurrent writes, and rollback. Desktop Chrome verified both review surfaces. Full multi-claim answer evidence semantics remain open. |
+| FR-09-02/03/05/06/07, FR-12-01/03/05, AT-08/13/29–32 | Agreement uses distinct reviewed origins. Explicit copies, the same internal contributor, matching external locators and exact normalized excerpts do not add origins. Use of unverified or shared records is limited to their own score. Missing locator/scope yields no score. A scoped conflict still gives A=20. Live revocation/invalidation recalculates peers. | Reference M1–M4 numbers and the M1-only case reproduced. Tests cover one/two/three origins, copy exclusion, school and semester isolation, official fact eligibility, conflicts, and retained answer scores. Final ranking rules, detailed S/D assessments and the full AT set remain open. |
+| FR-09-08/12 and NFR-11 | New and existing answers keep their saved numeric scores while live A may change. Current search detail, scoring and citation metadata share the A explanation. | Verified that an existing answer retained A=50 after the live source moved to A=80. Replay inputs and rejection of an unknown historical weight version remain open. |
+
+Existing non-demo records require a reviewer decision to corroborate another record. The compatible schema adds an optional review record and carries forward the explicitly reviewed synthetic M1/M2 example. Some legacy live scores can decrease under the stricter policy. See [TEST_REPORT.md](TEST_REPORT.md) for the recorded verification.
+
 ## P0 功能需求
 
 | 需求 | 当前实现 | 验收/限制 |
@@ -25,11 +37,11 @@ See [TEST_REPORT.md](TEST_REPORT.md) for current isolated regression and browser
 | FR-02 提交与原文保存 | 先提交原文落库，再尝试抽取；响应记录 ID；首次提交快照与可修订当前文本分开保存 | AT-01、AT-12：首次保存按账号和请求编号去重。断网后重试可找回原草稿；未保存编辑仅保留在当前页面会话，离开或退出时提示。 |
 | FR-03 AI 结构化抽取 | 难点、作业、考核、建议四字段；模型失败时规则回退；缺失为“未提及” | 配置外部模型才执行模型抽取；需用真实获准模型完成质量评估 |
 | FR-04 贡献者确认 | 抽取字段可修改；确认后送审；原文独立保存 | 核查未确认草稿不可公开 |
-| FR-05 审核与发布 | 通过、退回、拒绝、下架；基础审核留痕；不能审核本人提交 | FR-05-01/02、AT-03/28：按课程、学期及经验编号筛选；待审核按最近送审时间升序，缺时间的历史记录使用最近更新时间；操作后刷新当前分页。 |
+| FR-05 审核与发布 | 通过、退回、拒绝、下架；主张、范围和独立性由授权人员确认并留痕；不能审核本人提交 | FR-05-01/02、AT-03/28：按课程、学期及经验编号筛选；待审核按最近送审时间升序，缺时间的历史记录使用最近更新时间；操作后刷新当前分页。 |
 | FR-06 引用式 AI 问答 | 只检索有效权限来源；答案与 EvidenceLink 绑定；空证据返回不足提示 | 使用模型时仍须运行引用匹配评估，不能仅靠提示词判定通过 |
 | FR-07 已有回答登记 | 来源标题、作者、URL、课程、时间、许可、正文、转载关系 | 新授予外部来源摘要或全文权限时须登记许可依据，含更换获准内容或重新启用。审核员与管理员可查看核验记录。AT-29、30 覆盖历史兼容、撤销和数据访问。 |
 | FR-08 不足与冲突提示 | 无证据提示、单样本限制、人工冲突标记、过期/范围提示；跨校资料不作为本校课程事实证据（§6.2 已实现代码级强制隔离） | 冲突识别依赖来源登记/审核员标记，自动语义冲突识别不是当前保证 |
-| FR-09 评分表与排序 | A/S/T/D公式、T 分项依据、规则版本、M1–M4样例、转载不重复计分；评分分组键含 school，外校来源不增加本校独立佐证数 | AT-08、AT-13 已有测试；评分依据仍需审核员确认独立性、主张范围和冲突 |
+| FR-09 评分表与排序 | A/S/T/D公式、A/T 分项依据、规则版本与 M1–M4样例；已核查独立出处按学校、课程、主张和适用范围计数 | AT-08 样例已复算，AT-13/31/32 的独立来源和适用范围切片已验证；S/D 核查、完整排序及历史复算仍待完成 |
 | FR-10 身份与角色权限 | 后端校验 reader/contributor/reviewer/admin；可管理角色；签名令牌 | FR-10-05～07、AT-39：超级管理员继承管理员权限，并管理其他账号的管理员角色；网页保留超级管理员角色，角色变更记录前后值。两类管理员均可启停非管理员账号，普通管理员的账号状态仅由超级管理员管理。停用会使旧会话失效，重新启用后需登录。FR-10-08 / D-01：管理员按权限开通账号，用户通过 24 小时内一次性链接设置密码；重发使旧链接失效。已开通账号可按权限生成一次性密码重置链接，用户保存新密码后旧会话失效。生产需强密钥与 HTTPS。 |
 | FR-12 基础去重与下架同步 | 手动确认转载归并；权限/下架变化后当前查询过滤立即生效 | AT-09、AT-11 需覆盖所有缓存/索引部署；当前原型无独立向量缓存 |
 | 跨校资料隔离（V1.0 §6.2） | 选定课程时 `search_sources`/`retrieve_evidence`/`/api/credibility` 三入口按 `source.school == course.school` 过滤；来源 school 为空排除；课程 school 为空保守放行；scoring 分组键已含 school，外校不增加本校独立佐证数；M2（外部作者、school=本校）保持 81.0 | 3 个回归测试（跨校排除、同校可用、空学校排除）在本机 Windows PowerShell `pytest -q` 中通过（25 passed in 6.35s）；CodeArts 沙箱因 loopback 网络限制无法运行 TestClient，属环境限制非代码缺陷 |

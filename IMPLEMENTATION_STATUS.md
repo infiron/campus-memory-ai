@@ -7,6 +7,8 @@
 
 Phase 1A implements reviewed exact occurrence dates, a T=30 unknown-date policy for internal experiences, and an explanation shared by live scoring, search detail and answer citations. Revisions follow the existing re-review flow. Live scores for older published experiences without a reviewed occurrence date can decrease, while saved answer scores retain their recorded values. Migration runs at startup without filling unknown dates from submission timestamps. The other credibility scoring inputs and rule replay remain open.
 
+The first Phase 1B group adds reviewer-confirmed claim scope and independent-source review. Matching locators, repeated contributors and exact excerpt copies collapse to a single origin. Clearly scoped legacy records remain eligible for a single-source score until reviewed. S/D inputs, complete ranking and historical score replay are the remaining Phase 1B work.
+
 The checkout also contains course application and catalog management, persistent maintenance reviews, private answer history, and answer voting and knowledge-gap counts. Their remaining gaps are recorded in [REQUIREMENTS_TRACEABILITY.md](REQUIREMENTS_TRACEABILITY.md).
 
 Current verification is in [TEST_REPORT.md](TEST_REPORT.md). The original prototype results below are historical evidence.

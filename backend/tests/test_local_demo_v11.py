@@ -188,7 +188,8 @@ def test_credibility_groups_by_term_and_retains_complete_ties(client, tokens):
         response = client.post("/api/sources", headers=admin, json={
             "title": f"合成复习记录 {suffix}", "url": f"https://example.org/term-check-{suffix}",
             "course_id": course["id"], "term": term, "claim_group": "彩色标记复习样例",
-            "published_at": "2026-11-01", "content_excerpt": "使用分色记录梳理归纳证明。",
+            "published_at": "2026-11-01", "content_excerpt": f"合成独立记录 {suffix}：使用分色记录梳理归纳证明。",
+            "claim_review": {"scope": "term_specific", "origin": "independent", "basis": f"核查独立材料 {suffix}。"},
             "permission_basis": "合成验收资料的已核查许可。",
             "permission": "abstract_allowed", "confirm_reviewed": True, "author_verified": True,
             "has_concrete_scenario": True, "has_actionable_detail": True,

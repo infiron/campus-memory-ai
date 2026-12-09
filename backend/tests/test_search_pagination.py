@@ -25,6 +25,7 @@ def catalog():
                 "source_code": f"PAGING-{suffix}", "course_id": course.id, "school": course.school,
                 "course_name": course.name, "term": TERM, "title": f"pageproof source {suffix}",
                 "url": "https://example.org/search-pagination", "status": "active", "permission": "link_only",
+                "claim_group": "Synthetic pagination comparison claim",
             }
             item = SourceRecord(**(defaults | overrides))
             db.add(item)

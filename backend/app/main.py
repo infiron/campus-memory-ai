@@ -30,6 +30,9 @@ from .security import (
 from .seed import seed_database
 from .services.account_setup import DEMO_USERNAMES, clear_setup_token, issue_setup_token, valid_password_link
 from .services.ai import extract_experience, answer_from_evidence, evidence_excerpt, rule_based_extract
+from .services.claim_review import (
+    ClaimMatches, ClaimReviewInput, ClaimReviewUpdate, claim_review_record, review_suggestions, score_eligibility_reason,
+)
 from .services.feedback import (
     FEEDBACK_HANDLE_ACTION, FEEDBACK_SUPPLEMENT_ACTION, feedback_history, matching_supplement,
     needs_resolution, resolution_records,
@@ -102,6 +105,7 @@ class ReviewAction(BaseModel):
     unresolved_conflict: bool = False
     major_course_change: bool = False
     expected_updated_at: str | None = Field(default=None, max_length=32)
+    claim_review: ClaimReviewInput | None = None
 
 class ExperienceEvidenceSubmit(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
@@ -136,6 +140,8 @@ class SourceCreate(BaseModel):
     confirm_reviewed: bool = False
     permission_basis: str = Field(default="", max_length=1000)
     permission_basis_url: str = Field(default="", max_length=2000)
+    claim_review: ClaimReviewInput | None = None
+
 
 class PermissionUpdate(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
@@ -813,6 +819,8 @@ def create_app() -> FastAPI:
             raise HTTPException(status_code=403, detail="审核员不得审核自己提交的内容")
         if body.expected_updated_at is not None and body.expected_updated_at != _iso(exp.updated_at):
             raise HTTPException(status_code=409, detail="记录已更新，请刷新审核队列后重试")
+        if body.claim_review and body.action != "approve":
+            raise HTTPException(422, "主张与来源核查仅随通过发布保存")
         reason = body.reason.strip()
         reopening = body.action in {"reopen_revision", "reopen_rejected"}
         if body.action != "approve" and not reason:
@@ -860,7 +868,11 @@ def create_app() -> FastAPI:
                            major_course_change=body.major_course_change)
             if exp.experience_date is not None or (exp.source and source_occurrence_date(exp.source) is not None):
                 details["experience_date"] = _iso(exp.experience_date)
-            _make_internal_source(db, exp, user, group, body.unresolved_conflict, body.major_course_change)
+            source = _make_internal_source(db, exp, user, group, body.unresolved_conflict, body.major_course_change)
+            previous_claim_review = source.claim_review
+            source.claim_review = claim_review_record(db, source, group, body.claim_review, user) if body.claim_review else None
+            if previous_claim_review or source.claim_review:
+                details.update(previous_claim_review=previous_claim_review, claim_review=source.claim_review)
             exp.published_metadata = _experience_metadata(exp)
         elif body.action == "return":
             exp.status = "returned"; exp.review_reason = reason
@@ -1008,10 +1020,17 @@ def create_app() -> FastAPI:
             record_permission_basis(source, body.permission_basis, body.permission_basis_url, user)
         db.add(source)
         db.flush()
-        _record_operation(db, user.id, "source.register", "source", source.id, details={
+        if body.claim_review:
+            source.claim_review = claim_review_record(db, source, body.claim_group, body.claim_review, user)
+            if (reason := score_eligibility_reason(source)) is not None:
+                raise HTTPException(422, reason)
+        details = {
             "permission": source.permission, "status": source.status, "duplicate_of_id": source.duplicate_of_id,
             "permission_record": permission_snapshot(source),
-        })
+        }
+        if source.claim_review:
+            details["claim_review"] = source.claim_review
+        _record_operation(db, user.id, "source.register", "source", source.id, details=details)
         db.commit()
         return {"source": source_for_registry(db, source), "message": "来源已登记。仅允许范围内的内容可进入AI上下文；仅链接条目不参与评分。"}
 
@@ -1024,8 +1043,74 @@ def create_app() -> FastAPI:
         else:
             stmt = stmt.where(*public_source_filters())
         sources = db.scalars(stmt.order_by(SourceRecord.created_at.desc())).all()
-        serialize = source_for_registry if privileged else source_dict
-        return {"results": [serialize(db, item) for item in sources]}
+        return {"results": [
+            (source_for_registry(db, item) | {"can_review_claim": may_review_source_claim(user, item)})
+            if privileged else source_dict(db, item) for item in sources
+        ]}
+
+    def may_review_source_claim(user: User, source: SourceRecord) -> bool:
+        if source.experience_id is None:
+            return has_role(user, "admin")
+        return bool(source.experience and source.experience.submitter_id != user.id)
+
+    @app.post("/api/sources/claim-matches")
+    def suggest_claim_matches(
+        body: ClaimMatches, db: Session = Depends(get_db), user: User = Depends(require_roles("reviewer", "admin")),
+    ):
+        if body.experience_id and body.source_id:
+            raise HTTPException(422, "请选择一条待审经验或已登记来源")
+        experience = db.get(Experience, body.experience_id) if body.experience_id else None
+        source = db.get(SourceRecord, body.source_id) if body.source_id else None
+        if (body.experience_id and not experience) or (body.source_id and not source):
+            raise HTTPException(404, "记录不存在")
+        if experience:
+            if experience.submitter_id == user.id:
+                raise HTTPException(403, "审核员不得审核自己提交的内容")
+            if experience.status != "pending_review" or not experience.confirmed:
+                raise HTTPException(409, "经验已离开待审核队列，请刷新")
+            course = experience.course
+        elif source:
+            if not may_review_source_claim(user, source):
+                raise HTTPException(403, "此来源的主张核查需要相应权限")
+            course = source.course
+        else:
+            if not has_role(user, "admin"):
+                raise HTTPException(403, "只有管理员可核查独立的外部来源")
+            course = db.get(Course, body.course_id) if body.course_id else None
+        if not course or not course.active:
+            raise HTTPException(422, "请先选择已启用的目录课程")
+        return {"results": review_suggestions(db, course, body, experience, source)}
+
+    @app.put("/api/sources/{source_id}/claim-review")
+    def update_claim_review(
+        source_id: int, body: ClaimReviewUpdate, db: Session = Depends(get_db),
+        user: User = Depends(require_roles("reviewer", "admin")),
+    ):
+        lock_catalog(db)
+        source = db.get(SourceRecord, source_id)
+        if not source:
+            raise HTTPException(404, "来源不存在")
+        if not may_review_source_claim(user, source):
+            raise HTTPException(403, "此来源的主张核查需要相应权限")
+        if body.expected_updated_at != _iso(source.updated_at):
+            raise HTTPException(409, "来源已变更，请刷新目录后重新核查")
+        previous = {"claim_group": source.claim_group, "claim_review": source.claim_review,
+                    "unresolved_conflict": source.unresolved_conflict}
+        recorded = claim_review_record(db, source, body.claim_group, body, user)
+        source.claim_review = recorded
+        source.claim_group = body.claim_group
+        if body.unresolved_conflict is not None and body.unresolved_conflict != source.unresolved_conflict:
+            if len(body.basis) < 2:
+                raise HTTPException(422, "请填写标记或解除实质性冲突的依据")
+            source.unresolved_conflict = body.unresolved_conflict
+        if (reason := score_eligibility_reason(source)) is not None:
+            raise HTTPException(422, reason)
+        _record_operation(db, user.id, "source.claim_review", "source", source.id, details={
+            "previous": previous, "claim_group": source.claim_group, "claim_review": recorded,
+            "unresolved_conflict": source.unresolved_conflict,
+        })
+        db.commit()
+        return {"source": source_for_registry(db, source), "message": "主张与来源核查已记录，当前评分已更新。"}
 
     @app.get("/api/sources/{source_id}")
     def get_source_detail(source_id: int, db: Session = Depends(get_db)):
@@ -1079,11 +1164,16 @@ def create_app() -> FastAPI:
         else:
             source.status = "active"
             source.withdrawal_reason = ""
-        _record_operation(db, user.id, "source.permission.update", "source", source.id, details={
+        content_changed = old_excerpt != source.content_excerpt
+        details = {
             "old_permission": old, "new_permission": body.permission, "reason": body.reason.strip(),
-            "content_changed": old_excerpt != source.content_excerpt,
+            "content_changed": content_changed,
             "previous_permission_record": previous_record, "permission_record": permission_snapshot(source),
-        })
+        }
+        if content_changed and source.claim_review:
+            details["invalidated_claim_review"] = source.claim_review
+            source.claim_review = None
+        _record_operation(db, user.id, "source.permission.update", "source", source.id, details=details)
         db.commit(); db.refresh(source)
         return {"source": source_for_registry(db, source), "message": "权限状态已更新；后续检索会即时应用当前权限和状态过滤。"}
 
@@ -1219,7 +1309,7 @@ def create_app() -> FastAPI:
                               "score": item.get("score"), "grade": item.get("grade"),
                               "most_credible": bool(item.get("most_credible")) and not conflicts,
                               "score_a": item.get("score_a"), "score_s": item.get("score_s"), "score_t": item.get("score_t"), "score_d": item.get("score_d"),
-                              "timeliness": item["timeliness"],
+                              "timeliness": item["timeliness"], "agreement": item.get("agreement"),
                               "limitations": item.get("limitations", []), "scope_note": item.get("scope_note", ""), "demo_data": item.get("demo_data", False)})
         return {"answer_id": answer.id, "can_vote": user is not None, "question": body.question, "answer": answer_text, "sufficiency": answer.sufficiency,
                 "model_mode": model_mode, "citations": citations,
