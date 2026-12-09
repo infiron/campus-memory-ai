@@ -1,8 +1,9 @@
-from sqlalchemy import create_engine, inspect, text
+import pytest
+from sqlalchemy import create_engine, inspect, select, text
 
 from app import database
 from app.database import SessionLocal
-from app.models import SourceRecord
+from app.models import Course, Experience, SourceRecord, User
 
 
 PAYLOAD = {
@@ -94,6 +95,87 @@ def test_legacy_source_can_be_reviewed_and_new_grants_require_fresh_basis(client
     assert logs[0]["details"]["permission_record"] is None
     assert client.put(permission, headers=admin, json=full).status_code == 422
     assert client.get(path).status_code == 404
+
+
+def test_link_restoration_reuse_and_replacement_are_audited(client, tokens):
+    admin = tokens("admin_demo")
+    created = client.post("/api/sources", headers=admin, json=PAYLOAD | BASIS).json()["source"]
+    path = f"/api/sources/{created['id']}"
+    url = path + "/link-status"
+    status = {"link_status": "verified", "reason": "重新核查链接范围和许可。"}
+
+    def invalidate():
+        invalid = client.put(url, headers=admin, json=status | {"link_status": "invalid"}).json()["source"]
+        return {"expected_updated_at": invalid["updated_at"], "course_name": invalid["course_name"],
+                "confirm_reviewed": True, "basis_action": "reuse"}
+
+    review = invalidate()
+    assert client.put(url, headers=admin, json=status).status_code == 409
+    assert client.put(url, headers=admin, json=status | {"link_status": "unchecked"}).status_code == 409
+    for change, expected in [
+        ({"confirm_reviewed": False}, 422), ({"basis_action": "replace"}, 422),
+        ({"expected_updated_at": "stale"}, 409),
+        ({"basis_action": "replace", "permission_basis": "私人地址 person@example.org"}, 422),
+    ]:
+        assert client.put(url, headers=admin, json=status | {"restoration": review | change}).status_code == expected
+    assert client.get(path).status_code == 404
+    assert client.put(url, headers=tokens("reviewer_demo"), json=status | {"restoration": review}).status_code == 403
+    reused = client.put(url, headers=admin, json=status | {"restoration": review})
+    assert reused.json()["source"]["permission_record"] == created["permission_record"]
+    assert client.get(path).status_code == 200
+    replace = invalidate() | {"basis_action": "replace", "permission_basis": "新的授权条款允许保留本段摘要。"}
+    saved = client.put(url, headers=admin, json=status | {"restoration": replace}).json()["source"]
+    assert saved["permission_record"]["basis"] == replace["permission_basis"]
+    assert saved["permission_record"]["url"] is None
+    logs = client.get("/api/admin/logs", headers=admin,
+                      params={"target_type": "source", "target_id": saved["id"]}).json()["operation_logs"]
+    replaced, reused = [row["details"]["restoration"] for row in logs if "restoration" in row["details"]]
+    assert reused["basis_action"] == "reuse" and reused["confirm_reviewed"]
+    assert replaced["previous_permission_record"] == reused["permission_record"]
+    assert replaced["permission_record"]["basis"] == replace["permission_basis"]
+
+
+@pytest.mark.parametrize("case", ["missing_basis", "withdrawn", "revoked", "course_disabled",
+                                  "scope_mismatch", "private_excerpt", "link_only"])
+def test_restoration_rechecks_current_source(client, tokens, case):
+    admin = tokens("admin_demo")
+    with SessionLocal() as db:
+        course = Course(code=f"restore-{case}", school="测试学校", name="恢复核查", active=case != "course_disabled")
+        db.add(course)
+        db.flush()
+        source = SourceRecord(source_code=f"restore-{case}", title="恢复核查测试", school=course.school,
+                              course_id=course.id, course_name="旧名称" if case == "scope_mismatch" else course.name,
+                              url=PAYLOAD["url"], link_status="invalid", status="active",
+                              content_excerpt=PAYLOAD["content_excerpt"], permission="abstract_allowed")
+        if case == "withdrawn":
+            source.experience = Experience(course_id=course.id, term="", raw_text="下架经验", status="withdrawn",
+                                           submitter_id=db.scalar(select(User.id).where(User.username == "reader_demo")))
+        elif case == "revoked":
+            source.status, source.permission = "withdrawn", "prohibited"
+        elif case == "private_excerpt":
+            source.content_excerpt = "联系 author@example.org"
+        elif case == "link_only":
+            source.permission, source.content_excerpt = "link_only", ""
+        db.add(source)
+        db.commit()
+        path = f"/api/sources/{source.id}"
+        review = {"confirm_reviewed": True, "expected_updated_at": source.updated_at.isoformat(),
+                  "course_name": source.course_name}
+
+    def restore(**fields):
+        return client.put(path + "/link-status", headers=admin, json={
+            "link_status": "verified", "reason": "管理员已复核。", "restoration": review | fields})
+
+    if case == "link_only":
+        assert restore().status_code == 200
+        assert client.get(path).json()["permission"] == "link_only"
+    elif case == "missing_basis":
+        assert restore(basis_action="reuse").status_code == 422
+        assert client.get(path).status_code == 404
+        assert restore(basis_action="replace", **BASIS).status_code == 200
+    else:
+        assert restore(basis_action="replace", **BASIS).status_code == (422 if case == "private_excerpt" else 409)
+        assert client.get(path).status_code == 404
 
 
 def test_permission_columns_migrate_existing_source_table(tmp_path, monkeypatch):

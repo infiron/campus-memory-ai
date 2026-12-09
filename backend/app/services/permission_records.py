@@ -42,6 +42,7 @@ def permission_snapshot(source: SourceRecord) -> dict | None:
 
 def source_for_registry(db: Session, source: SourceRecord) -> dict:
     data = source_dict(db, source)
+    data["updated_at"] = source.updated_at.isoformat()
     if source.experience_id is None:
         data["permission_record"] = permission_snapshot(source)
         if data["permission_record"] and source.permission_verifier:

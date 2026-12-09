@@ -417,12 +417,13 @@ def test_ai_requires_verified_links_and_rechecks_saved_answers(client, tokens):
         assert result.status_code == 200, result.text
         return result.json()
 
-    def set_status(value):
+    def set_status(value, **extra):
         result = client.put(f"{source_path}/link-status", headers=admin, json={
-            "link_status": value, "reason": "合成验收：模拟人工检查结果。",
+            "link_status": value, "reason": "合成验收：模拟人工检查结果。", **extra,
         })
         assert result.status_code == 200, result.text
         assert result.json()["source"]["link_status"] == value
+        return result.json()["source"]
 
     assert client.get(source_path).json()["link_status"] == "unchecked"
     assert any(row["id"] == source_id for row in client.get("/api/search", params=search_scope).json()["results"])
@@ -453,10 +454,11 @@ def test_ai_requires_verified_links_and_rechecks_saved_answers(client, tokens):
     assert not ask()["citations"]
     history = client.get(history_path, headers=owner).json()
     assert history["evidence_unavailable"] and not history["citations"]
-    set_status("invalid")
+    invalid = set_status("invalid")
     assert client.get(source_path).status_code == 404
     assert not ask()["citations"]
-    set_status("verified")
+    set_status("verified", restoration={"confirm_reviewed": True, "basis_action": "reuse",
+                                       "expected_updated_at": invalid["updated_at"], "course_name": invalid["course_name"]})
     assert [row["id"] for row in ask()["citations"]] == [source_id]
     assert client.get(history_path, headers=owner).json()["evidence_unavailable"]
 

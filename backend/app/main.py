@@ -128,11 +128,65 @@ class PermissionUpdate(BaseModel):
     permission_basis: str = Field(default="", max_length=1000)
     permission_basis_url: str = Field(default="", max_length=2000)
 
+class LinkRestoration(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    confirm_reviewed: StrictBool
+    expected_updated_at: str = Field(max_length=32)
+    course_name: str = Field(max_length=160)
+    basis_action: Literal["reuse", "replace"] | None = None
+    permission_basis: str = Field(default="", max_length=1000)
+    permission_basis_url: str = Field(default="", max_length=2000)
+
+
 class LinkStatusUpdate(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
 
     link_status: Literal["unchecked", "verified", "invalid"]
     reason: str = Field(min_length=2, max_length=2000)
+    restoration: LinkRestoration | None = None
+
+
+def _review_link_restoration(source: SourceRecord, review: LinkRestoration, user: User) -> dict:
+    if review.expected_updated_at != _iso(source.updated_at) or review.course_name != source.course_name:
+        raise HTTPException(409, "来源已变更，请刷新目录后重新核查。")
+    if not review.confirm_reviewed:
+        raise HTTPException(422, "请确认已核查原始链接、适用范围与当前使用许可。")
+    _validate_source_url(source.url)
+    if source.status != "active" or source.permission not in VISIBLE_PERMISSIONS:
+        raise HTTPException(409, "请先核查并更新已撤回或待确认的来源许可。")
+    if source.course_id is not None and (not source.course or not source.course.active or
+            (source.school, source.course_name) != (source.course.school, source.course.name)):
+        raise HTTPException(409, "来源课程已停用或与登记范围不一致。")
+    exp = source.experience
+    if source.experience_id is not None and (not exp or exp.status != "published" or
+            not exp.course.active or (exp.course_id, exp.term) != (source.course_id, source.term)):
+        raise HTTPException(409, "关联经验须已审核发布，且与来源范围一致。")
+    if source.permission in ALLOWED_RAG_PERMISSIONS:
+        if not (source.content_excerpt or "").strip() or _privacy_warnings(source.content_excerpt):
+            raise HTTPException(422, "请先补充或脱敏获准使用的正文或摘要。")
+        if exp and _privacy_warnings(" ".join([exp.raw_text, exp.difficulty, exp.assignments, exp.assessment, exp.advice])):
+            raise HTTPException(422, "请先完成关联经验的隐私核查。")
+
+    previous = permission_snapshot(source)
+    if source.permission in ALLOWED_RAG_PERMISSIONS and source.experience_id is None:
+        if review.basis_action == "replace":
+            validate_permission_basis(review.permission_basis, review.permission_basis_url, required=True)
+            record_permission_basis(source, review.permission_basis, review.permission_basis_url, user)
+        elif review.basis_action == "reuse" and previous and previous["verified_by"] and previous["verified_at"]:
+            if review.permission_basis or review.permission_basis_url:
+                raise HTTPException(422, "填写新依据时请选择更新许可依据。")
+            validate_permission_basis(previous["basis"].strip(), previous["url"] or "", required=True)
+        else:
+            raise HTTPException(422, "请选择仍然有效的已核验记录，或填写新的许可依据。")
+    elif review.basis_action or review.permission_basis or review.permission_basis_url:
+        raise HTTPException(422, "此来源无需登记外部内容许可依据。")
+    return {
+        "confirm_reviewed": True, "url": source.url, "school": source.school, "course_id": source.course_id,
+        "course_name": source.course_name, "term": source.term, "claim_group": source.claim_group,
+        "experience_id": source.experience_id, "permission": source.permission, "basis_action": review.basis_action,
+        "previous_permission_record": previous, "permission_record": permission_snapshot(source),
+    }
 
 class QuestionRequest(BaseModel):
     question: str = Field(min_length=3, max_length=2000)
@@ -997,25 +1051,34 @@ def create_app() -> FastAPI:
 
     @app.put("/api/sources/{source_id}/link-status")
     def update_source_link_status(source_id: int, body: LinkStatusUpdate, db: Session = Depends(get_db), user: User = Depends(require_roles("admin"))):
+        lock_catalog(db)
         source = db.get(SourceRecord, source_id)
         if not source:
             raise HTTPException(status_code=404, detail="来源不存在")
         if not source.url.strip():
             raise HTTPException(status_code=409, detail="该记录使用平台内部稳定ID，无外部链接需要核验")
         old_status = source.link_status
+        details = {"old_status": old_status, "new_status": body.link_status, "reason": body.reason}
+        if old_status == "invalid" and body.link_status != "invalid":
+            if body.link_status != "verified" or body.restoration is None:
+                raise HTTPException(409, "失效链接须完成恢复核查，才能重新公开。")
+            details["restoration"] = _review_link_restoration(source, body.restoration, user)
+            source.withdrawal_reason = ""
+        elif body.restoration is not None:
+            raise HTTPException(409, "当前链接状态已变更，请刷新目录。")
         source.link_status = body.link_status
         source.link_checked_at = utcnow()
         if body.link_status == "invalid":
             source.withdrawal_reason = body.reason.strip()
         _record_operation(db, user.id, "source.link_status.update", "source", source.id,
-                          details={"old_status": old_status, "new_status": body.link_status, "reason": body.reason.strip()})
+                          details=details)
         db.commit(); db.refresh(source)
         messages = {
             "invalid": "链接已标记失效，已从公开搜索和 AI 问答中排除。",
             "unchecked": "链接已设为待核验。AI 问答引用外部链接前须核验。",
             "verified": "链接已核验。AI 问答将按使用许可和适用范围筛选证据。",
         }
-        return {"source": source_dict(db, source), "message": messages[body.link_status]}
+        return {"source": source_for_registry(db, source), "message": messages[body.link_status]}
 
     @app.get("/api/credibility")
     def credibility(course_id: int | None = None, db: Session = Depends(get_db)):

@@ -50,6 +50,78 @@ function renderPermissionRecord(source) {
   </details>`;
 }
 
+function openSourceRestorationDialog(host, source) {
+  const externalContent = sourceContentPermissions.has(source.permission) && source.experience_id == null;
+  const record = source.permission_record;
+  const canReuse = Boolean(record?.verified_by && record?.verified_at && record.basis?.trim().length >= 2);
+  const dialog = document.createElement("dialog");
+  dialog.className = "dialog-card wide-dialog";
+  dialog.setAttribute("aria-labelledby", "restore-link-title");
+  dialog.innerHTML = `<div class="dialog-head"><div>
+    <h2 id="restore-link-title">恢复失效链接</h2><p>${esc(source.title)}</p></div></div>
+    <form class="grid">
+      <div><a href="${esc(source.url)}" target="_blank" rel="noopener noreferrer">打开原始链接</a>
+        <p class="small">适用范围：${[source.school || "未指定学校", source.course_name || "未指定课程",
+          source.term || "未指定学期", source.claim_group].map(esc).join(" · ")}</p>
+        <p class="small">当前许可：${esc(permissionLabels[source.permission])}</p></div>
+      ${externalContent ? `${renderPermissionRecord(source)}
+        <label class="field"><span class="field-label">本次许可依据</span>
+          <select class="select" name="basis_action" required>
+            ${canReuse ? '<option value="">请选择</option><option value="reuse">已有记录仍然有效</option>' : ""}
+            <option value="replace">登记新的许可依据</option>
+          </select></label>
+        ${permissionBasisFields({id: "restore", text: "请说明当前授权方、适用条款或可追溯的授权说明。"})}` : ""}
+      <label class="field"><span class="field-label">恢复核查说明</span>
+        <textarea class="textarea" name="reason" minlength="2" maxlength="2000" rows="2" required></textarea></label>
+      <label class="checkline"><input type="checkbox" name="confirm_reviewed" required>
+        我已打开原始链接，并核实适用范围及当前使用许可。</label>
+      <p class="small" role="status"></p>
+      <div class="form-footer"><button class="btn btn-ghost" type="button">取消</button>
+        <button class="btn btn-primary" type="submit">恢复链接</button></div>
+    </form>`;
+  const form = dialog.querySelector("form");
+  if (externalContent) {
+    const sync = () => {
+      const replace = form.elements.basis_action.value === "replace";
+      syncPermissionBasisFields(form, replace, replace);
+    };
+    form.elements.basis_action.addEventListener("change", sync);
+    sync();
+  }
+  form.querySelector('[type="button"]').addEventListener("click", () => dialog.close());
+  dialog.addEventListener("close", () => dialog.remove());
+  form.addEventListener("submit", async event => {
+    event.preventDefault();
+    const save = form.querySelector('[type="submit"]');
+    if (save.disabled) return;
+    const { reason, ...restoration } = Object.fromEntries(new FormData(form));
+    restoration.confirm_reviewed = form.elements.confirm_reviewed.checked;
+    restoration.expected_updated_at = source.updated_at;
+    restoration.course_name = source.course_name;
+    save.disabled = true;
+    const status = form.querySelector('[role="status"]');
+    status.textContent = "正在恢复链接…";
+    try {
+      await api(`/sources/${source.id}/link-status`, {method: "PUT", body: {link_status: "verified", reason, restoration}});
+    } catch (error) {
+      status.textContent = error.message;
+      save.disabled = false;
+      return;
+    }
+    toast("链接已恢复。");
+    dialog.close();
+    if (host.isConnected && state.page === "sources") {
+      try {
+        await renderSources(host);
+      } catch (error) {
+        toast(`链接已恢复，请刷新来源目录：${error.message}`, true);
+      }
+    }
+  });
+  host.append(dialog);
+  dialog.showModal();
+}
+
 function openSourcePermissionDialog(host, source) {
   const dialog = document.createElement("dialog");
   dialog.className = "dialog-card wide-dialog";
