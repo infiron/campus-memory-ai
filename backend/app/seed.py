@@ -50,23 +50,27 @@ def seed_database(db: Session) -> None:
         raw_text="演示经验：期末复习时可以整理课堂笔记，并按章节提前完成对应练习。部分同学觉得矩阵变换的几何意义比较难理解。",
         difficulty="矩阵变换的几何意义比较难理解", assignments="未提及", assessment="期末复习（原文未说明具体考核安排）",
         advice="整理课堂笔记，并按章节提前完成对应练习", status="published", confirmed=True, ai_mode="演示数据", demo_data=True,
+        experience_date=dt("2026-06-15T10:00:00").date(),
         created_at=dt("2026-06-15T10:00:00"), updated_at=dt("2026-06-15T10:00:00"))
     exp_m4 = Experience(
         course_id=c["线性代数"].id, submitter_id=u["contributor_demo"].id, term="2024秋",
         raw_text="演示经验：期末要提前复习。", difficulty="未提及", assignments="未提及", assessment="期末（无具体考核信息）",
         advice="期末要提前复习", status="published", confirmed=True, ai_mode="演示数据", demo_data=True,
+        experience_date=dt("2024-09-01T10:00:00").date(),
         created_at=dt("2024-09-01T10:00:00"), updated_at=dt("2024-09-01T10:00:00"))
     exp_ds = Experience(
         course_id=c["数据结构"].id, submitter_id=u["contributor_demo"].id, term="2026春",
         raw_text="演示经验：复习树与图时，先手动画出小规模例子，再练习遍历过程。实验通常要求解释算法思路。",
         difficulty="树与图的遍历过程容易混淆", assignments="实验要求解释算法思路", assessment="未提及",
         advice="先手动画出小规模例子，再练习遍历过程", status="published", confirmed=True, ai_mode="演示数据", demo_data=True,
+        experience_date=dt("2026-04-20T10:00:00").date(),
         created_at=dt("2026-04-20T10:00:00"), updated_at=dt("2026-04-20T10:00:00"))
     exp_dm = Experience(
         course_id=c["离散数学"].id, submitter_id=u["contributor_demo"].id, term="2025秋",
         raw_text="演示经验：命题逻辑部分建议把真值表和等价变形配合练习；遇到证明题时先写清楚使用的定义。",
         difficulty="证明题不容易组织步骤", assignments="未提及", assessment="未提及",
         advice="将真值表与等价变形配合练习；证明题先写清使用的定义", status="published", confirmed=True, ai_mode="演示数据", demo_data=True,
+        experience_date=dt("2025-10-18T10:00:00").date(),
         created_at=dt("2025-10-18T10:00:00"), updated_at=dt("2025-10-18T10:00:00"))
     exp_negative = Experience(
         course_id=c["计算机网络"].id, submitter_id=u["contributor_demo"].id, term="2025秋",
@@ -84,7 +88,7 @@ def seed_database(db: Session) -> None:
         course_name="线性代数", term="2026春", claim_group="linear-algebra-final-review",
         content_excerpt="整理课堂笔记，并按章节提前完成对应练习。部分同学觉得矩阵变换的几何意义比较难理解。",
         permission="full_text_allowed", status="active", author_verified=True, has_concrete_scenario=True, has_actionable_detail=False,
-        experience_date=dt("2026-06-15T12:00:00"), score_reference_date=reference_date,
+        experience_date=dt("2026-06-15T12:00:00"), experience_date_reviewed=True, score_reference_date=reference_date,
         created_by=u["admin_demo"].id, demo_data=True)
     m2 = SourceRecord(
         source_code="M2", course_id=c["线性代数"].id, title="M2 外部已有回答（合成演示数据）",
@@ -109,21 +113,21 @@ def seed_database(db: Session) -> None:
         course_name="线性代数", term="2024秋", claim_group="linear-algebra-generic-review",
         content_excerpt="期末要提前复习。", permission="full_text_allowed", status="active", author_verified=True,
         has_concrete_scenario=False, has_actionable_detail=False,
-        experience_date=dt("2024-09-01T12:00:00"), score_reference_date=reference_date,
+        experience_date=dt("2024-09-01T12:00:00"), experience_date_reviewed=True, score_reference_date=reference_date,
         created_by=u["admin_demo"].id, demo_data=True)
     ds_source = SourceRecord(
         source_code="DEMO-DS-01", experience_id=exp_ds.id, course_id=c["数据结构"].id,
         title="数据结构复习经验（合成演示数据）", author="演示学生（稳定记录标识）", school=settings.app_school_name,
         course_name="数据结构", term="2026春", claim_group="data-structures-tree-graph-review",
         content_excerpt=exp_ds.raw_text, permission="full_text_allowed", status="active", author_verified=True,
-        has_concrete_scenario=True, has_actionable_detail=True, experience_date=dt("2026-04-20T12:00:00"),
+        has_concrete_scenario=True, has_actionable_detail=True, experience_date=dt("2026-04-20T12:00:00"), experience_date_reviewed=True,
         created_by=u["admin_demo"].id, demo_data=True)
     dm_source = SourceRecord(
         source_code="DEMO-DM-01", experience_id=exp_dm.id, course_id=c["离散数学"].id,
         title="离散数学复习经验（合成演示数据）", author="演示学生（稳定记录标识）", school=settings.app_school_name,
         course_name="离散数学", term="2025秋", claim_group="discrete-math-review",
         content_excerpt=exp_dm.raw_text, permission="full_text_allowed", status="active", author_verified=True,
-        has_concrete_scenario=True, has_actionable_detail=True, experience_date=dt("2025-10-18T12:00:00"),
+        has_concrete_scenario=True, has_actionable_detail=True, experience_date=dt("2025-10-18T12:00:00"), experience_date_reviewed=True,
         created_by=u["admin_demo"].id, demo_data=True)
     link_only = SourceRecord(
         source_code="DEMO-LINK-01", course_id=c["数据结构"].id, title="仅可展示链接的外部资料（合成演示数据）",
@@ -173,6 +177,7 @@ def seed_database(db: Session) -> None:
             original_raw_text=f"演示合成经验（第{idx:02d}条）：{text}",
             difficulty="演示字段：具体难点须由真实贡献者确认", assignments="未提及", assessment="未提及",
             advice=text, status="published", confirmed=True, ai_mode="演示数据", demo_data=True,
+            experience_date=dt(term_date[term]).date(),
             created_at=dt(term_date[term]), updated_at=dt(term_date[term]))
         bulk_experiences.append((idx, course_name, term, text, exp))
     db.add_all([item[4] for item in bulk_experiences]); db.flush()
@@ -185,7 +190,7 @@ def seed_database(db: Session) -> None:
             claim_group=f"demo-bulk-claim-{idx:02d}", content_excerpt=exp.raw_text,
             permission="full_text_allowed", status="active", author_verified=True,
             has_concrete_scenario=True, has_actionable_detail=True,
-            experience_date=dt(term_date[term]), score_reference_date=reference_date,
+            experience_date=dt(term_date[term]), experience_date_reviewed=True, score_reference_date=reference_date,
             created_by=u["admin_demo"].id, demo_data=True))
     db.add_all(bulk_sources)
     db.add(SystemSetting(key="score_weights", value={"A": 0.40, "S": 0.25, "T": 0.20, "D": 0.15}, version="V1.0", updated_by=u["admin_demo"].id))

@@ -1,8 +1,15 @@
 # 实现状态与交付边界
 
-基线：`校园集体记忆 AI 传承助手——项目需求文档 V1.0`（2026-10-17）  
-版本：本地可运行原型 v0.1  
-更新时间：2026-10-28
+基线：`校园集体记忆 AI 传承助手——项目需求规格说明书 V1.2`（2026-12-07）
+更新时间：2026-12-09
+
+## V1.2 progress
+
+Phase 1A implements reviewed exact occurrence dates, a T=30 unknown-date policy for internal experiences, and an explanation shared by live scoring, search detail and answer citations. Revisions follow the existing re-review flow. Live scores for older published experiences without a reviewed occurrence date can decrease, while saved answer scores retain their recorded values. Migration runs at startup without filling unknown dates from submission timestamps. The other credibility scoring inputs and rule replay remain open.
+
+The checkout also contains course application and catalog management, persistent maintenance reviews, private answer history, and answer voting and knowledge-gap counts. Their remaining gaps are recorded in [REQUIREMENTS_TRACEABILITY.md](REQUIREMENTS_TRACEABILITY.md).
+
+Current verification is in [TEST_REPORT.md](TEST_REPORT.md). The original prototype results below are historical evidence.
 
 ## 当前交付
 
@@ -18,9 +25,9 @@
 - 30题AI评估集模板；合成演示数据库覆盖至少3门课程、多个学期和30余条获准演示记录，另有未发布负例。
 - 本地启动脚本、Dockerfile/Compose、管理员创建脚本、README和需求追踪表。
 
-## 当前验证结果
+## 历史原型验证结果
 
-- `pytest -q backend/tests`：**25 passed in 6.35s**（本机 Windows PowerShell，2026-10-28；原 22 + 跨校隔离 2 + 空学校边界 1）。注：CodeArts 沙箱因网络限制（127.0.0.1 被拦截，TestClient socketpair 失败）输出 25 errors，属环境限制非代码缺陷；本机结果为当前测试证据。
+- `pytest -q backend/tests`：**25 passed in 6.35s**（本机 Windows PowerShell，2026-10-28；原 22 + 跨校隔离 2 + 空学校边界 1）。注：CodeArts 沙箱因网络限制（127.0.0.1 被拦截，TestClient socketpair 失败）输出 25 errors，属环境限制非代码缺陷；该结果为当时的本机测试证据。
 - `python -m compileall -q backend/app scripts`：通过。
 - `node --check backend/app/static/app.js`：通过。
 - API smoke check：主页、JS、CSS、health、演示账号、课程列表和可信度API均返回 HTTP 200；确认M1=87.5、M2=81.0、M4=57.0，M3不计分。
@@ -30,12 +37,12 @@
 ## 尚未完成/不能声称已通过
 
 1. 华为云 CodeArts 的真实开发记录、RDS/模型服务配额、在线部署与在线 Demo。当前容器没有 Docker 可执行程序，未验证 Docker 镜像构建。
-2. 实际 Chrome/Edge/移动浏览器人工兼容性测试；本次没有成功完成真正浏览器的端到端验收。
+2. 全量 Chrome/Edge 与实际移动浏览器人工兼容性验收仍待完成。桌面及移动模拟的本轮验证范围见测试报告。
 3. 30题 AI 评估集尚未与最终选定的真实模型运行并双人复核。未配置模型时系统会使用规则抽取、关键词检索与证据模板回退。
 4. 真实外部来源需团队逐条核验作者、权限、出处和链接；目前所有种子内容是合成演示数据，`example.org` 是占位链接。
 5. 性能目标（非AI查询95%在3秒内）尚未压测。
 6. 团队尚未决定最终项目代码许可证；发布前需补齐许可证选择与第三方依赖声明。
-7. 仅 M1 时 75.5 且不标注"最可信参考"尚无直接自动化断言（现有测试针对 M1+M2+M4 共存场景）；本次未触及评分计算，行为应不受影响但未由自动化测试直接覆盖。
+7. 仅 M1 时 75.5 且不标注“最可信参考”已有初始审计的隔离复算证据，仍需持续覆盖独立来源变化及完整排序规则。
 8. 方案PPT建议的前端技术栈是 Vue 3 + Vite；当前首个可运行原型用静态 HTML/CSS/JavaScript 降低启动门槛，后端为 FastAPI。需求文档未强制前端框架，但若团队决定严格遵循 PPT 的技术栈，需要将前端迁移 Vue 并再次验收。
 
 ## 安全提醒

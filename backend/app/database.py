@@ -42,6 +42,10 @@ def ensure_schema_compatibility() -> None:
                 connection.execute(text("ALTER TABLE source_records ADD COLUMN link_status VARCHAR(40) NOT NULL DEFAULT 'unchecked'"))
             if "link_checked_at" not in columns:
                 connection.execute(text("ALTER TABLE source_records ADD COLUMN link_checked_at DATETIME NULL"))
+            if "experience_date_reviewed" not in columns:
+                connection.execute(text(
+                    "ALTER TABLE source_records ADD COLUMN experience_date_reviewed BOOLEAN NOT NULL DEFAULT FALSE"
+                ))
             permission_columns = {
                 "permission_basis": "TEXT",
                 "permission_basis_url": "VARCHAR(2000)",
@@ -64,6 +68,8 @@ def ensure_schema_compatibility() -> None:
                 connection.execute(text("ALTER TABLE experiences ADD COLUMN publication_authorized_at TIMESTAMP"))
             if "create_request_id" not in experience_columns:
                 connection.execute(text("ALTER TABLE experiences ADD COLUMN create_request_id VARCHAR(32)"))
+            if "experience_date" not in experience_columns:
+                connection.execute(text("ALTER TABLE experiences ADD COLUMN experience_date DATE"))
             for column in ("original_metadata", "published_metadata"):
                 if column not in experience_columns:
                     connection.execute(text(f"ALTER TABLE experiences ADD COLUMN {column} JSON"))
@@ -85,6 +91,11 @@ def ensure_schema_compatibility() -> None:
         if "resolution_log_id" not in feedback_columns:
             with engine.begin() as connection:
                 connection.execute(text("ALTER TABLE feedback ADD COLUMN resolution_log_id INTEGER REFERENCES operation_logs(id)"))
+    if "evidence_links" in tables:
+        evidence_columns = {column["name"] for column in inspect(engine).get_columns("evidence_links")}
+        if "timeliness" not in evidence_columns:
+            with engine.begin() as connection:
+                connection.execute(text("ALTER TABLE evidence_links ADD COLUMN timeliness JSON"))
     if "answer_records" in tables:
         answer_columns = {column["name"] for column in inspect(engine).get_columns("answer_records")}
         optional = {"course_id": "INTEGER REFERENCES courses(id)", "term": "VARCHAR(80)",

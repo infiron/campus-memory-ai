@@ -39,11 +39,16 @@ function reviewExperienceMetadata(exp) {
     rows.push(["课程", course(previous), course(exp)]);
   }
   if (previous && previous.term !== exp.term) rows.push(["经历学期", previous.term, exp.term]);
+  const previousDate = previous?.experience_date ?? null;
+  if (previous && previousDate !== exp.experience_date) {
+    rows.push(["经历日期", previousDate || "未知", exp.experience_date || "未知"]);
+  }
   if (previous && previous.author_visibility !== exp.author_visibility) {
     rows.push(["公开署名", attribution(previous.author_visibility), attribution(exp.author_visibility)]);
   }
   return `<div class="review-metadata">
-    <p class="small muted">公开署名：${attribution(exp.author_visibility)}</p>
+    <p class="small muted">公开署名：${attribution(exp.author_visibility)} · 经历日期：${esc(exp.experience_date || "未知")}</p>
+    ${exp.status === "pending_review" ? '<p class="small muted">请核对经历日期与内容，再决定发布。日期未知时，时效性计 30 分。</p>' : ""}
     ${rows.length ? `<div class="policy-callout">
       <strong>${comparison.baseline === "published" ? "与上次发布相比" : "与首次提交相比"}</strong>
       <dl class="review-metadata-changes">

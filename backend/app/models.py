@@ -1,5 +1,5 @@
-from datetime import datetime, timezone
-from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text, JSON, UniqueConstraint, false
+from datetime import date, datetime, timezone
+from sqlalchemy import Boolean, Date, DateTime, Float, ForeignKey, Index, Integer, String, Text, JSON, UniqueConstraint, false
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from .database import Base
 
@@ -80,6 +80,7 @@ class Experience(Base):
     course_id: Mapped[int] = mapped_column(ForeignKey("courses.id"), index=True)
     submitter_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
     term: Mapped[str] = mapped_column(String(80), index=True)
+    experience_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     raw_text: Mapped[str] = mapped_column(Text)
     original_raw_text: Mapped[str] = mapped_column(Text, default="", nullable=False)
     original_metadata: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
@@ -136,6 +137,7 @@ class SourceRecord(Base):
     has_concrete_scenario: Mapped[bool] = mapped_column(Boolean, default=False)
     has_actionable_detail: Mapped[bool] = mapped_column(Boolean, default=False)
     experience_date: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    experience_date_reviewed: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     published_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     obtained_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     score_reference_date: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
@@ -177,6 +179,7 @@ class EvidenceLink(Base):
     score_a: Mapped[float | None] = mapped_column(Float, nullable=True)
     score_s: Mapped[float | None] = mapped_column(Float, nullable=True)
     score_t: Mapped[float | None] = mapped_column(Float, nullable=True)
+    timeliness: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
     score_d: Mapped[float | None] = mapped_column(Float, nullable=True)
     credibility_score: Mapped[float | None] = mapped_column(Float, nullable=True)
     credibility_grade: Mapped[str] = mapped_column(String(40), default="暂不评分")

@@ -67,6 +67,8 @@ function mountAnswerHistory(host) {
           ${esc(citation.title)} · ${esc(citation.source_code)}
         </button>
         ${scorePill(citation.credibility_score, citation.credibility_grade)}
+        ${citation.timeliness ? `<div class="small muted">T ${citation.score_t} · ${esc(timelinessText(citation.timeliness))}</div>`
+          : citation.score_t != null ? `<div class="small muted">T ${citation.score_t} · 日期依据未保存</div>` : ""}
       </li>`).join("")}</ul>` : ""}
     <div class="result-actions">
       <button class="btn btn-primary" type="button" data-use-history-question>使用原问题</button>

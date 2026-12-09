@@ -1,4 +1,21 @@
-# 测试记录（原型 v0.1）
+# 本地验证记录
+
+## V1.2 Phase 1A reviewed dates and timeliness
+
+Verified on 2026-12-09 using a disposable Windows checkout copy, Python 3.14.7, seeded synthetic SQLite data, and offline model configuration.
+
+| Check | Result |
+|---|---|
+| Complete `python -m pytest -q backend/tests` | 144 passed in 45.78 s, including 12 new cases in `backend/tests/test_experience_timeliness.py`. One existing Starlette/AnyIO deprecation warning. |
+| Date-specific coverage | Invalid/future inputs, exact-day entry and date clearance, draft retry and ownership, stale approval, publication rollback and concurrent approval, leap day/month-end and score bands, legacy schema applied twice, historical answer snapshot and no date disclosure on a link-only internal source. |
+| Desktop Chrome | The browser prevented a future date, saved a dated synthetic draft, displayed the date in review, and displayed T=60 for the 500-day-old date in the score table, detail, live citations, and answer history. Feedback and withdrawal still worked. |
+| Chrome at 390×844 mobile emulation | Search and saving an undated synthetic draft passed with no page-level horizontal overflow. |
+| Offline 30-case AI runner | 21 automatic matches, 3 differences (ANS-02, EDGE-02, EDGE-05), and 6 designated human checks. Modes, outcomes and differences matched the initial baseline. This is offline behavior. |
+| Scoring references | The regression case covers M1 87.5, M2 81.0, M3 unscored, and M4 57.0 with the same default weights. A separate isolated probe produced M1 75.5 with no top label after M2 left the evidence set. |
+
+`node --check` passed for all four changed JavaScript files. The existing Python browser runner was not executable in this environment because its Playwright module was unavailable. Browser verification used the installed Chrome and bundled Node Playwright against disposable databases. Actual mobile devices, live model support, full P0/P1/P2 acceptance, performance and cloud delivery remain pending.
+
+## Historical V1.0 prototype verification
 
 > 本页保留历史测试记录。V1.1 本地演示版的当轮结果见 [LOCAL_DEMO_V11.md](LOCAL_DEMO_V11.md)。
 

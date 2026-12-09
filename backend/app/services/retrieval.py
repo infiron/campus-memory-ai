@@ -4,7 +4,7 @@ from .ai import evidence_excerpt
 from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload
 from ..models import SourceRecord, Experience, Course
-from .scoring import score_source, get_score_config
+from .scoring import score_source, get_score_config, source_occurrence_date
 from .source_policy import ALLOWED_RAG_PERMISSIONS, ai_evidence_filters, can_use_as_evidence, public_source_filters
 
 
@@ -33,6 +33,9 @@ def source_content(source: SourceRecord) -> str:
 def source_dict(db: Session, source: SourceRecord, include_content: bool = True) -> dict:
     weights, version = get_score_config(db)
     score = score_source(db, source, weights, version)
+    occurrence = None
+    if source.experience_id is None or score.get("timeliness") is not None:
+        occurrence = source_occurrence_date(source)
     result = {
         "id": source.id,
         "source_code": source.source_code,
@@ -55,7 +58,8 @@ def source_dict(db: Session, source: SourceRecord, include_content: bool = True)
         "duplicate_of_code": source.duplicate_of.source_code if source.duplicate_of else None,
         "demo_data": source.demo_data,
         "published_at": source.published_at.isoformat() if source.published_at else None,
-        "experience_date": source.experience_date.isoformat() if source.experience_date else None,
+        "experience_date": occurrence.isoformat() if occurrence else None,
+        "timeliness": score.get("timeliness"),
         "score": score.get("score"),
         "grade": score.get("grade"),
         "score_a": score.get("score_a"),

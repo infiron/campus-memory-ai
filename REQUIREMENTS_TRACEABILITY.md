@@ -1,6 +1,21 @@
-# 需求追踪与实现状态（基线：项目需求文档 V1.0，2026-10-17）
+# 需求追踪与实现状态（基线：项目需求规格说明书 V1.2，2026-12-07）
 
 状态说明：**代码路径已实现** 不等于 **AT已通过**。实际验收需运行、留存结果并记录缺陷；凡涉及真实授权、模型质量、浏览器、性能或云端部署的要求，不能只凭源码判定通过。
+
+The V1.2 baseline includes P0, P1, P2 and the proposed FR-16–FR-20 scope. Historical tests and the V1.0 sample weights remain useful evidence for their stated scope.
+
+## Phase 1A Experienced date and timeliness
+
+**Confirmed decisions D-03.1 and D-03.2 / D-04.1.** A contributor may supply an exact calendar day or leave it unknown. The app rejects future occurrence dates against its UTC scoring day. An undated internal experience gets T=30. A draft creation time or even a documented publication time does not fill that gap. For external sources only, the existing publication-date fallback applies. Reviewers inspect the date when approving the experience. Published date revisions follow the established private draft and re-review flow.
+
+| V1.2 requirement | Implementation | Evidence and remaining scope |
+|---|---|---|
+| FR-02-02/03/06, FR-04-03, AT-01/27 | An optional date is saved before extraction and participates in same-request recovery. An owner can change or clear it on an editable draft and must save it before confirming. | Covered date validation, exact-day entry, cleared date, role denial, stale confirmation and original snapshots. The separate API explicit-confirmation audit gap remains open. |
+| FR-05-02/06/08/12, AT-03/28 | Review shows current date and changed metadata. Approval copies the reviewed date (or unknown) to the source in the same transaction and audits known dates and explicit clearance. | Desktop review and API evidence, including rollback and concurrent approval. This covers the date slice of these multi-part cases. |
+| FR-09-04/05/06, §5 T, AT-08/32 | T uses completed calendar months and shows the date basis, scoring day, elapsed months and course-change limit. Legacy draft-derived dates are excluded from date-based scoring and maintenance. Seeded sample dates remain available. | Date tests cover month boundaries, leap day, known/unknown and major changes. M1–M4 reference regression passed. The remaining A/S/D and ranking gaps are open. |
+| FR-09-08/12, NFR-11, AT-37 | New Q&A snapshots use the same T basis and points as the answer shown. Startup upgrades add nullable fields and an explicit review marker. Existing answer snapshots retain their values. | API and migration tests cover consistency, re-review, legacy scores and repeated startup. Replay of all ranking inputs and unknown-version handling remain open. |
+
+See [TEST_REPORT.md](TEST_REPORT.md) for current isolated regression and browser evidence.
 
 ## P0 功能需求
 
@@ -14,7 +29,7 @@
 | FR-06 引用式 AI 问答 | 只检索有效权限来源；答案与 EvidenceLink 绑定；空证据返回不足提示 | 使用模型时仍须运行引用匹配评估，不能仅靠提示词判定通过 |
 | FR-07 已有回答登记 | 来源标题、作者、URL、课程、时间、许可、正文、转载关系 | 新授予外部来源摘要或全文权限时须登记许可依据，含更换获准内容或重新启用。审核员与管理员可查看核验记录。AT-29、30 覆盖历史兼容、撤销和数据访问。 |
 | FR-08 不足与冲突提示 | 无证据提示、单样本限制、人工冲突标记、过期/范围提示；跨校资料不作为本校课程事实证据（§6.2 已实现代码级强制隔离） | 冲突识别依赖来源登记/审核员标记，自动语义冲突识别不是当前保证 |
-| FR-09 评分表与排序 | A/S/T/D公式、分项依据、规则版本、M1–M4样例、转载不重复计分；评分分组键含 school，外校来源不增加本校独立佐证数 | AT-08、AT-13 已有测试；评分依据仍需审核员确认独立性、主张范围和冲突 |
+| FR-09 评分表与排序 | A/S/T/D公式、T 分项依据、规则版本、M1–M4样例、转载不重复计分；评分分组键含 school，外校来源不增加本校独立佐证数 | AT-08、AT-13 已有测试；评分依据仍需审核员确认独立性、主张范围和冲突 |
 | FR-10 身份与角色权限 | 后端校验 reader/contributor/reviewer/admin；可管理角色；签名令牌 | FR-10-05～07、AT-39：超级管理员继承管理员权限，并管理其他账号的管理员角色；网页保留超级管理员角色，角色变更记录前后值。两类管理员均可启停非管理员账号，普通管理员的账号状态仅由超级管理员管理。停用会使旧会话失效，重新启用后需登录。FR-10-08 / D-01：管理员按权限开通账号，用户通过 24 小时内一次性链接设置密码；重发使旧链接失效。已开通账号可按权限生成一次性密码重置链接，用户保存新密码后旧会话失效。生产需强密钥与 HTTPS。 |
 | FR-12 基础去重与下架同步 | 手动确认转载归并；权限/下架变化后当前查询过滤立即生效 | AT-09、AT-11 需覆盖所有缓存/索引部署；当前原型无独立向量缓存 |
 | 跨校资料隔离（V1.0 §6.2） | 选定课程时 `search_sources`/`retrieve_evidence`/`/api/credibility` 三入口按 `source.school == course.school` 过滤；来源 school 为空排除；课程 school 为空保守放行；scoring 分组键已含 school，外校不增加本校独立佐证数；M2（外部作者、school=本校）保持 81.0 | 3 个回归测试（跨校排除、同校可用、空学校排除）在本机 Windows PowerShell `pytest -q` 中通过（25 passed in 6.35s）；CodeArts 沙箱因 loopback 网络限制无法运行 TestClient，属环境限制非代码缺陷 |
@@ -54,6 +69,14 @@
 - 本环境已运行自动化测试与 API/静态资源 smoke check；没有完成真实 Chrome/Edge/移动浏览器人工测试，也没有可用的华为云/CodeArts 账号配额证明。
 - 项目尚未选择最终开源许可证；发布前需由团队确定许可证并核查第三方依赖声明。
 
+
+## Additional V1.2 functional requirements
+
+| Requirement | Current implementation and acceptance scope |
+|---|---|
+| FR-16 / AT-19 | Overview and eligibility counts exist. Confirm pending-count visibility and verify failure and zero-result states. |
+| FR-17 / AT-25–27 | Owner history and status-based progress exist. Complete the abnormal-state and browser matrix. |
+| FR-18 / AT-39–40 | Navigation, feedback and draft protection exist. Complete cross-page duplicate-submit, error, and mobile coverage and check delivery evidence. |
 
 ## V1.2 课程功能
 

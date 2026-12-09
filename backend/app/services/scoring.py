@@ -23,8 +23,24 @@ def get_score_config(db: Session, version: str | None = None) -> tuple[dict, str
     return setting.value or DEFAULT_WEIGHTS.copy(), setting.version or DEFAULT_RULE_VERSION
 
 
-def _source_date(source: SourceRecord) -> datetime | None:
-    return source.experience_date or source.published_at
+def source_occurrence_date(source: SourceRecord) -> datetime | None:
+    if source.experience_id is None or source.experience_date_reviewed:
+        return source.experience_date
+    # Legacy seed fixtures contain authored synthetic dates. Reviewer-created EXP records
+    # used the draft creation time in this field until occurrence dates were introduced.
+    code = source.source_code or ""
+    if source.demo_data and (code in {"M1", "M4", "DEMO-DS-01", "DEMO-DM-01"} or code.startswith("DEMO-BULK-")):
+        return source.experience_date
+    return None
+
+
+def source_date_basis(source: SourceRecord) -> tuple[datetime | None, str]:
+    occurrence = source_occurrence_date(source)
+    if occurrence is not None:
+        return occurrence, "experience_date"
+    if source.experience_id is None and source.published_at is not None:
+        return source.published_at, "published_at"
+    return None, "unknown"
 
 
 def _full_months_between(earlier: datetime, later: datetime) -> int:
@@ -34,22 +50,24 @@ def _full_months_between(earlier: datetime, later: datetime) -> int:
     return max(months, 0)
 
 
-def _time_score(source: SourceRecord, now: datetime) -> float:
-    created = _source_date(source)
-    if created is None:
-        return 30.0
-    months = _full_months_between(created, now)
-    if months <= 6:
-        score = 100.0
-    elif months <= 12:
-        score = 80.0
-    elif months <= 24:
-        score = 60.0
-    else:
-        score = 30.0
-    if source.major_course_change:
-        return 30.0
-    return score
+def _timeliness(source: SourceRecord, now: datetime) -> tuple[float, dict]:
+    source_date, basis = source_date_basis(source)
+    months = _full_months_between(source_date, now) if source_date is not None else None
+    score = 30.0
+    if months is not None and not source.major_course_change:
+        if months <= 6:
+            score = 100.0
+        elif months <= 12:
+            score = 80.0
+        elif months <= 24:
+            score = 60.0
+    return score, {
+        "basis": basis,
+        "date": source_date.date().isoformat() if source_date is not None else None,
+        "reference_date": now.date().isoformat(),
+        "elapsed_months": months,
+        "major_course_change": source.major_course_change,
+    }
 
 
 def _completeness_score(source: SourceRecord) -> float:
@@ -113,7 +131,7 @@ def score_source(db: Session, source: SourceRecord, weights: dict | None = None,
     agreement = 100.0 if n >= 3 else 80.0 if n == 2 else 50.0
     a = 20.0 if group_conflict else 80.0 if source.current_official_fact else agreement
     s = _traceability_score(source)
-    t = _time_score(source, now)
+    t, timeliness = _timeliness(source, now)
     d = _completeness_score(source)
     total = round(weights["A"] * a + weights["S"] * s + weights["T"] * t + weights["D"] * d, 1)
 
@@ -141,15 +159,15 @@ def score_source(db: Session, source: SourceRecord, weights: dict | None = None,
     for item in group:
         item_a = 20.0 if group_conflict else 80.0 if item.current_official_fact else agreement
         item_s = _traceability_score(item)
-        item_t = _time_score(item, item.score_reference_date or now)
+        item_t, _ = _timeliness(item, item.score_reference_date or now)
         item_d = _completeness_score(item)
         item_total = round(weights["A"]*item_a + weights["S"]*item_s + weights["T"]*item_t + weights["D"]*item_d, 1)
-        candidate_scores[item.id] = (item_total, _source_date(item) or datetime.min, item_s)
+        candidate_scores[item.id] = (item_total, source_date_basis(item)[0] or datetime.min, item_s)
     own_rank = candidate_scores.get(source.id)
     top_rank = max(candidate_scores.values(), default=None)
     enough_critical_evidence = bool(
         source.school.strip() and source.course_name.strip() and source.source_type.strip()
-        and _source_date(source) and (source.experience_id is not None or source.url.strip())
+        and timeliness["date"] and (source.experience_id is not None or source.url.strip())
     )
     independent_candidates = n
     most_credible = bool(
@@ -168,7 +186,7 @@ def score_source(db: Session, source: SourceRecord, weights: dict | None = None,
         "score_a": a, "score_s": s, "score_t": t, "score_d": d,
         "score": total, "grade": grade, "most_credible": most_credible, "tied_for_first": tied_for_first,
         "independent_candidates": independent_candidates, "limitations": limitations,
-        "rule_version": rule_version, "score_reference_date": now.date().isoformat(),
+        "rule_version": rule_version, "score_reference_date": timeliness["reference_date"], "timeliness": timeliness,
         "content_excerpt": source.content_excerpt, "url": source.url,
         "demo_data": source.demo_data,
     }

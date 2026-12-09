@@ -1,5 +1,5 @@
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import date, datetime, time, timezone
 from pathlib import Path
 from uuid import UUID, uuid4
 import re
@@ -9,7 +9,7 @@ from fastapi import FastAPI, Depends, Header, HTTPException, Query, Response, st
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field, ConfigDict, SecretStr, StrictBool
+from pydantic import BaseModel, Field, ConfigDict, SecretStr, StrictBool, field_validator
 from sqlalchemy import String, and_, cast, delete, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
@@ -39,7 +39,7 @@ from .services.permission_records import (
     clear_permission_basis, permission_snapshot, record_permission_basis, source_for_registry, validate_permission_basis,
 )
 from .services.retrieval import search_sources, retrieve_evidence, source_dict
-from .services.scoring import score_sources, score_source, get_score_config, DEFAULT_WEIGHTS
+from .services.scoring import score_sources, get_score_config, source_occurrence_date, DEFAULT_WEIGHTS
 from .services.source_policy import ALLOWED_RAG_PERMISSIONS, VISIBLE_PERMISSIONS, ai_evidence_filters, public_source_filters
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -56,13 +56,32 @@ class LoginRequest(BaseModel):
     username: str
     password: str
 
-class ExperienceCreate(BaseModel):
+class ExperienceOccurrence(BaseModel):
+    experience_date: date | None = None
+
+    @field_validator("experience_date", mode="before")
+    @classmethod
+    def validate_occurrence(cls, value):
+        if value is None:
+            return None
+        if not isinstance(value, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value):
+            raise ValueError("经历日期必须为 YYYY-MM-DD，未知时请留空")
+        try:
+            occurrence = date.fromisoformat(value)
+        except ValueError as exc:
+            raise ValueError("经历日期无效") from exc
+        if occurrence > utcnow().date():
+            raise ValueError("经历日期不能晚于今天（UTC）")
+        return occurrence
+
+
+class ExperienceCreate(ExperienceOccurrence):
     course_id: int
     term: str = Field(min_length=1, max_length=80)
     raw_text: str = Field(min_length=8, max_length=12000)
     author_visibility: Literal["anonymous", "display_name"] = "anonymous"
 
-class ExperienceEdit(BaseModel):
+class ExperienceEdit(ExperienceOccurrence):
     raw_text: str | None = Field(default=None, min_length=8, max_length=12000)
     course_id: int | None = Field(default=None, ge=1, le=2**63 - 1)
     term: str | None = Field(default=None, min_length=1, max_length=80)
@@ -253,7 +272,7 @@ def _parse_date(value: str | None) -> datetime | None:
     return parsed.astimezone(timezone.utc).replace(tzinfo=None) if parsed.tzinfo else parsed
 
 
-def _iso(value: datetime | None):
+def _iso(value: date | datetime | None):
     return value.isoformat() if value else None
 
 
@@ -269,6 +288,7 @@ def _experience_metadata(exp: Experience) -> dict:
         "course_name": exp.course.name if exp.course else "",
         "school": exp.course.school if exp.course else "",
         "term": exp.term,
+        "experience_date": _iso(exp.experience_date),
         "author_visibility": exp.author_visibility or "anonymous",
     }
 
@@ -282,13 +302,15 @@ def _experience_metadata_comparison(exp: Experience) -> dict | None:
     previous = exp.published_metadata
     baseline = "published" if previous or exp.source else "original"
     if not previous and exp.source:
+        occurrence = source_occurrence_date(exp.source)
         previous = {
             "course_id": exp.source.course_id, "course_name": exp.source.course_name, "school": exp.source.school,
-            "term": exp.source.term,
+            "term": exp.source.term, "experience_date": _iso(occurrence.date() if occurrence else None),
             "author_visibility": "anonymous" if exp.source.author in {"", "匿名贡献者"} else "display_name",
         }
     previous = previous or exp.original_metadata
-    if previous and any(previous[key] != current[key] for key in ("course_id", "term", "author_visibility")):
+    if previous and any(previous.get(key) != current[key]
+                        for key in ("course_id", "term", "experience_date", "author_visibility")):
         return {"baseline": baseline, "previous": previous}
     return None
 
@@ -297,6 +319,7 @@ def _experience_dict(exp: Experience, include_raw: bool = True) -> dict:
     result = {
         "id": exp.id, "course_id": exp.course_id, "course_name": exp.course.name if exp.course else "",
         "school": exp.course.school if exp.course else "", "term": exp.term,
+        "experience_date": _iso(exp.experience_date),
         "author_visibility": exp.author_visibility or "anonymous",
         "course_locked": _experience_course_locked(exp),
         "original_snapshot_kept": bool(exp.original_raw_text),
@@ -375,8 +398,11 @@ def _make_internal_source(db: Session, exp: Experience, reviewer: User, claim_gr
     course = exp.course
     title = f"{course.name} · {exp.term} 课程经验（已审核）"
     author = exp.submitter.display_name if exp.author_visibility == "display_name" else "匿名贡献者"
+    occurrence = datetime.combine(exp.experience_date, time.min) if exp.experience_date is not None else None
     existing = db.scalar(select(SourceRecord).where(SourceRecord.experience_id == exp.id))
     if existing:
+        existing.experience_date = occurrence
+        existing.experience_date_reviewed = True
         if existing.permission == "full_text_allowed":
             existing.status = "active"
             existing.withdrawal_reason = ""
@@ -400,7 +426,8 @@ def _make_internal_source(db: Session, exp: Experience, reviewer: User, claim_gr
         unresolved_conflict=unresolved_conflict, major_course_change=major_course_change,
         has_concrete_scenario=bool(exp.difficulty and exp.difficulty != "未提及"),
         has_actionable_detail=bool(exp.advice and exp.advice != "未提及"),
-        experience_date=exp.created_at, created_by=reviewer.id, demo_data=exp.demo_data,
+        experience_date=occurrence, experience_date_reviewed=True,
+        created_by=reviewer.id, demo_data=exp.demo_data,
     )
     db.add(source)
     return source
@@ -561,8 +588,9 @@ def create_app() -> FastAPI:
             if existing:
                 metadata = existing.original_metadata or _experience_metadata(existing)
                 stored_request = (metadata["course_id"], metadata["term"], existing.original_raw_text,
-                                  metadata["author_visibility"])
-                if stored_request != (body.course_id, term, initial_text, body.author_visibility):
+                                  metadata["author_visibility"], metadata.get("experience_date"))
+                if stored_request != (body.course_id, term, initial_text, body.author_visibility,
+                                      _iso(body.experience_date)):
                     raise HTTPException(status_code=409, detail="此保存请求已关联其他版本，请从我的记录查看原草稿。")
                 return {"experience": _experience_dict(existing), "message": "已找回保存的原文。",
                         "saved_original_first": True}
@@ -571,8 +599,10 @@ def create_app() -> FastAPI:
         if not course or not course.active:
             raise HTTPException(status_code=404, detail="课程不存在或未启用")
         exp = Experience(course_id=course.id, submitter_id=user.id, term=term, raw_text=initial_text,
+                         experience_date=body.experience_date,
                          original_metadata={"course_id": course.id, "course_name": course.name, "school": course.school,
-                                            "term": term, "author_visibility": body.author_visibility},
+                                            "term": term, "author_visibility": body.author_visibility,
+                                            "experience_date": _iso(body.experience_date)},
                          original_raw_text=initial_text, author_visibility=body.author_visibility,
                          create_request_id=request_key, difficulty="未提及", assignments="未提及",
                          assessment="未提及", advice="未提及", status="draft", confirmed=False)
@@ -656,6 +686,7 @@ def create_app() -> FastAPI:
             if not course or not course.active:
                 raise HTTPException(status_code=404, detail="课程不存在或未启用")
         term_changed = term != exp.term
+        occurrence = body.experience_date if "experience_date" in body.model_fields_set else exp.experience_date
         needs_extraction = raw_text != exp.raw_text or course_changed or term_changed
         fields = {key: getattr(body, key).strip() or "未提及"
                   for key in ("difficulty", "assignments", "assessment", "advice") if key in body.model_fields_set}
@@ -672,11 +703,12 @@ def create_app() -> FastAPI:
         ).values(updated_at=now).execution_options(synchronize_session=False))
         if saved.rowcount != 1:
             raise HTTPException(status_code=409, detail="记录已更新，请刷新后重试")
-        if course_changed or term_changed or visibility != exp.author_visibility:
+        if course_changed or term_changed or visibility != exp.author_visibility or occurrence != exp.experience_date:
             exp.original_metadata = exp.original_metadata or _experience_metadata(exp)
         if course_changed:
             exp.course = course
         exp.term = term
+        exp.experience_date = occurrence
         exp.author_visibility = visibility
         if raw_text != exp.raw_text:
             exp.original_raw_text = exp.original_raw_text or exp.raw_text
@@ -702,8 +734,9 @@ def create_app() -> FastAPI:
             raise HTTPException(status_code=409, detail="当前状态不能重新送审")
         if (body.course_id is not None and body.course_id != exp.course_id
                 or body.term is not None and body.term.strip() != exp.term
-                or body.author_visibility is not None and body.author_visibility != exp.author_visibility):
-            raise HTTPException(status_code=409, detail="请先保存课程、学期及公开署名的修改，再提交审核")
+                or body.author_visibility is not None and body.author_visibility != exp.author_visibility
+                or "experience_date" in body.model_fields_set and body.experience_date != exp.experience_date):
+            raise HTTPException(status_code=409, detail="请先保存课程、学期、经历日期及公开署名的修改，再提交审核")
         if not exp.course or not exp.course.active:
             raise HTTPException(status_code=409, detail="课程已停用，无法送审")
         if not body.confirm:
@@ -825,6 +858,8 @@ def create_app() -> FastAPI:
             exp.review_reason = reason
             details.update(claim_group=group, unresolved_conflict=body.unresolved_conflict,
                            major_course_change=body.major_course_change)
+            if exp.experience_date is not None or (exp.source and source_occurrence_date(exp.source) is not None):
+                details["experience_date"] = _iso(exp.experience_date)
             _make_internal_source(db, exp, user, group, body.unresolved_conflict, body.major_course_change)
             exp.published_metadata = _experience_metadata(exp)
         elif body.action == "return":
@@ -954,6 +989,9 @@ def create_app() -> FastAPI:
             validate_permission_basis(body.permission_basis, body.permission_basis_url, required=True)
         elif body.permission_basis or body.permission_basis_url:
             raise HTTPException(status_code=422, detail="仅在授予摘要或全文许可时登记许可依据。")
+        occurrence = _parse_date(body.experience_date)
+        if occurrence is not None and occurrence.date() > utcnow().date():
+            raise HTTPException(status_code=422, detail="经历日期不能晚于今天（UTC）")
         source_code = f"SRC-{uuid4().hex[:8].upper()}"
         status_value = "active" if body.permission in {"link_only", "abstract_allowed", "full_text_allowed"} else ("withdrawn" if body.permission == "prohibited" else "pending")
         source = SourceRecord(
@@ -964,7 +1002,7 @@ def create_app() -> FastAPI:
             permission=body.permission, status=status_value, duplicate_of_id=duplicate_id, author_verified=body.author_verified,
             official=body.official, current_official_fact=body.current_official_fact, major_course_change=body.major_course_change, unresolved_conflict=body.unresolved_conflict,
             has_concrete_scenario=body.has_concrete_scenario, has_actionable_detail=body.has_actionable_detail,
-            experience_date=_parse_date(body.experience_date), published_at=_parse_date(body.published_at), obtained_at=_parse_date(body.obtained_at) or utcnow(),
+            experience_date=occurrence, published_at=_parse_date(body.published_at), obtained_at=_parse_date(body.obtained_at) or utcnow(),
             created_by=user.id, demo_data=False)
         if body.permission_basis:
             record_permission_basis(source, body.permission_basis, body.permission_basis_url, user)
@@ -1163,16 +1201,15 @@ def create_app() -> FastAPI:
                               sufficiency=("insufficient" if not used else "conflict" if conflicts else "limited" if len(used) == 1 else "supported"),
                               note="; ".join(sorted({item.get("scope_note", "") for item in evidence if item.get("scope_note")})), model_mode=model_mode)
         db.add(answer); db.flush()
-        weights, version = get_score_config(db)
         for item in used:
-            source = db.get(SourceRecord, item["id"])
-            score_date = (source.score_reference_date or utcnow()) if source else utcnow()
-            score = score_source(db, source, weights, version, now=score_date) if source else {}
+            timeliness = item["timeliness"]
+            score_date = datetime.fromisoformat(timeliness["reference_date"]) if timeliness else None
             db.add(EvidenceLink(answer_id=answer.id, source_id=item["id"], claim=evidence_excerpt(item),
-                                stance="quoted", relevance_score=item.get("relevance", 0), score_a=score.get("score_a"),
-                                score_s=score.get("score_s"), score_t=score.get("score_t"), score_d=score.get("score_d"),
-                                credibility_score=score.get("score"), credibility_grade=score.get("grade", "暂不评分"), rule_version=version,
-                                score_reference_date=score_date))
+                                stance="quoted", relevance_score=item.get("relevance", 0), score_a=item["score_a"],
+                                score_s=item["score_s"], score_t=item["score_t"], score_d=item["score_d"],
+                                credibility_score=item["score"], credibility_grade=item["grade"],
+                                rule_version=item["rule_version"], score_reference_date=score_date,
+                                timeliness=timeliness))
         db.commit(); db.refresh(answer)
         citations = []
         for item in used:
@@ -1182,6 +1219,7 @@ def create_app() -> FastAPI:
                               "score": item.get("score"), "grade": item.get("grade"),
                               "most_credible": bool(item.get("most_credible")) and not conflicts,
                               "score_a": item.get("score_a"), "score_s": item.get("score_s"), "score_t": item.get("score_t"), "score_d": item.get("score_d"),
+                              "timeliness": item["timeliness"],
                               "limitations": item.get("limitations", []), "scope_note": item.get("scope_note", ""), "demo_data": item.get("demo_data", False)})
         return {"answer_id": answer.id, "can_vote": user is not None, "question": body.question, "answer": answer_text, "sufficiency": answer.sufficiency,
                 "model_mode": model_mode, "citations": citations,
@@ -1238,6 +1276,7 @@ def create_app() -> FastAPI:
                 "citations": [{"source_id": link.source_id, "source_code": link.source.source_code, "title": link.source.title,
                 "claim": link.claim, "stance": link.stance, "relevance_score": link.relevance_score, "credibility_score": link.credibility_score,
                 "credibility_grade": link.credibility_grade, "rule_version": link.rule_version,
+                "score_t": link.score_t, "timeliness": link.timeliness,
                 "score_reference_date": _iso(link.score_reference_date)} for link in links]}
 
     @app.delete("/api/answers/{answer_id}", status_code=204, response_class=Response)

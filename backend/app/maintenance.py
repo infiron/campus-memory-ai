@@ -11,6 +11,7 @@ from .database import get_db
 from .models import OperationLog, SourceRecord, User, utcnow
 from .security import require_roles
 from .services.retrieval import source_dict, tokenize
+from .services.scoring import source_date_basis
 from .services.source_policy import ALLOWED_RAG_PERMISSIONS
 
 
@@ -57,12 +58,12 @@ def title_fields(source):
 
 def date_candidate(source, now):
     fields = title_fields(source)
-    date = source.experience_date or source.published_at
+    date, date_basis = source_date_basis(source)
     if date is None:
         return {**fields, "candidate_id": f"unknown_date:{source.id}", "type": "unknown_date",
                 "reason": "未登记经历日期或发布日期，请人工核查。"}
     if (now - date).days >= EXPIRY_DAYS:
-        basis = "经历日期" if source.experience_date else "发布日期"
+        basis = "经历日期" if date_basis == "experience_date" else "发布日期"
         return {**fields, "candidate_id": f"expiry_review:{source.id}", "type": "expiry_review",
                 "reason": f"{basis}为 {date.date().isoformat()}，距今至少 {EXPIRY_DAYS} 天，请核查适用性。"}
     return None
