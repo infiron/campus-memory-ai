@@ -25,6 +25,13 @@ def public_source_filters(*, include_link_only: bool = True, include_reposts: bo
     return filters
 
 
+def ai_evidence_filters():
+    return [
+        *public_source_filters(include_link_only=False),
+        or_(SourceRecord.url == "", SourceRecord.link_status == "verified"),
+    ]
+
+
 def can_use_as_evidence(source: SourceRecord) -> bool:
     return bool(
         source and source.status == "active" and source.permission in ALLOWED_RAG_PERMISSIONS

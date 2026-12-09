@@ -5,7 +5,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload
 from ..models import SourceRecord, Experience, Course
 from .scoring import score_source, get_score_config
-from .source_policy import ALLOWED_RAG_PERMISSIONS, can_use_as_evidence, public_source_filters
+from .source_policy import ALLOWED_RAG_PERMISSIONS, ai_evidence_filters, can_use_as_evidence, public_source_filters
 
 
 def tokenize(text: str) -> set[str]:
@@ -42,7 +42,7 @@ def source_dict(db: Session, source: SourceRecord, include_content: bool = True)
         "organization": source.organization,
         "url": source.url,
         "link_status": source.link_status if source.url else "not_applicable",
-        "link_status_note": ({"unchecked": "链接尚未核验，请管理员检查；内容使用许可须独立核查。", "verified": "链接已由管理员核验。", "invalid": "链接已标记失效，已从公开检索与AI回答中移除。", "demo_placeholder": "演示占位链接，不代表真实有效出处。", "not_applicable": "平台内部稳定记录，无外部链接。"}.get(source.link_status if source.url else "not_applicable", "链接状态未知。")),
+        "link_status_note": ({"unchecked": "链接待核验。AI 问答引用外部来源须先核验链接和内容使用许可。", "verified": "链接已由管理员核验。", "invalid": "链接已标记失效，已从公开检索与AI回答中移除。", "demo_placeholder": "演示占位链接，仅供浏览演示。", "not_applicable": "平台内部稳定记录，无外部链接。"}.get(source.link_status if source.url else "not_applicable", "链接状态未知。")),
         "source_type": source.source_type,
         "school": source.school,
         "course_id": source.course_id,
@@ -82,9 +82,10 @@ def source_dict(db: Session, source: SourceRecord, include_content: bool = True)
     return result
 
 
-def _query_base(db: Session, include_link_only: bool = True):
+def _query_base(db: Session, *, for_ai: bool = False):
+    filters = ai_evidence_filters() if for_ai else public_source_filters()
     stmt = select(SourceRecord).options(joinedload(SourceRecord.experience), joinedload(SourceRecord.duplicate_of)).where(
-        *public_source_filters(include_link_only=include_link_only)
+        *filters
     )
     return db.scalars(stmt).all()
 
@@ -112,7 +113,7 @@ def search_sources(
     db: Session, course_id: int | None = None, term: str | None = None,
     query: str | None = None, limit: int = 50, *, page: int = 1,
 ) -> dict:
-    candidates = _query_base(db, include_link_only=True)
+    candidates = _query_base(db)
     course_school = _course_school(db, course_id)
     query = (query or "").strip().lower()
     term = (term or "").strip()
@@ -156,12 +157,12 @@ async def retrieve_evidence(
     db: Session, question: str, course_id: int | None = None, term: str | None = None, limit: int = 6,
     *, official_only: bool = False,
 ) -> list[dict]:
-    candidates = _query_base(db, include_link_only=False)
+    candidates = _query_base(db, for_ai=True)
     course_school = _course_school(db, course_id)
     q_tokens = tokenize(question or "")
     eligible = []
     for source in candidates:
-        if not can_use_as_evidence(source):
+        if not can_use_as_evidence(source) or (source.url and source.link_status != "verified"):
             continue
         if official_only and (not source.official or not source.current_official_fact or source.major_course_change):
             continue

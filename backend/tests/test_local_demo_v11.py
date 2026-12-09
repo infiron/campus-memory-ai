@@ -22,6 +22,9 @@ def test_embedding_receives_only_eligible_excerpt(monkeypatch):
         {"term": "2026春"},
         {"experience_id": 42, "experience": SimpleNamespace(status="published", raw_text="未获准进入模型的全文")},
         {"term": "", "content_excerpt": "复习时可按章节整理笔记，学期未知。"},
+        {"url": "https://example.invalid/pending", "link_status": "unchecked"},
+        {"url": "https://example.invalid/demo", "link_status": "demo_placeholder"},
+        {"url": "https://example.invalid/verified", "link_status": "verified"},
     ]
     candidates = [SimpleNamespace(**(base | kw | {"id": i})) for i, kw in enumerate(overrides, 1)]
     requests = []
@@ -35,8 +38,9 @@ def test_embedding_receives_only_eligible_excerpt(monkeypatch):
     monkeypatch.setattr(retrieval, "semantic_similarity_map", capture)
     monkeypatch.setattr(retrieval, "source_dict", lambda db, src: {"id": src.id, "score": 80})
     result = asyncio.run(retrieval.retrieve_evidence(None, "怎么复习", 1, "2026秋"))
-    assert requests == [(1, base["content_excerpt"]), (13, base["content_excerpt"]), (14, overrides[-1]["content_excerpt"])]
-    assert {item["id"] for item in result} == {1, 13, 14}
+    assert requests == [(1, base["content_excerpt"]), (13, base["content_excerpt"]),
+                        (14, overrides[13]["content_excerpt"]), (17, base["content_excerpt"])]
+    assert {item["id"] for item in result} == {1, 13, 14, 17}
     assert next(item for item in result if item["id"] == 14)["scope_note"]
 
 
@@ -371,11 +375,90 @@ def test_official_questions_require_current_official_evidence(client, tokens):
         "confirm_reviewed": True, "content_excerpt": "合成案例中，线性代数期末考试占总评百分比为百分之六十。",
     })
     assert source.status_code == 200, source.text
-    code = source.json()["source"]["source_code"]
+    registered = source.json()["source"]
+    code = registered["source_code"]
+    unchecked = client.post("/api/qa", json=request).json()
+    assert not unchecked["citations"]
+    verified = client.put(f"/api/sources/{registered['id']}/link-status", headers=admin, json={
+        "link_status": "verified", "reason": "合成验收：模拟管理员核验。",
+    })
+    assert verified.status_code == 200
     matched = client.post("/api/qa", json=request).json()
     assert [item["source_code"] for item in matched["citations"]] == [code]
     other_term = client.post("/api/qa", json=request | {"term": "2027春"}).json()
     assert other_term["model_mode"] == "insufficient" and not other_term["citations"]
+
+
+def test_ai_requires_verified_links_and_rechecks_saved_answers(client, tokens):
+    from sqlalchemy import select
+
+    from app.database import SessionLocal
+    from app.models import AnswerRecord, EvidenceLink, User
+
+    owner, admin, reviewer = (tokens(account) for account in ("reader_demo", "admin_demo", "reviewer_demo"))
+    course = next(row for row in client.get("/api/courses").json() if row["name"] == "离散数学")
+    term = "2030秋"
+    question = "石榴铅笔法该如何复习？"
+    created = client.post("/api/sources", headers=admin, json={
+        "title": "石榴铅笔法练习（合成验收）", "course_id": course["id"], "term": term,
+        "url": "https://example.invalid/check-pencil-source", "claim_group": "合成验收石榴铅笔",
+        "source_type": "external_answer", "permission": "abstract_allowed",
+        "confirm_reviewed": True, "permission_basis": "仅供自动化验收的合成资料。",
+        "content_excerpt": "石榴铅笔法使用两种颜色区分证明步骤和结论。",
+    })
+    assert created.status_code == 200, created.text
+    source_id = created.json()["source"]["id"]
+    source_path = f"/api/sources/{source_id}"
+    question_scope = {"course_id": course["id"], "term": term, "question": question}
+    search_scope = {"course_id": course["id"], "term": term, "q": "石榴铅笔法"}
+
+    def ask():
+        result = client.post("/api/qa", headers=owner, json=question_scope)
+        assert result.status_code == 200, result.text
+        return result.json()
+
+    def set_status(value):
+        result = client.put(f"{source_path}/link-status", headers=admin, json={
+            "link_status": value, "reason": "合成验收：模拟人工检查结果。",
+        })
+        assert result.status_code == 200, result.text
+        assert result.json()["source"]["link_status"] == value
+
+    assert client.get(source_path).json()["link_status"] == "unchecked"
+    assert any(row["id"] == source_id for row in client.get("/api/search", params=search_scope).json()["results"])
+    assert not ask()["citations"]
+    assert client.put(f"{source_path}/link-status", headers=reviewer,
+                      json={"link_status": "verified", "reason": "仅管理员可以核验"}).status_code == 403
+
+    with SessionLocal() as db:
+        user_id = db.scalar(select(User.id).where(User.username == "reader_demo"))
+        old = AnswerRecord(user_id=user_id, question=question, answer_text="旧版引用快照",
+                           course_id=course["id"], term=term)
+        db.add(old)
+        db.flush()
+        old_id = old.id
+        db.add(EvidenceLink(answer_id=old_id, source_id=source_id, claim="旧版引用快照"))
+        db.commit()
+    old_history = client.get(f"/api/answers/{old_id}", headers=owner).json()
+    assert old_history["evidence_unavailable"] and not old_history["citations"]
+    assert "旧版引用快照" not in old_history["answer"]
+
+    set_status("verified")
+    initial = ask()
+    assert [row["id"] for row in initial["citations"]] == [source_id]
+    history_path = f"/api/answers/{initial['answer_id']}"
+    assert client.get(history_path, headers=owner).json()["evidence_unavailable"] is False
+    set_status("unchecked")
+    assert client.get(source_path).status_code == 200
+    assert not ask()["citations"]
+    history = client.get(history_path, headers=owner).json()
+    assert history["evidence_unavailable"] and not history["citations"]
+    set_status("invalid")
+    assert client.get(source_path).status_code == 404
+    assert not ask()["citations"]
+    set_status("verified")
+    assert [row["id"] for row in ask()["citations"]] == [source_id]
+    assert client.get(history_path, headers=owner).json()["evidence_unavailable"]
 
 
 @pytest.mark.parametrize("question", [

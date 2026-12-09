@@ -210,8 +210,8 @@ def test_answerable_question_has_locatable_permitted_citations(client):
     body = result.json()
     assert body["citations"]
     codes = {item["source_code"] for item in body["citations"]}
-    assert "M1" in codes or "M2" in codes
-    assert "M3" not in codes
+    assert "M1" in codes
+    assert codes.isdisjoint({"M2", "M3"})
     assert all(item.get("id") and item.get("source_code") and item.get("score") is not None for item in body["citations"])
 
 
@@ -400,6 +400,7 @@ def test_cross_school_source_is_excluded_from_course_evidence(client, tokens):
         record = db.get(SourceRecord, source_id)
         assert record is not None
         record.school = "外校测试学校（非本校）"
+        record.link_status = "verified"
         db.commit()
     # 搜索：不应返回该跨校来源
     search = client.get(f"/api/search?course_id={course['id']}&term=2026春&q=跨校隔离测试短语")
@@ -467,6 +468,7 @@ def test_empty_school_source_excluded_when_course_selected(client, tokens):
         record = db.get(SourceRecord, source_id)
         assert record is not None
         record.school = ""
+        record.link_status = "verified"
         db.commit()
     search = client.get(f"/api/search?course_id={course['id']}&term=2026春&q=空学校隔离测试短语")
     assert search.status_code == 200

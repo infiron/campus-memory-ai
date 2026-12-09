@@ -40,7 +40,7 @@ from .services.permission_records import (
 )
 from .services.retrieval import search_sources, retrieve_evidence, source_dict
 from .services.scoring import score_sources, score_source, get_score_config, DEFAULT_WEIGHTS
-from .services.source_policy import ALLOWED_RAG_PERMISSIONS, VISIBLE_PERMISSIONS, public_source_filters
+from .services.source_policy import ALLOWED_RAG_PERMISSIONS, VISIBLE_PERMISSIONS, ai_evidence_filters, public_source_filters
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
@@ -1010,7 +1010,12 @@ def create_app() -> FastAPI:
         _record_operation(db, user.id, "source.link_status.update", "source", source.id,
                           details={"old_status": old_status, "new_status": body.link_status, "reason": body.reason.strip()})
         db.commit(); db.refresh(source)
-        return {"source": source_dict(db, source), "message": ("链接已标记失效，已从公开搜索和AI问答中排除。" if body.link_status == "invalid" else "链接状态已更新；请保存人工核验依据。")}
+        messages = {
+            "invalid": "链接已标记失效，已从公开搜索和 AI 问答中排除。",
+            "unchecked": "链接已设为待核验。AI 问答引用外部链接前须核验。",
+            "verified": "链接已核验。AI 问答将按使用许可和适用范围筛选证据。",
+        }
+        return {"source": source_dict(db, source), "message": messages[body.link_status]}
 
     @app.get("/api/credibility")
     def credibility(course_id: int | None = None, db: Session = Depends(get_db)):
@@ -1081,7 +1086,7 @@ def create_app() -> FastAPI:
         if used_ids:
             current_ids = set(db.scalars(select(SourceRecord.id).where(
                 SourceRecord.id.in_(used_ids), SourceRecord.updated_at <= started_at,
-                *public_source_filters(include_link_only=False)
+                *ai_evidence_filters()
             )))
             if current_ids != set(used_ids):
                 answer_text, model_mode, used_ids = await answer_from_evidence(question, [])
@@ -1161,10 +1166,10 @@ def create_app() -> FastAPI:
         current_source_ids = set(db.scalars(
             select(SourceRecord.id).join(EvidenceLink, EvidenceLink.source_id == SourceRecord.id)
             .where(EvidenceLink.answer_id == answer_id, SourceRecord.updated_at <= answer.created_at,
-                   *public_source_filters(include_link_only=False))
+                   *ai_evidence_filters())
         ))
         if any(link.source_id not in current_source_ids for link in links):
-            return {**summary, "answer": "原回答的资料已下架、修订或使用权限发生变化，请重新提问。",
+            return {**summary, "answer": "原回答的资料或引用资格已变更，请重新提问。",
                     "sufficiency": "insufficient", "evidence_unavailable": True, "citations": []}
         return {**summary, "answer": answer.answer_text, "sufficiency": answer.sufficiency, "evidence_unavailable": False,
                 "citations": [{"source_id": link.source_id, "source_code": link.source.source_code, "title": link.source.title,
