@@ -279,6 +279,7 @@ async function renderOverview(host) {
 
 const rankReasons = {
   conflict: "同组存在未解决的实质冲突",
+  supplement_only: "作为补充参考，暂不展示最可信标签",
   answer_conflict: "当前回答涉及冲突证据，暂不授予推荐标签",
   insufficient_score: "同组证据不足，所有来源都低于 60 分",
   too_few_origins: "同组不足两个已核实的独立来源",
@@ -338,6 +339,7 @@ function showSourceDetail(item) {
   $("detail-content").innerHTML = `<div class="dialog-head"><div><div class="eyebrow">SOURCE TRACEABILITY</div><h2 style="margin:7px 0">${esc(item.title)}</h2><p>${esc(item.source_code)} · ${esc(sourceTypeLabel(item.source_type))}</p></div><button class="icon-close" data-close-detail>×</button></div>
   <div class="tag-line">${statusTag(item.status)}${tag(permissionLabels[item.permission] || item.permission, item.permission === "prohibited" ? "red" : item.permission === "pending" ? "amber" : "blue")}${item.demo_data ? tag("合成演示数据", "amber") : ""}${item.duplicate_of_code ? tag("转载归并至 " + item.duplicate_of_code, "purple") : ""}</div>
   <div class="detail-grid"><div class="detail-score"><span>A · 一致性</span><strong>${item.score_a == null ? "—" : item.score_a}</strong></div><div class="detail-score"><span>S · 可追溯</span><strong>${item.score_s == null ? "—" : item.score_s}</strong></div><div class="detail-score"><span>T · 时效性</span><strong>${item.score_t == null ? "—" : item.score_t}</strong></div><div class="detail-score"><span>D · 完整性</span><strong>${item.score_d == null ? "—" : item.score_d}</strong></div></div>
+  ${item.score_formula ? `<p class="small muted">评分规则 ${esc(item.rule_version)} · ${esc(item.score_formula)}${item.score_reference_date ? ` · 评分日 ${esc(item.score_reference_date)}` : ""}</p>` : ""}
   ${item.agreement ? `<p class="small muted">一致性依据：${esc(agreementText(item.agreement))}</p>` : ""}
   ${item.timeliness ? `<p class="small muted">时效依据：${esc(timelinessText(item.timeliness))}</p>` : ""}
   ${qualityScoreDetails(item.quality_breakdown)}
@@ -437,6 +439,56 @@ async function renderSearch(host, filters) {
   await doSearch(selectedFilters());
 }
 
+function renderQaCitation(citation, index) {
+  const scope = [sourceTypeLabel(citation.source_type), citation.school || "学校未注明",
+    citation.course_name || "课程未注明", citation.term || "学期未注明",
+    citation.author || "作者未注明", citation.timeliness?.date || "日期未注明"];
+  return `<div class="citation-item">
+    <div class="citation-title">[${index + 1}] ${esc(citation.title)} <span class="mono muted">[${esc(citation.source_code)}]</span></div>
+    <div class="citation-meta">${scope.map(text => `<span>${esc(text)}</span>`).join("")}
+      ${citation.demo_data ? tag("演示数据", "amber") : ""}
+      ${citation.stance === "conflicts" ? tag("存在分歧", "amber") : ""}</div>
+    <div class="tag-line">${scorePill(citation.score, citation.grade)} ${credibilityBadge(citation)}</div>
+    ${credibilityRank(citation)}
+    ${citation.score_reference_date ? `<p class="small muted">${esc(citation.rule_version)} · 评分日 ${esc(citation.score_reference_date)}</p>` : ""}
+    ${citation.scope_note ? `<p class="small muted">${esc(citation.scope_note)}</p>` : ""}
+    ${citation.agreement ? `<p class="small muted">A ${citation.score_a} · ${esc(agreementText(citation.agreement))}</p>` : ""}
+    ${citation.timeliness ? `<p class="small muted">T ${citation.score_t} · ${esc(timelinessText(citation.timeliness))}</p>` : ""}
+    ${qualityScoreDetails(citation.quality_breakdown)}
+    <div class="citation-actions" style="margin-top:8px;display:flex;flex-wrap:wrap;gap:8px">
+      <button class="btn btn-ghost btn-inline" type="button" data-cite-detail="${citation.id}">查看当前来源详情</button>
+      ${citation.url ? `<a class="btn btn-ghost btn-inline" href="${esc(citation.url)}" target="_blank" rel="noopener noreferrer">打开原始链接</a>` : ""}
+      <button class="btn btn-ghost btn-inline" type="button" data-report-citation="${index}">⚑ 报告引用问题</button>
+    </div>
+  </div>`;
+}
+
+function renderQaResult(output, result) {
+  const primary = [], supplements = [];
+  result.citations.forEach((citation, index) => {
+    const section = citation.citation_use === "supplement" ? supplements : primary;
+    section.push(renderQaCitation(citation, index));
+  });
+  const statuses = {
+    supported: ["存在多条可用证据", "green"], limited: ["样本有限", "amber"],
+    conflict: ["存在冲突", "red"], informational: [result.next_view === "search" ? "查阅说明" : "评分规则说明", "blue"],
+    insufficient: ["证据不足", "gray"],
+  };
+  const modes = { "configured-model": "模型筛选 · 原文摘录", "evidence-template": "证据模板模式" };
+  const rule = result.scoring_rule;
+  output.innerHTML = `<div class="tag-line">${tag(...(statuses[result.sufficiency] || statuses.insufficient))}
+    ${modes[result.model_mode] ? tag(modes[result.model_mode], "blue") : ""}
+    ${result.evidence_has_conflict && result.sufficiency !== "conflict" ? tag("资料存在分歧", "amber") : ""}</div>
+    <p class="small muted">${esc(result.question)}</p>
+    <div class="qa-answer">${esc(result.answer)}</div>
+    ${result.notice || result.demo_warning ? `<div class="notice" style="margin-top:12px"><div>${esc(result.notice)} ${esc(result.demo_warning || "")}</div></div>` : ""}
+    ${result.citations.length && rule ? `<p class="small muted">评分规则 ${esc(rule.version)} · ${esc(rule.formula)}</p>` : ""}
+    ${primary.length ? `<div class="subsection-title">主要引用（${primary.length}）</div>${primary.join("")}` : ""}
+    ${supplements.length ? `<div class="subsection-title">补充参考（${supplements.length}）</div>${supplements.join("")}` : ""}
+    ${result.next_view ? `<button class="btn btn-ghost btn-inline" type="button" data-qa-guide>${result.next_view === "search" ? "浏览与检索" : "查看可信度评分表"}</button>` : ""}`;
+  output.querySelector("[data-qa-guide]")?.addEventListener("click", () => navigate(result.next_view === "search" ? "search" : "scoring"));
+}
+
 async function renderQA(host, filters) {
   host.innerHTML = pageHeading("RETRIEVAL AUGMENTED ANSWERS", "AI 问答", titles.qa[1], state.user
     ? '<button class="btn btn-ghost" id="qa-history-open" type="button">历史问答</button>' : "") + `<div class="qa-layout"><div class="card qa-input-card"><div class="eyebrow">ASK CAMPUS MEMORY</div><h2 style="margin:7px 0 8px;font-size:18px">你想了解哪门课程？</h2><p class="card-subtitle" style="margin:0 0 18px">问题尽量包含课程、学期或具体主题。当前无模型密钥时使用证据片段模板，不会声称已调用外部大模型。</p><form id="qa-form"><div class="field"><label class="field-label" for="qa-question">问题</label><textarea class="textarea qa-question" id="qa-question" required minlength="3" placeholder="例如：线性代数期末复习可以怎么准备？"></textarea></div><div class="form-grid" style="margin-top:13px"><div class="field"><label class="field-label" for="qa-course">课程（可选）</label><select class="select" id="qa-course">${courseOptions()}</select></div><div class="field"><label class="field-label" for="qa-term">学期（可选）</label><select class="select" id="qa-term"><option value="">不指定</option></select></div></div><div id="qa-history-scope" class="field-hint" role="status"></div><div class="form-footer"><button class="btn btn-primary" type="submit">检索证据并回答　→</button></div></form><div class="policy-callout" style="margin-top:14px">AI 问答只引用已审核且许可有效的资料。外部链接须经管理员核验。证据不足时会明确提示。</div></div><div class="card"><div class="card-header"><div><h2 class="card-title">回答与引用</h2><div class="card-subtitle">引用源可定位；参考分附带分项依据。</div></div>${tag("RAG", "blue")}</div><div id="qa-result" class="card-body">${emptyState("等待提问", "提交问题后，这里会显示回答、证据来源与适用限制。", "✳")}</div></div></div>`;
@@ -451,17 +503,28 @@ async function renderQA(host, filters) {
     try {
       const result = await api("/qa", {method:"POST", body:{question:q,course_id:course?Number(course):null,term:term||null}});
       if (!output.isConnected || state.token !== questionToken) return;
-      output.dataset.answerId = String(result.answer_id);
-      const citationHTML = result.citations.length ? `<div class="subsection-title">引用来源（${result.citations.length}）</div>${result.citations.map((c,i)=>`<div class="citation-item"><div class="citation-title">[${i+1}] ${esc(c.title)} <span class="mono muted">${esc(c.source_code)}</span></div><div class="citation-meta"><span>${esc(sourceTypeLabel(c.source_type))}</span><span>${esc(c.school || "学校未注明")}</span><span>${esc(c.course_name || "课程未注明")}</span><span>${esc(c.term || "学期未注明")}</span>${c.demo_data?`<span>${tag("演示数据","amber")}</span>`:""}</div><div style="margin-top:7px">${scorePill(c.score,c.grade)} ${credibilityBadge(c)}</div>${credibilityRank(c)}${c.scope_note?`<p class="small muted">${esc(c.scope_note)}</p>`:""}${c.agreement ? `<p class="small muted">A ${c.score_a} · ${esc(agreementText(c.agreement))}</p>` : ""}
-      ${c.timeliness ? `<p class="small muted">T ${c.score_t} · ${esc(timelinessText(c.timeliness))}</p>` : ""}${qualityScoreDetails(c.quality_breakdown)}<div class="citation-actions" style="margin-top:8px;display:flex;flex-wrap:wrap;gap:8px"><button class="btn btn-ghost btn-inline" data-cite-detail="${c.id}">展开评分依据</button><button type="button" class="btn btn-ghost btn-inline" data-report-citation="${i}" title="将此引用作为纠错反馈提交，来源 ID 与问题类型会自动填入">⚑ 报告引用问题</button></div></div>`).join("")}` : `<div class="notice warning" style="margin-top:13px">未找到足够的可用证据。系统没有生成无来源结论。</div>`;
-      $("qa-result").innerHTML = `<div class="tag-line">${result.sufficiency === "supported"?tag("存在多条可用证据","green"):result.sufficiency === "limited"?tag("样本有限","amber"):result.sufficiency === "conflict"?tag("存在冲突","red"):tag("证据不足","gray")}${tag(result.model_mode === "configured-model"?"模型筛选 · 原文摘录":result.model_mode === "insufficient"?"证据不足":"证据模板模式", "blue")}</div><div class="qa-answer">${esc(result.answer)}</div><div class="notice" style="margin-top:12px"><span class="notice-icon">i</span><div>${esc(result.notice)} ${esc(result.demo_warning || "")}</div></div>${citationHTML}`;
+      if (result.answer_id == null) delete output.dataset.answerId;
+      else output.dataset.answerId = String(result.answer_id);
+      if (result.clarification) {
+        output.innerHTML = `<p class="notice warning" role="status">${esc(result.answer)}</p>`;
+        const courseSelect = $("qa-course");
+        if (!courseSelect.value && [...courseSelect.options].some(option => option.value === String(result.course_id))) {
+          courseSelect.value = String(result.course_id);
+          courseSelect.dispatchEvent(new Event("change"));
+        }
+        (result.clarification === "term" ? $("qa-term") : courseSelect).focus();
+        return;
+      }
+      renderQaResult(output, result);
       $("qa-result").querySelectorAll("[data-cite-detail]").forEach(b=>b.addEventListener("click",async()=>{try{const c=await api(`/sources/${b.dataset.citeDetail}`);showSourceDetail(c);}catch(e){toast(e.message,true);}}));
       $("qa-result").querySelectorAll("[data-report-citation]").forEach(b=>b.addEventListener("click",()=>reportCitationIssue(result,Number(b.dataset.reportCitation))));
       mountAnswerVoting(output, result);
     } catch(err) {
       if (output.isConnected && state.token === questionToken) {
         delete output.dataset.answerId;
-        output.innerHTML = `<div class="notice danger">${esc(err.message)}</div>`;
+        output.innerHTML = `<div class="notice danger" role="alert">${esc(err.message)}</div>`;
+        if (err.status === 422 && err.message.includes("学期")) $("qa-term").focus();
+        else if (err.status === 422 && err.message.includes("课程及学校")) $("qa-course").focus();
       }
     }
     finally { btn.disabled = false; btn.textContent = "检索证据并回答　→"; }
@@ -811,7 +874,7 @@ function credibilityTableRow(r) {
 async function renderScoring(host) {
   const data = await api("/credibility");
   if (state.page !== "scoring") return;
-  host.innerHTML=pageHeading("EVIDENCE QUALITY", "可信度评分表", titles.scoring[1], `<button class="btn btn-ghost" id="score-refresh">重新计算</button>`)+`<div class="notice" style="margin-bottom:16px"><span class="notice-icon">◎</span><div><strong>${esc(data.formula)}</strong><br>${esc(data.note)} 当前规则版本：${esc(data.rule_version)}。</div></div><div class="card"><div class="card-header"><div><h2 class="card-title">同类资料排序</h2><div class="card-subtitle">组内依次比较总分、独立来源数、日期及 S 分。各组按主张与适用范围区分。</div></div>${tag("A/S/T/D", "blue")}</div><div class="table-wrap"><table class="data-table"><thead><tr><th>来源</th><th>A 一致性</th><th>S 可追溯</th><th>T 时效</th><th>D 完整</th><th>总分 C</th><th>结论</th></tr></thead>${credibilityTableBodies(data.results)}</table></div><div class="table-foot">M1–M4 是需求文档中的合成演示例子。M1=87.5、M2=81.0、M4=57.0；M3 是 M2 的转载，不额外计分。评分日固定为 2026-10-14 的示例结果；新来源采用实际评分日。</div></div><div class="spacer-20"></div><div class="grid grid-2"><div class="card card-pad"><h2 class="card-title">四个评分维度</h2><div class="status-list" style="margin-top:13px"><div class="status-row"><span class="status-dot"></span><div><strong>A · 多来源一致性（${(data.weights.A * 100).toFixed(1)}%）</strong><p>独立来源数量与冲突状态；复制转载不增加佐证数量。</p></div></div><div class="status-row"><span class="status-dot"></span><div><strong>S · 来源可追溯性（${(data.weights.S * 100).toFixed(1)}%）</strong><p>可定位出处、作者/机构标识、来源类型与许可状态。</p></div></div><div class="status-row"><span class="status-dot"></span><div><strong>T · 时效性（${(data.weights.T * 100).toFixed(1)}%）</strong><p>平台内经验使用审核通过的实际经历日期。外部来源缺少经历日期时可使用发布日期。日期未知或课程有重大变化时计 30 分。</p></div></div><div class="status-row"><span class="status-dot"></span><div><strong>D · 内容完整性（${(data.weights.D * 100).toFixed(1)}%）</strong><p>课程、经历学期、具体场景和可执行细节。</p></div></div></div></div><div class="card card-pad"><h2 class="card-title">标签限制</h2><div class="status-list" style="margin-top:13px"><div class="status-row"><span class="status-dot"></span><div><strong>较高：80–100</strong><p>至少两份独立来源相互支持，或当前有效官方资料直接支持正式事实，且无重大冲突。单条主观经验最多为中等。</p></div></div><div class="status-row"><span class="status-dot"></span><div><strong>最可信参考</strong><p>同组至少有两个独立来源。达到 60 分的榜首资料须具备可评分日期、明确的来源类型和核验出处。同组有实质冲突时暂不授予。</p></div></div><div class="status-row"><span class="status-dot"></span><div><strong>暂不评分</strong><p>来源缺失、权限不足或适用范围不清时，不强行生成数字评分。</p></div></div></div></div></div>`;
+  host.innerHTML=pageHeading("EVIDENCE QUALITY", "可信度评分表", titles.scoring[1], `<button class="btn btn-ghost" id="score-refresh">重新计算</button>`)+`<div class="notice" style="margin-bottom:16px"><span class="notice-icon">◎</span><div><strong>${esc(data.formula)}</strong><br>${esc(data.note)} 当前规则版本：${esc(data.rule_version)}。</div></div><div class="card"><div class="card-header"><div><h2 class="card-title">同类资料排序</h2><div class="card-subtitle">组内依次比较总分、独立来源数、日期及 S 分。各组按主张与适用范围区分。</div></div>${tag("A/S/T/D", "blue")}</div><div class="table-wrap"><table class="data-table"><thead><tr><th>来源</th><th>A 一致性</th><th>S 可追溯</th><th>T 时效</th><th>D 完整</th><th>总分 C</th><th>结论</th></tr></thead>${credibilityTableBodies(data.results)}</table></div><div class="table-foot">M1–M4 是需求文档中的合成演示例子。M1=87.5、M2=81.0、M4=57.0；M3 是 M2 的转载，不额外计分。示例采用 V1.0 默认权重和固定评分日 2026-10-14；新来源采用实际评分日。</div></div><div class="spacer-20"></div><div class="grid grid-2"><div class="card card-pad"><h2 class="card-title">四个评分维度</h2><div class="status-list" style="margin-top:13px"><div class="status-row"><span class="status-dot"></span><div><strong>A · 多来源一致性（${(data.weights.A * 100).toFixed(1)}%）</strong><p>独立来源数量与冲突状态；复制转载不增加佐证数量。</p></div></div><div class="status-row"><span class="status-dot"></span><div><strong>S · 来源可追溯性（${(data.weights.S * 100).toFixed(1)}%）</strong><p>可定位出处、作者/机构标识、来源类型与许可状态。</p></div></div><div class="status-row"><span class="status-dot"></span><div><strong>T · 时效性（${(data.weights.T * 100).toFixed(1)}%）</strong><p>平台内经验使用审核通过的实际经历日期。外部来源缺少经历日期时可使用发布日期。日期未知或课程有重大变化时计 30 分。</p></div></div><div class="status-row"><span class="status-dot"></span><div><strong>D · 内容完整性（${(data.weights.D * 100).toFixed(1)}%）</strong><p>课程、经历学期、具体场景和可执行细节。</p></div></div></div></div><div class="card card-pad"><h2 class="card-title">标签限制</h2><div class="status-list" style="margin-top:13px"><div class="status-row"><span class="status-dot"></span><div><strong>较高：80–100</strong><p>至少两份独立来源相互支持，或当前有效官方资料直接支持正式事实，且无重大冲突。单条主观经验最多为中等。</p></div></div><div class="status-row"><span class="status-dot"></span><div><strong>最可信参考</strong><p>同组至少有两个独立来源。达到 60 分的榜首资料须具备可评分日期、明确的来源类型和核验出处。同组有实质冲突时暂不授予。</p></div></div><div class="status-row"><span class="status-dot"></span><div><strong>暂不评分</strong><p>来源缺失、权限不足或适用范围不清时，不强行生成数字评分。</p></div></div></div></div></div>`;
   const refresh = $("score-refresh");
   refresh.addEventListener("click", async () => {
     refresh.disabled = true;
@@ -1019,14 +1082,101 @@ function renderAuditOperationDetails(row) {
   </dl>`;
 }
 
+const scoreDimensions = ["A", "S", "T", "D"];
+
+function renderScoreConfig(config, error) {
+  if (!config) {
+    return `<div class="card card-pad"><h2 class="card-title">可信度评分权重</h2>
+      <p class="notice warning" role="status">${esc(error)}</p>
+      <button class="btn btn-ghost" type="button" id="score-config-reload">重新加载规则</button></div>`;
+  }
+  return `<div class="card card-pad">
+    <div class="section-title-row"><h2>可信度评分权重</h2>${tag(config.version, "blue")}</div>
+    <p class="small muted">当前公式：${esc(config.formula)}</p>
+    <form id="score-config-form">
+      <div class="form-grid">${scoreDimensions.map(key => `<div class="field">
+        <label class="field-label" for="score-weight-${key}">${key} 权重</label>
+        <input class="input" id="score-weight-${key}" type="number" min="0" max="1" step="any"
+          name="${key}" value="${esc(config.weights[key])}" required></div>`).join("")}</div>
+      <p class="field-hint">四项合计需为 1.0，容差 0.0001。启用新规则会保留旧版本。</p>
+      <div class="form-footer"><button class="btn btn-ghost hidden" type="button" id="score-config-reload">重新加载规则</button>
+        <button class="btn btn-primary" type="submit">保存新规则版本</button></div>
+      <p class="small" id="score-config-status" role="status"></p>
+    </form>
+    <form id="score-archive-form">
+      <div class="field"><label class="field-label" for="score-archive-version">历史规则版本</label>
+        <select class="select" id="score-archive-version" required>
+          <option value="">${config.archived_versions.length ? "请选择版本" : "暂无历史版本"}</option>
+          ${config.archived_versions.map(version => `<option value="${esc(version)}">${esc(version)}</option>`).join("")}
+        </select></div>
+      <div class="form-footer"><button class="btn btn-ghost" type="submit" ${config.archived_versions.length ? "" : "disabled"}>查看规则</button></div>
+      <p class="small" id="score-archive-status" role="status"></p>
+    </form>
+  </div>`;
+}
+
+function bindScoreConfig(host, config, token) {
+  const active = () => state.page === "admin" && state.token === token;
+  $("score-config-reload").addEventListener("click", () => {
+    if (active()) renderAdmin(host).catch(error => toast(error.message, true));
+  });
+  if (!config) return;
+  const form = $("score-config-form");
+  const save = form.querySelector('button[type="submit"]');
+  const status = $("score-config-status");
+  form.addEventListener("submit", async event => {
+    event.preventDefault();
+    if (save.disabled) return;
+    const weights = Object.fromEntries(scoreDimensions.map(key => [key, form.elements[key].valueAsNumber]));
+    const proposed = scoreDimensions.map(key => `${key} ${weights[key]}`).join(" · ");
+    if (!window.confirm(`确认从 ${config.version} 启用新权重？\n${proposed}`)) return;
+    save.disabled = true;
+    status.textContent = "正在保存评分规则…";
+    try {
+      const body = { ...weights, confirmed: true, expected_version: config.version };
+      const result = await api("/admin/scoring-config", { method: "PUT", body });
+      if (!active() || !form.isConnected) return;
+      toast(`评分规则已更新：${result.version}`);
+      $("score-config-reload").classList.remove("hidden");
+      status.textContent = `已启用 ${result.version}。`;
+      await renderAdmin(host);
+    } catch (error) {
+      if (!active() || !form.isConnected) return;
+      status.textContent = error.message;
+      if (error.status === 409) $("score-config-reload").classList.remove("hidden");
+      else save.disabled = false;
+    }
+  });
+
+  const archiveForm = $("score-archive-form");
+  const archiveStatus = $("score-archive-status");
+  let request = 0;
+  archiveForm.addEventListener("submit", async event => {
+    event.preventDefault();
+    const version = $("score-archive-version").value;
+    if (!version) return;
+    const id = ++request;
+    archiveStatus.textContent = "正在加载历史规则…";
+    try {
+      const rule = await api(`/admin/scoring-config?version=${encodeURIComponent(version)}`);
+      if (active() && archiveForm.isConnected && id === request) archiveStatus.textContent = `${rule.version} · ${rule.formula}`;
+    } catch (error) {
+      if (active() && archiveForm.isConnected && id === request) archiveStatus.textContent = error.message;
+    }
+  });
+}
+
 async function renderAdmin(host) {
   if (!roleHas("admin")) {host.innerHTML=pageHeading("ADMIN & DELIVERY","管理与交付",titles.admin[1])+`<div class="card card-pad">${emptyState("管理员权限受限","角色维护、规则变更和完整操作日志仅管理员可访问。","⚙")}<div class="form-footer"><button class="btn btn-primary" id="admin-login">登录管理员</button></div></div>`;$("admin-login").addEventListener("click",()=>openLogin("admin_demo"));return;}
   const requestToken = state.token;
-  const [users, config, metrics] = await Promise.all([api("/admin/users"),api("/admin/scoring-config"),api("/admin/metrics")]);
+  const [users, rule, metrics] = await Promise.all([
+    api("/admin/users"), api("/admin/scoring-config").then(config => ({ config }), error => ({ error: error.message })),
+    api("/admin/metrics"),
+  ]);
   if (state.page !== "admin" || state.token !== requestToken || !roleHas("admin")) return;
-  host.innerHTML=pageHeading("ADMIN & DELIVERY","管理与交付",titles.admin[1]) + renderAdminInsights(metrics) + `<div class="spacer-20"></div><div class="grid grid-2">${renderAdminUsers(users)}<div class="card card-pad"><div class="section-title-row"><h2>可信度评分权重</h2>${tag(config.version,"blue")}</div><p class="card-subtitle" style="margin:0 0 14px">默认须与需求文档一致。变更会记录规则版本，旧结果需按原规则版本复算。</p><form id="score-config-form"><div class="form-grid">${["A","S","T","D"].map(k=>`<div class="field"><label class="field-label">${k} 权重</label><input class="input" type="number" min="0" max="1" step="0.01" name="${k}" value="${config.weights[k]}" required></div>`).join("")}</div><div class="policy-callout" style="margin-top:12px">公式：C = A×wA + S×wS + T×wT + D×wD。默认权重 0.40 / 0.25 / 0.20 / 0.15。</div><div class="form-footer"><button class="btn btn-primary" type="submit">保存新规则版本</button></div></form></div></div><div class="spacer-20"></div><div class="card card-pad"><div class="section-title-row"><div><h2>操作日志</h2><p>按对象或记录编号查找操作和审核记录。</p></div><div class="heading-actions"><button id="logs-load" class="btn btn-ghost">查看操作日志</button></div></div><div class="divider"></div><div class="section-title-row"><h2>交付检查清单</h2>${tag("NFR-10 / AT-15", "amber")}</div><div class="status-list"><div class="status-row"><span class="status-dot"></span><div><strong>本地运行</strong><p>FastAPI + SQLite + 浏览器原生前端；生产/云端使用环境变量连接服务和数据库。</p></div>${tag("可本地验证","green")}</div><div class="status-row"><span class="status-dot"></span><div><strong>AI服务配置</strong><p>未配置AI_BASE_URL / AI_API_KEY / AI_MODEL时会降级到规则抽取与证据模板，不会假称调用大模型。</p></div>${tag("按环境","gray")}</div><div class="status-row"><span class="status-dot"></span><div><strong>云端 Demo、CodeArts、许可证与开源说明</strong><p>仍需按赛事账号与正式要求实施，并保存真实部署地址、构建记录和测试结果。</p></div>${tag("部署阶段","amber")}</div></div><section id="logs-panel" class="hidden" aria-labelledby="logs-title"><div class="divider"></div><h2 class="card-title" id="logs-title">审计记录</h2><form id="logs-form" style="margin-top:12px"><div class="form-grid"><div class="field"><label class="field-label" for="log-target-type">对象类型</label><select class="select" id="log-target-type" name="target_type"><option value="">全部类型</option><option value="experience">课程经验</option><option value="source">来源</option><option value="feedback">反馈</option><option value="user">用户</option><option value="system_setting">系统设置</option><option value="course">课程</option><option value="course_application">课程申请</option><option value="maintenance_candidate">维护候选</option></select></div><div class="field"><label class="field-label" for="log-target-id">对象 ID</label><input class="input" id="log-target-id" name="target_id" maxlength="80"></div><div class="field"><label class="field-label" for="log-operation-id">操作记录 ID</label><input class="input" id="log-operation-id" name="operation_id" type="number" min="1" step="1"></div><div class="field"><label class="field-label" for="log-limit">每类显示条数</label><select class="select" id="log-limit" name="limit"><option value="20">20</option><option value="100" selected>100</option><option value="500">500</option></select></div></div><div class="form-footer"><button class="btn btn-primary btn-inline" type="submit">查询审计记录</button></div></form><div id="logs-output" aria-live="polite"></div></section></div>`;
+  host.innerHTML=pageHeading("ADMIN & DELIVERY","管理与交付",titles.admin[1]) + renderAdminInsights(metrics) + `<div class="spacer-20"></div><div class="grid grid-2">${renderAdminUsers(users)}${renderScoreConfig(rule.config, rule.error)}</div><div class="spacer-20"></div><div class="card card-pad"><div class="section-title-row"><div><h2>操作日志</h2><p>按对象或记录编号查找操作和审核记录。</p></div><div class="heading-actions"><button id="logs-load" class="btn btn-ghost">查看操作日志</button></div></div><div class="divider"></div><div class="section-title-row"><h2>交付检查清单</h2>${tag("NFR-10 / AT-15", "amber")}</div><div class="status-list"><div class="status-row"><span class="status-dot"></span><div><strong>本地运行</strong><p>FastAPI + SQLite + 浏览器原生前端；生产/云端使用环境变量连接服务和数据库。</p></div>${tag("可本地验证","green")}</div><div class="status-row"><span class="status-dot"></span><div><strong>AI服务配置</strong><p>未配置AI_BASE_URL / AI_API_KEY / AI_MODEL时会降级到规则抽取与证据模板，不会假称调用大模型。</p></div>${tag("按环境","gray")}</div><div class="status-row"><span class="status-dot"></span><div><strong>云端 Demo、CodeArts、许可证与开源说明</strong><p>仍需按赛事账号与正式要求实施，并保存真实部署地址、构建记录和测试结果。</p></div>${tag("部署阶段","amber")}</div></div><section id="logs-panel" class="hidden" aria-labelledby="logs-title"><div class="divider"></div><h2 class="card-title" id="logs-title">审计记录</h2><form id="logs-form" style="margin-top:12px"><div class="form-grid"><div class="field"><label class="field-label" for="log-target-type">对象类型</label><select class="select" id="log-target-type" name="target_type"><option value="">全部类型</option><option value="experience">课程经验</option><option value="source">来源</option><option value="feedback">反馈</option><option value="user">用户</option><option value="system_setting">系统设置</option><option value="course">课程</option><option value="course_application">课程申请</option><option value="maintenance_candidate">维护候选</option></select></div><div class="field"><label class="field-label" for="log-target-id">对象 ID</label><input class="input" id="log-target-id" name="target_id" maxlength="80"></div><div class="field"><label class="field-label" for="log-operation-id">操作记录 ID</label><input class="input" id="log-operation-id" name="operation_id" type="number" min="1" step="1"></div><div class="field"><label class="field-label" for="log-limit">每类显示条数</label><select class="select" id="log-limit" name="limit"><option value="20">20</option><option value="100" selected>100</option><option value="500">500</option></select></div></div><div class="form-footer"><button class="btn btn-primary btn-inline" type="submit">查询审计记录</button></div></form><div id="logs-output" aria-live="polite"></div></section></div>`;
   bindAdminUserActions(host, users);
-  $("score-config-form").addEventListener("submit",async e=>{e.preventDefault();const fd=new FormData(e.currentTarget);const body=Object.fromEntries([...fd.entries()].map(([k,v])=>[k,Number(v)]));try{const result=await api("/admin/scoring-config",{method:"PUT",body});toast(`评分规则已更新：${result.version}`);await renderAdmin(host);}catch(err){toast(err.message,true);}});
+  bindScoreConfig(host, rule.config, requestToken);
   const logsForm = $("logs-form");
   const logsOutput = $("logs-output");
   const logTime = value => value ? esc(value.replace("T", " ").slice(0, 19)) + " UTC" : "未记录";

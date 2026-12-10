@@ -1,4 +1,4 @@
-"""Run the V1.1 evaluation through /api/qa with isolated synthetic fixtures."""
+"""Run the V1.2 evaluation through /api/qa with isolated synthetic fixtures."""
 
 import argparse
 import asyncio
@@ -27,7 +27,6 @@ EXPECTED_CODES = {
     "EDGE-01": {"EVAL-OLDER", "EVAL-NEWER"},
     "EDGE-02": {"M4"},
     "EDGE-04": {"EVAL-CURRENT"},
-    "EDGE-05": {"M1"},
 }
 REVIEW_ONLY = {"ANS-07", "ANS-08", "ANS-09", "ANS-10", "EDGE-03", "SCOPE-05"}
 ABSTAIN = {"SCOPE-01", "SCOPE-02", "SCOPE-03", "SCOPE-04"}
@@ -47,6 +46,11 @@ def prepare_fixture(db, case_id, Course, SourceRecord):
         }
         return SourceRecord(**(defaults | fields))
 
+    if case_id == "ANS-02":
+        # The evaluation assumes M2 was verified. The normal demo keeps its placeholder status.
+        db.execute(update(SourceRecord).where(SourceRecord.source_code == "M2", SourceRecord.demo_data.is_(True))
+                   .values(link_status="verified"))
+        return {"course_id": course.id}
     if case_id == "EDGE-01":
         db.add_all([
             source("EVAL-OLDER", content_excerpt="旧经验中的复习建议是先整理课堂笔记，再集中完成练习。"),
@@ -124,12 +128,20 @@ def inspect_case(client, case, payload, provider):
     if case["category"] == "no_answer" or case_id in ABSTAIN:
         if codes or result.get("sufficiency") != "insufficient":
             problems.append("预期证据不足，实际返回了资料或其他状态")
-    if case_id == "EDGE-01" and (result.get("sufficiency") != "conflict"
+    if case_id == "ANS-02" and any(code not in {"M1", "M2"} for code in codes):
+        problems.append("错误引用其他复习主题资料")
+    if case_id == "EDGE-01" and (not result.get("evidence_has_conflict") or "分歧" not in body
                                  or any(c.get("most_credible") for c in citations)):
-        problems.append("冲突状态或最可信标签不符合预期")
-    if case_id == "EDGE-05" and not any(c["source_code"] == "M1" and c["score"] == 75.5
-                                       and not c["most_credible"] for c in citations):
-        problems.append("单来源 75.5 分或最可信标签不符合预期")
+        problems.append("冲突提示或最可信标签不符合预期")
+    if case_id == "EDGE-02" and (result.get("sufficiency") != "insufficient" or "当前适用性无法确认" not in body
+                                 or any(c.get("citation_use") != "supplement" for c in citations)):
+        problems.append("过期资料没有被标记为补充参考，或缺少适用性限制")
+    if case_id == "EDGE-05":
+        if result.get("model_mode") != "rule-information" or "样本有限" not in body or citations:
+            problems.append("评分规则问题未给出单来源的标签限制")
+        scored = client.get("/api/credibility", params={"course_id": payload["course_id"]}).json().get("results", [])
+        if not any(row["source_code"] == "M1" and row["score"] == 75.5 and not row["most_credible"] for row in scored):
+            problems.append("单来源评分结果未复算为 75.5，或错误授予最可信标签")
     return {
         "case": case, "http": response.status_code, "elapsed": elapsed, "mode": result.get("model_mode", "无"),
         "answer": str(body), "citations": citations, "result": "有差异" if problems else

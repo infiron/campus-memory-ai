@@ -111,7 +111,9 @@ def test_source_permission_revocation_removes_public_result(client, tokens):
 
 def test_invalid_score_weight_sum_is_rejected(client, tokens):
     admin = tokens("admin_demo")
-    response = client.put("/api/admin/scoring-config", headers=admin, json={"A":0.4,"S":0.25,"T":0.2,"D":0.2})
+    response = client.put("/api/admin/scoring-config", headers=admin, json={
+        "A": 0.4, "S": 0.25, "T": 0.2, "D": 0.2, "expected_version": "V1.0", "confirmed": True,
+    })
     assert response.status_code == 422
 
 
@@ -143,7 +145,9 @@ def test_search_course_term_keyword_combination_is_exact(client):
 
 def test_scoring_rule_update_keeps_v1_snapshot(client, tokens):
     admin = tokens("admin_demo")
-    updated = client.put("/api/admin/scoring-config", headers=admin, json={"A":0.4,"S":0.25,"T":0.2,"D":0.15})
+    updated = client.put("/api/admin/scoring-config", headers=admin, json={
+        "A": 0.4, "S": 0.25, "T": 0.2, "D": 0.15, "expected_version": "V1.0", "confirmed": True,
+    })
     assert updated.status_code == 200, updated.text
     assert updated.json()["version"] == "V2.0"
     old = client.get("/api/admin/scoring-config?version=V1.0", headers=admin)
@@ -368,7 +372,10 @@ def test_p1_maintenance_only_suggests_candidates_and_p2_metrics_are_aggregated(c
 def test_p1_configuration_change_is_logged_and_logs_are_admin_only(client, tokens):
     admin = tokens("admin_demo")
     reader = tokens("reader_demo")
-    changed = client.put("/api/admin/scoring-config", headers=admin, json={"A": 0.4, "S": 0.25, "T": 0.2, "D": 0.15})
+    version = client.get("/api/admin/scoring-config", headers=admin).json()["version"]
+    changed = client.put("/api/admin/scoring-config", headers=admin, json={
+        "A": 0.4, "S": 0.25, "T": 0.2, "D": 0.15, "expected_version": version, "confirmed": True,
+    })
     assert changed.status_code == 200, changed.text
     logs = client.get("/api/admin/logs", headers=admin)
     assert logs.status_code == 200, logs.text

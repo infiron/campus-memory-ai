@@ -168,6 +168,7 @@ class AnswerRecord(Base):
     model_mode: Mapped[str] = mapped_column(String(60), default="evidence-template")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    score_replay: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
     evidence: Mapped[list["EvidenceLink"]] = relationship(back_populates="answer", cascade="all, delete-orphan")
 
 class EvidenceLink(Base):
@@ -177,6 +178,8 @@ class EvidenceLink(Base):
     source_id: Mapped[int] = mapped_column(ForeignKey("source_records.id"), index=True)
     claim: Mapped[str] = mapped_column(Text, default="")
     stance: Mapped[str] = mapped_column(String(40), default="supports")
+    citation_use: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    scope_note: Mapped[str | None] = mapped_column(Text, nullable=True)
     relevance_score: Mapped[float] = mapped_column(Float, default=0.0)
     score_a: Mapped[float | None] = mapped_column(Float, nullable=True)
     score_s: Mapped[float | None] = mapped_column(Float, nullable=True)

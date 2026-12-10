@@ -13,7 +13,7 @@ def test_embedding_receives_only_eligible_excerpt(monkeypatch):
     base = dict(status="active", permission="abstract_allowed", duplicate_of_id=None, url="",
                 link_status="verified", experience_id=None, experience=None, course_id=1,
                 school="BIT", term="2026秋", title="课程", course_name="测试",
-                content_excerpt="复习时建议先整理笔记", unresolved_conflict=False)
+                content_excerpt="复习时建议先整理笔记", unresolved_conflict=False, claim_review=None, claim_group="合成复习")
     overrides = [
         {}, {"status": "withdrawn"}, {"permission": "link_only"}, {"permission": "prohibited"},
         {"permission": "pending"}, {"school": "Other"}, {"school": ""}, {"course_id": 2},
@@ -36,7 +36,7 @@ def test_embedding_receives_only_eligible_excerpt(monkeypatch):
     monkeypatch.setattr(retrieval, "_query_base", lambda *a, **kw: candidates)
     monkeypatch.setattr(retrieval, "_course_school", lambda *a: "BIT")
     monkeypatch.setattr(retrieval, "semantic_similarity_map", capture)
-    monkeypatch.setattr(retrieval, "source_dict", lambda db, src: {"id": src.id, "score": 80})
+    monkeypatch.setattr(retrieval, "source_dict", lambda db, src, **kwargs: {"id": src.id, "score": 80})
     result = asyncio.run(retrieval.retrieve_evidence(None, "怎么复习", 1, "2026秋"))
     assert requests == [(1, base["content_excerpt"]), (13, base["content_excerpt"]),
                         (14, overrides[13]["content_excerpt"]), (17, base["content_excerpt"])]

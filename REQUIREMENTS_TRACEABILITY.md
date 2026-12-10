@@ -51,19 +51,43 @@ Existing non-demo records require a reviewer decision to corroborate another rec
 
 See [TEST_REPORT.md](TEST_REPORT.md) for the regression, Chrome and offline evaluation results.
 
+## Phase 1B historical score and ranking replay
+
+**Confirmed D-05 option A (11 December 2026).** If an original citation is unavailable or has changed, owner history displays the evidence-unavailable notice and withholds the answer, references and scores. The existing confirmed deletion action removes the saved evidence and replay data. General retention durations remain open.
+
+| V1.2 requirement | Implementation | Verification and remaining scope |
+|---|---|---|
+| FR-09-10/11, FR-13-01, §7 SystemSetting, AT-36 | Admin and super admin confirm a valid expected version. Activation, immutable archive and audit write commit together. Exact known versions are available and unknown versions return 404. | Numeric endpoints and tolerance, validation, denial, unknown/corrupt versions, concurrent and stale saves, and rollback passed on SQLite. Chrome verified confirmation, cancellation, archive selection and reloading. |
+| FR-09-01/07/08/12, FR-06-08/12, §7 AnswerRecord/EvidenceLink, NFR-11, AT-08/32/37 | One rule and reference day per operation, subject to fixed synthetic reference dates. New owner answers store versioned score and rank inputs, including anonymous comparison rows. Live and eligible history views expose the applicable rule. Legacy inputs stay nullable and saved values retain their dates and totals. | Reference scores and tie replay passed locally after a rule change and after an uncited peer lost eligibility. The answer-level conflict restriction and transactional citation-write failure passed. Chrome verified the current formula and original history. |
+| FR-12-06, FR-20-09, D-05 | Owner-only history gates replay behind current citation eligibility. Citation invalidation masks the whole answer and all scores. Deletion clears the replay snapshot and citations. | API and Chrome verified masking and deletion. Full source lifecycle, production database migration and broader retention policy remain open. |
+
+See [TEST_REPORT.md](TEST_REPORT.md) for the full local run and offline evaluation.
+
+## Phase 2 extraction and evidence-based Q&A
+
+**Confirmed D-02 options 1A and 2A (11 December 2026).** Ask for scope when it affects the answer. Allow verified general advice within its declared scope. Show relevant permitted supplementary excerpts separately, with evidence insufficiency if no primary support remains.
+
+| Requirement | Implementation and local verification | Remaining acceptance |
+|---|---|---|
+| FR-03-01–04, AT-02/12 | Require four valid fields grounded in complete original sentences. Invalid, invented and timed-out outputs fall back to editable rules. Draft-first persistence, original/current text separation and processing mode continue. Covered by mocked model tests, draft regression and Chrome. | Actual provider extraction quality and independent human judgment. |
+| FR-06-01–04, AT-22/24 | Validate course and term, resolve clarification in the form, and check publication, source use, privacy and link permissions before provider steps. An eligible excerpt needs lexical support; embeddings only rerank. Checked forbidden and revoked inputs, malformed embeddings and false relevance. | Provider-specific relevance and timeout calibration on an approved corpus. |
+| FR-06-05–12 and FR-08, AT-04/06/07/12/23 | Scoped primary and supplemental evidence, reviewed conflicts, fallback, applicable date and link detail, stable citation marker, and system guidance for app/rule queries. Citation excerpts, roles and scope notes are persisted with score replay. D-05 preserves current-eligibility masking. | Formal claim-by-claim human support rate and full browser and permission coverage. |
+
+Local results are in [TEST_REPORT.md](TEST_REPORT.md). NFR-06 and CR-03 remain open pending an approved live provider and independent review.
+
 ## P0 功能需求
 
 | 需求 | 当前实现 | 验收/限制 |
 |---|---|---|
 | FR-01 浏览与检索 | `/api/search` 支持课程、学期和关键词筛选；只展示已发布且许可有效的来源 | AT-16、AT-20：公开检索按相关性、可信度及来源 ID 稳定排序。默认每页 30 条，显示实际匹配总数；翻页与重试保留组合条件。 |
 | FR-02 提交与原文保存 | 先提交原文落库，再尝试抽取；响应记录 ID；首次提交快照与可修订当前文本分开保存 | AT-01、AT-12：首次保存按账号和请求编号去重。断网后重试可找回原草稿；未保存编辑仅保留在当前页面会话，离开或退出时提示。 |
-| FR-03 AI 结构化抽取 | 难点、作业、考核、建议四字段；模型失败时规则回退；缺失为“未提及” | 配置外部模型才执行模型抽取；需用真实获准模型完成质量评估 |
+| FR-03 AI 结构化抽取 | 难点、作业、考核、建议四字段；模型失败时规则回退；缺失为“未提及” | 完整原句校验及规则回退有本地测试；获准真实模型的质量评估待完成 |
 | FR-04 贡献者确认 | 抽取字段可修改；确认后送审；原文独立保存 | 核查未确认草稿不可公开 |
 | FR-05 审核与发布 | 通过、退回、拒绝、下架；主张、范围和独立性由授权人员确认并留痕；不能审核本人提交 | FR-05-01/02、AT-03/28：按课程、学期及经验编号筛选；待审核按最近送审时间升序，缺时间的历史记录使用最近更新时间；操作后刷新当前分页。 |
-| FR-06 引用式 AI 问答 | 只检索有效权限来源；答案与 EvidenceLink 绑定；空证据返回不足提示 | 使用模型时仍须运行引用匹配评估，不能仅靠提示词判定通过 |
+| FR-06 引用式 AI 问答 | 只检索有效权限来源；答案与 EvidenceLink 绑定；空证据返回不足提示 | 已按出处、范围和相关摘录校验，并区分补充资料；实际模型和人工引用支持率待核查 |
 | FR-07 已有回答登记 | 来源标题、作者、URL、课程、时间、许可、正文、转载关系 | 新授予外部来源摘要或全文权限时须登记许可依据，含更换获准内容或重新启用。审核员与管理员可查看核验记录。AT-29、30 覆盖历史兼容、撤销和数据访问。 |
 | FR-08 不足与冲突提示 | 无证据提示、单样本限制、人工冲突标记、过期/范围提示；跨校资料不作为本校课程事实证据（§6.2 已实现代码级强制隔离） | 冲突识别依赖来源登记/审核员标记，自动语义冲突识别不是当前保证 |
-| FR-09 评分表与排序 | A/S/T/D公式、分项依据、规则版本与 M1–M4样例；已核查独立出处按学校、课程、主张和适用范围计数 | AT-08 样例已复算，AT-13/31/32 的独立来源和适用范围切片已验证；已验证 S/D 核查、分项说明、同组排序及并列最可信参考；历史复算及未知版本校验仍待完成 |
+| FR-09 评分表与排序 | A/S/T/D公式、分项依据、规则版本与 M1–M4样例；已核查独立出处按学校、课程、主张和适用范围计数 | AT-08 样例已复算，AT-13/31/32 的独立来源和适用范围切片已验证；已验证 S/D 核查、同组排序与并列、历史复算、规则版本校验和管理端权重变更 |
 | FR-10 身份与角色权限 | 后端校验 reader/contributor/reviewer/admin；可管理角色；签名令牌 | FR-10-05～07、AT-39：超级管理员继承管理员权限，并管理其他账号的管理员角色；网页保留超级管理员角色，角色变更记录前后值。两类管理员均可启停非管理员账号，普通管理员的账号状态仅由超级管理员管理。停用会使旧会话失效，重新启用后需登录。FR-10-08 / D-01：管理员按权限开通账号，用户通过 24 小时内一次性链接设置密码；重发使旧链接失效。已开通账号可按权限生成一次性密码重置链接，用户保存新密码后旧会话失效。生产需强密钥与 HTTPS。 |
 | FR-12 基础去重与下架同步 | 手动确认转载归并；权限/下架变化后当前查询过滤立即生效 | AT-09、AT-11 需覆盖所有缓存/索引部署；当前原型无独立向量缓存 |
 | 跨校资料隔离（V1.0 §6.2） | 选定课程时 `search_sources`/`retrieve_evidence`/`/api/credibility` 三入口按 `source.school == course.school` 过滤；来源 school 为空排除；课程 school 为空保守放行；scoring 分组键已含 school，外校不增加本校独立佐证数；M2（外部作者、school=本校）保持 81.0 | 3 个回归测试（跨校排除、同校可用、空学校排除）在本机 Windows PowerShell `pytest -q` 中通过（25 passed in 6.35s）；CodeArts 沙箱因 loopback 网络限制无法运行 TestClient，属环境限制非代码缺陷 |
@@ -83,7 +107,7 @@ See [TEST_REPORT.md](TEST_REPORT.md) for the regression, Chrome and offline eval
 | NFR-08 可维护性 | UI、API、模型、AI、检索、评分模块分离；配置走环境变量 | 代码审查、依赖扫描与错误监控部署待完成 |
 | NFR-09 来源用途 | permission状态过滤；仅链接不入RAG | 逐条来源权利确认要由实际数据维护者完成 |
 | NFR-10 部署交付 | Dockerfile、Compose、README、管理员创建脚本 | 华为云、CodeArts流程、在线Demo、许可证及部署记录尚未完成 |
-| NFR-11 评分复现 | 默认公式版本、分项和样例测试 | 变更规则后应保留旧规则版本并完善历史复算策略 |
+| NFR-11 评分复现 | 新历史问答用原规则版本、评分日和固定输入复算，规则归档可查 | 已本地验证权重变化、失效的同组资料和边界样例；旧记录缺少必要输入时标明不可复算 |
 
 ## P1 / P2
 

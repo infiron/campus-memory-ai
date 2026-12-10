@@ -51,6 +51,25 @@ function mountAnswerHistory(host) {
     question.focus();
   }
 
+  function renderSavedScore(citation) {
+    const states = {
+      verified: "历史评分与排序已复算",
+      missing: "历史复算资料不足",
+      inconsistent: "历史复算校验失败，以下为原记录",
+      unscored: "此引用原记录未评分",
+    };
+    const date = citation.score_reference_date?.slice(0, 10);
+    const metadata = [citation.rule_version, date && `评分日 ${date}`, citation.score_formula].filter(Boolean);
+    const components = ["A", "S", "T", "D"].map(key => {
+      const points = citation[`score_${key.toLowerCase()}`];
+      return `${key} ${points ?? "—"}`;
+    });
+    return `<p class="small muted">${esc(states[citation.replay_status] || states.missing)}</p>
+      ${metadata.length ? `<div class="small muted">${esc(metadata.join(" · "))}</div>` : ""}
+      ${citation.credibility_score != null ? `<div class="small muted">${esc(components.join(" · "))}</div>` : ""}
+      ${credibilityBadge(citation)}${credibilityRank(citation)}`;
+  }
+
   function renderAnswer(answer, page, request) {
     const scope = [answer.course_name, answer.term].filter(Boolean).join(" · ");
     body.innerHTML = `<div class="result-actions">
@@ -66,7 +85,10 @@ function mountAnswerHistory(host) {
         <button class="btn btn-link" type="button" data-history-source="${citation.source_id}">
           ${esc(citation.title)} · ${esc(citation.source_code)}
         </button>
+        ${citation.citation_use === "supplement" ? tag("补充参考", "amber") : ""}
+        ${citation.scope_note ? `<p class="small muted">${esc(citation.scope_note)}</p>` : ""}
         ${scorePill(citation.credibility_score, citation.credibility_grade)}
+        ${renderSavedScore(citation)}
         ${citation.timeliness ? `<div class="small muted">T ${citation.score_t} · ${esc(timelinessText(citation.timeliness))}</div>`
           : citation.score_t != null ? `<div class="small muted">T ${citation.score_t} · 日期依据未保存</div>` : ""}
         ${qualityScoreDetails(citation.quality_breakdown)}

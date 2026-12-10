@@ -16,14 +16,29 @@ async def semantic_similarity_map(query: str, documents: list[tuple[int, str]]) 
                                          json={"model": settings.ai_embedding_model, "input": inputs})
             response.raise_for_status()
             payload = response.json()
-        vectors = [item["embedding"] for item in sorted(payload.get("data", []), key=lambda row: row.get("index", 0))]
-        if len(vectors) != len(inputs):
+        rows = payload["data"]
+        if not isinstance(rows, list) or len(rows) != len(inputs):
             return {}
-        q = vectors[0]
+        vectors = {}
+        for row in rows:
+            index, vector = row["index"], row["embedding"]
+            if (type(index) is not int or not 0 <= index < len(inputs) or index in vectors
+                    or not isinstance(vector, list) or not vector
+                    or not all(type(value) in (int, float) and math.isfinite(value) for value in vector)):
+                return {}
+            vectors[index] = vector
+        query_vector = vectors[0]
+        if any(len(vector) != len(query_vector) for vector in vectors.values()):
+            return {}
+
         def cosine(a, b):
-            dot = sum(x*y for x,y in zip(a,b)); na = math.sqrt(sum(x*x for x in a)); nb = math.sqrt(sum(y*y for y in b))
-            return dot/(na*nb) if na and nb else 0.0
-        return {documents[i][0]: max(0.0, min(1.0, cosine(q, vectors[i+1]))) for i in range(len(documents))}
-    except Exception:
+            norm_a, norm_b = math.hypot(*a), math.hypot(*b)
+            if not math.isfinite(norm_a) or not math.isfinite(norm_b) or not norm_a or not norm_b:
+                return 0.0
+            return math.fsum((x / norm_a) * (y / norm_b) for x, y in zip(a, b, strict=True))
+
+        return {source_id: max(0.0, min(1.0, cosine(query_vector, vectors[index])))
+                for index, (source_id, _) in enumerate(documents, 1)}
+    except (httpx.HTTPError, KeyError, TypeError, ValueError, OverflowError):
         # The caller continues with lexical retrieval; model outage must not block knowledge lookup.
         return {}

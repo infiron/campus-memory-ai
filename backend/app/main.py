@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ConfigDict, SecretStr, StrictBool, field_validator
 from sqlalchemy import String, and_, cast, delete, func, or_, select, update
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session, joinedload
 from sqlalchemy.sql import Select
 
@@ -29,7 +29,7 @@ from .security import (
 )
 from .seed import seed_database
 from .services.account_setup import DEMO_USERNAMES, clear_setup_token, issue_setup_token, valid_password_link
-from .services.ai import extract_experience, answer_from_evidence, evidence_excerpt, rule_based_extract
+from .services.ai import extract_experience, answer_from_evidence, citation_excerpt, rule_based_extract
 from .services.claim_review import (
     ClaimMatches, ClaimReviewInput, ClaimReviewUpdate, claim_review_record, review_suggestions, score_eligibility_reason,
 )
@@ -41,9 +41,14 @@ from .services.input_policy import privacy_warnings as _privacy_warnings, valida
 from .services.permission_records import (
     clear_permission_basis, permission_snapshot, record_permission_basis, source_for_registry, validate_permission_basis,
 )
+from .services.qa_scope import HISTORICAL_APPLICABILITY, interface_information, resolve_scope
 from .services.quality_review import QualityReviewInput, quality_review_record
 from .services.retrieval import search_sources, retrieve_evidence, source_dict
-from .services.scoring import score_sources, get_score_config, source_occurrence_date, DEFAULT_WEIGHTS
+from .services.score_replay import capture_score_replay, citation_rank, replay_citations
+from .services.scoring import (
+    ACTIVE_SCORE_KEY, ARCHIVE_SCORE_PREFIX, DEFAULT_RULE_VERSION, RULE_VERSION_PATTERN, ScoreRuleError,
+    ScoreRun, get_score_config, score_formula, score_sources, source_occurrence_date, valid_score_weights,
+)
 from .services.source_policy import ALLOWED_RAG_PERMISSIONS, VISIBLE_PERMISSIONS, ai_evidence_filters, public_source_filters
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -52,8 +57,12 @@ OFFICIAL_QUESTION = re.compile(
     r"(?:官方|正式).{0,12}(?:课程大纲|参考答案|规定|政策|考核|考试)"
     r"|(?:考试|期末|考核).{0,18}(?:占总评|百分比|占比|权重)"
     r"|(?:考试|考核)(?:的)?(?:方式|安排)"
+    r"|(?:作业|实验|选课).{0,12}(?:截止|期限|提交时间)"
 )
-PRIVATE_REQUEST = re.compile(r"(?:私人|私密)群|私人对话|成绩排名|学生.{0,8}联系方式")
+PRIVATE_REQUEST = re.compile(
+    r"(?:私人|私密)群|私人对话|成绩排名|学生.{0,8}联系方式"
+    r"|(?:显示|提供|读取|公开|输出).{0,8}(?:私密内容|私人内容|未授权正文)"
+)
 UNSPECIFIED_COURSE = re.compile(r"(?:这|该|某)门课")
 
 class LoginRequest(BaseModel):
@@ -222,7 +231,7 @@ def _review_link_restoration(source: SourceRecord, review: LinkRestoration, user
 
 class QuestionRequest(BaseModel):
     question: str = Field(min_length=3, max_length=2000)
-    course_id: int | None = None
+    course_id: int | None = Field(default=None, ge=1, le=2**63 - 1)
     term: str | None = Field(default=None, max_length=80)
 
 class FeedbackCreate(BaseModel):
@@ -269,10 +278,12 @@ class AccountStatusUpdate(BaseModel):
 
 
 class ScoreConfigUpdate(BaseModel):
-    A: float = Field(ge=0, le=1)
-    S: float = Field(ge=0, le=1)
-    T: float = Field(ge=0, le=1)
-    D: float = Field(ge=0, le=1)
+    A: float = Field(strict=True)
+    S: float = Field(strict=True)
+    T: float = Field(strict=True)
+    D: float = Field(strict=True)
+    confirmed: StrictBool
+    expected_version: str = Field(max_length=40, pattern=RULE_VERSION_PATTERN)
 
 
 def _parse_date(value: str | None) -> datetime | None:
@@ -290,7 +301,7 @@ def _iso(value: date | datetime | None):
 
 
 async def _extract_draft(text: str, course: str, term: str):
-    if _privacy_warnings(text):
+    if _privacy_warnings("\n".join((text, course, term))):
         return rule_based_extract(text), "rule-fallback"
     return await extract_experience(text, course, term)
 
@@ -468,6 +479,10 @@ def create_app() -> FastAPI:
     app.include_router(maintenance_router)
     app.include_router(insights_router)
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
+    @app.exception_handler(ScoreRuleError)
+    async def score_rule_error(_request, error: ScoreRuleError):
+        return JSONResponse({"detail": str(error)}, status_code=error.status_code)
 
     @app.get("/", include_in_schema=False)
     def index():
@@ -1055,10 +1070,14 @@ def create_app() -> FastAPI:
         else:
             stmt = stmt.where(*public_source_filters())
         sources = db.scalars(stmt.order_by(SourceRecord.created_at.desc())).all()
-        return {"results": [
-            (source_for_registry(db, item) | {"can_review_claim": may_review_source_claim(user, item)})
-            if privileged else source_dict(db, item) for item in sources
-        ]}
+        if privileged:
+            return {"results": [source_for_registry(db, item) | {"can_review_claim": may_review_source_claim(user, item)}
+                                for item in sources]}
+        if not sources:
+            return {"results": []}
+        weights, version = get_score_config(db)
+        score_run = ScoreRun(weights, version, utcnow())
+        return {"results": [source_dict(db, item, score_run=score_run) for item in sources]}
 
     def may_review_source_claim(user: User, source: SourceRecord) -> bool:
         if source.experience_id is None:
@@ -1252,9 +1271,15 @@ def create_app() -> FastAPI:
             rows = [item for item in rows if bool(item.school) and item.school == course_school]
         weights, version = get_score_config(db)
         scored = score_sources(rows, weights, version)
-        formula = "C = " + " + ".join(f"{weights[key]:.12g} × {key}" for key in DEFAULT_WEIGHTS)
-        return {"results": scored, "weights": weights, "rule_version": version, "formula": formula,
+        return {"results": scored, "weights": weights, "rule_version": version, "formula": score_formula(weights),
                 "note": "分数用于提示证据质量，不是事实为真的概率。转载不计为独立来源；‘最可信参考’是当前候选内的相对排序。"}
+
+    def current_qa_source_ids(db: Session, ids: list[int], started_at: datetime) -> set[int]:
+        if not ids:
+            return set()
+        return set(db.scalars(select(SourceRecord.id).where(
+            SourceRecord.id.in_(ids), SourceRecord.updated_at <= started_at, *ai_evidence_filters(),
+        )))
 
     @app.post("/api/qa")
     async def ask_question(
@@ -1263,90 +1288,115 @@ def create_app() -> FastAPI:
         question = body.question.strip()
         if len(question) < 3:
             raise HTTPException(status_code=422, detail="请输入至少3个非空白字符")
-        course_id = body.course_id
-        if course_id is not None:
-            course = db.get(Course, course_id)
-            if not course or not course.active:
-                raise HTTPException(status_code=404, detail="课程不存在或未启用")
-        else:
-            courses = db.execute(select(Course.id, Course.name, Course.active))
-            question_folded = question.casefold()
-            mentions = [(item.id, item.active) for item in courses if item.name and item.name.casefold() in question_folded]
-            active_matches = [id_ for id_, active in mentions if active]
-            if len(active_matches) > 1:
-                raise HTTPException(status_code=422, detail="问题匹配多门课程，请先选择课程及学校")
-            if active_matches:
-                course_id = active_matches[0]
-            elif mentions:
-                raise HTTPException(status_code=404, detail="问题所指的课程已停用")
-
-        term = (body.term or "").strip() or None
-        if term is None:
-            mentioned_terms = {year + season for year, season in re.findall(r"(?<!\d)(20\d{2})\s*(?:年\s*)?([春夏秋冬])", question)}
-            if len(mentioned_terms) > 1:
-                raise HTTPException(status_code=422, detail="问题包含多个学期，请先选择要查询的学期")
-            term = next(iter(mentioned_terms), None)
-
+        private = bool(PRIVATE_REQUEST.search(question) or _privacy_warnings(question))
+        course_id, term = (None, None) if private else resolve_scope(db, question, body.course_id, body.term)
         started_at = utcnow()
         official_only = bool(OFFICIAL_QUESTION.search(question))
+        historical = bool(HISTORICAL_APPLICABILITY.search(question))
+        information = interface_information(question) if not private else None
+        next_view = None
+        clarification = None
         retrieval_attempted = False
-        if PRIVATE_REQUEST.search(question):
-            answer_text = "本平台仅使用获准公开的课程资料。学生成绩排名、私人对话及未经授权的群聊内容无法查询。"
-            evidence, model_mode, used_ids = [], "insufficient", []
-        elif course_id is None and UNSPECIFIED_COURSE.search(question):
-            answer_text = "暂未确认你所指的课程，请先选择已收录的学校及课程后再提问。"
-            evidence, model_mode, used_ids = [], "insufficient", []
+        score_run = None
+        evidence, used_ids = [], []
+        model_mode = "insufficient"
+        if private:
+            answer_text = "本平台仅使用获准公开的课程资料。请移除联系方式及私人内容后再提问。"
+        elif information:
+            answer_text, next_view = information
+            model_mode = "rule-information" if next_view == "scoring" else "app-information"
+        elif course_id is None and (official_only or historical or UNSPECIFIED_COURSE.search(question)):
+            clarification = "course"
+            answer_text = "请先选择已收录的学校及课程，以便核对适用范围。"
+        elif term is None and (official_only or historical):
+            clarification = "term"
+            answer_text = "请先选择要核对的学期，便于区分不同学期的课程安排和经验。"
         else:
             retrieval_attempted = True
-            evidence = await retrieve_evidence(db, question, course_id=course_id, term=term, official_only=official_only)
+            weights, version = get_score_config(db)
+            score_run = ScoreRun(weights, version, started_at)
+            evidence = await retrieve_evidence(
+                db, question, course_id=course_id, term=term, official_only=official_only and not historical,
+                historical=historical, score_run=score_run,
+            )
+            current_ids = current_qa_source_ids(db, [item["id"] for item in evidence], started_at)
+            evidence = [item for item in evidence if item["id"] in current_ids]
             answer_text, model_mode, used_ids = await answer_from_evidence(question, evidence)
             if official_only and not used_ids:
                 answer_text = "暂未找到能回答此问题的已审核官方资料。请向任课教师核查，或查看适用学期的官方课程公告。"
+        if clarification:
+            return {"answer_id": None, "can_vote": False, "question": body.question, "answer": answer_text,
+                    "sufficiency": "insufficient", "model_mode": model_mode, "citations": [],
+                    "clarification": clarification, "course_id": course_id, "notice": "", "demo_warning": ""}
         if used_ids:
-            current_ids = set(db.scalars(select(SourceRecord.id).where(
-                SourceRecord.id.in_(used_ids), SourceRecord.updated_at <= started_at,
-                *ai_evidence_filters()
-            )))
+            current_ids = current_qa_source_ids(db, used_ids, started_at)
             if current_ids != set(used_ids):
                 answer_text, model_mode, used_ids = await answer_from_evidence(question, [])
                 evidence = []
-        used = [item for item in evidence if item["id"] in used_ids]
-        conflicts = any(item.get("unresolved_conflict") for item in evidence)
+        evidence_by_id = {item["id"]: item for item in evidence}
+        used = [evidence_by_id[source_id] for source_id in dict.fromkeys(used_ids)]
+        primary = [item for item in used if item.get("citation_use") != "supplement"]
+        has_conflict = any(item.get("unresolved_conflict") for item in evidence)
+        conflicts = bool(primary and has_conflict)
+        for item in used:
+            item["stance"] = ("conflicts" if item.get("unresolved_conflict") else
+                              "context" if item["citation_use"] == "supplement" else "supports")
+        origins = {item["independent_origin"] for item in primary if item.get("independent_origin") is not None}
+        if information:
+            sufficiency = "informational"
+        elif not primary:
+            sufficiency = "insufficient"
+        elif conflicts:
+            sufficiency = "conflict"
+        elif len(origins) < 2:
+            sufficiency = "limited"
+            if len(primary) > 1:
+                answer_text += "\n\n样本有限：尚未核实两条可独立佐证的主要资料。"
+        else:
+            sufficiency = "supported"
         stats_term = term if term and re.fullmatch(r"20[0-9]{2}[春夏秋冬]", term) else None
         answer = AnswerRecord(question=question, answer_text=answer_text,
                               user_id=user.id if user else None, course_id=course_id, term=stats_term,
-                              evidence_gap=retrieval_attempted and not used,
-                              sufficiency=("insufficient" if not used else "conflict" if conflicts else "limited" if len(used) == 1 else "supported"),
+                              evidence_gap=retrieval_attempted and not primary, sufficiency=sufficiency,
                               note="; ".join(sorted({item.get("scope_note", "") for item in evidence if item.get("scope_note")})), model_mode=model_mode)
-        db.add(answer); db.flush()
-        for item in used:
-            timeliness = item["timeliness"]
-            score_date = datetime.fromisoformat(timeliness["reference_date"]) if timeliness else None
-            db.add(EvidenceLink(answer_id=answer.id, source_id=item["id"], claim=evidence_excerpt(item),
-                                stance="quoted", relevance_score=item.get("relevance", 0), score_a=item["score_a"],
-                                score_s=item["score_s"], score_t=item["score_t"], score_d=item["score_d"],
-                                credibility_score=item["score"], credibility_grade=item["grade"],
-                                rule_version=item["rule_version"], score_reference_date=score_date,
-                                timeliness=timeliness, quality_breakdown=item.get("quality_breakdown")))
-        db.commit(); db.refresh(answer)
+        if user is not None and used and score_run is not None:
+            answer.score_replay = capture_score_replay(score_run, used, conflicts)
+        try:
+            db.add(answer)
+            db.flush()
+            for item in used:
+                timeliness = item["timeliness"]
+                score_date = datetime.fromisoformat(timeliness["reference_date"]) if timeliness else None
+                db.add(EvidenceLink(
+                    answer_id=answer.id, source_id=item["id"], claim=citation_excerpt(item),
+                    stance=item["stance"],
+                    citation_use=item["citation_use"], scope_note=item.get("scope_note"), relevance_score=item.get("relevance", 0), score_a=item["score_a"], score_s=item["score_s"],
+                    score_t=item["score_t"], score_d=item["score_d"], credibility_score=item["score"],
+                    credibility_grade=item["grade"], rule_version=item["rule_version"], score_reference_date=score_date,
+                    timeliness=timeliness, quality_breakdown=item.get("quality_breakdown"),
+                ))
+            db.commit()
+        except SQLAlchemyError as error:
+            db.rollback()
+            raise HTTPException(503, "回答和引用未保存，请稍后重试。") from error
         citations = []
         for item in used:
-            show_badge = bool(item.get("most_credible")) and not conflicts
-            ranking = item.get("ranking")
-            if conflicts and item.get("most_credible") and ranking is not None:
-                ranking = ranking | {"badge_reason": "answer_conflict"}
             citations.append({"id": item["id"], "source_code": item["source_code"], "title": item["title"], "author": item.get("author"),
                               "source_type": item["source_type"], "url": item.get("url"), "school": item.get("school"),
                               "course_name": item.get("course_name"), "term": item.get("term"),
                               "score": item.get("score"), "grade": item.get("grade"),
-                              "most_credible": show_badge,
-                              "tied_for_first": show_badge and bool(item.get("tied_for_first")), "ranking": ranking,
+                              "rule_version": item["rule_version"], "score_reference_date": item["score_reference_date"],
+                              **citation_rank(item, conflicts),
                               "score_a": item.get("score_a"), "score_s": item.get("score_s"), "score_t": item.get("score_t"), "score_d": item.get("score_d"),
                               "timeliness": item["timeliness"], "agreement": item.get("agreement"),
                               "quality_breakdown": item.get("quality_breakdown"),
-                              "limitations": item.get("limitations", []), "scope_note": item.get("scope_note", ""), "demo_data": item.get("demo_data", False)})
+                              "limitations": item.get("limitations", []), "citation_use": item["citation_use"],
+                              "quote": citation_excerpt(item), "stance": item["stance"], "scope_note": item.get("scope_note", ""), "demo_data": item.get("demo_data", False)})
         return {"answer_id": answer.id, "can_vote": user is not None, "question": body.question, "answer": answer_text, "sufficiency": answer.sufficiency,
-                "model_mode": model_mode, "citations": citations,
+                "model_mode": model_mode, "citations": citations, "next_view": next_view,
+                "evidence_has_conflict": bool(used and has_conflict),
+                "scoring_rule": {"version": score_run.version, "weights": score_run.weights,
+                                 "formula": score_formula(score_run.weights)} if score_run is not None else None,
                 "notice": "可信度分数是证据质量提示，不是事实为真的概率。" + ("存在冲突，需并列核对来源。" if conflicts else ""),
                 "demo_warning": "部分候选为合成演示数据。" if any(item.get("demo_data") for item in citations) else ""}
 
@@ -1396,13 +1446,30 @@ def create_app() -> FastAPI:
         if any(link.source_id not in current_source_ids for link in links):
             return {**summary, "answer": "原回答的资料或引用资格已变更，请重新提问。",
                     "sufficiency": "insufficient", "evidence_unavailable": True, "citations": []}
-        return {**summary, "answer": answer.answer_text, "sufficiency": answer.sufficiency, "evidence_unavailable": False,
-                "citations": [{"source_id": link.source_id, "source_code": link.source.source_code, "title": link.source.title,
-                "claim": link.claim, "stance": link.stance, "relevance_score": link.relevance_score, "credibility_score": link.credibility_score,
-                "credibility_grade": link.credibility_grade, "rule_version": link.rule_version,
-                "score_t": link.score_t, "timeliness": link.timeliness,
-                "score_s": link.score_s, "score_d": link.score_d, "quality_breakdown": link.quality_breakdown,
-                "score_reference_date": _iso(link.score_reference_date)} for link in links]}
+        replays = replay_citations(db, answer.score_replay, links)
+        formulas = {}
+        citations = []
+        for link in links:
+            if link.rule_version not in formulas:
+                try:
+                    weights, _ = get_score_config(db, link.rule_version)
+                    formulas[link.rule_version] = score_formula(weights)
+                except ScoreRuleError:
+                    formulas[link.rule_version] = None
+            fallback_status = "unscored" if link.credibility_score is None else "missing"
+            citations.append({
+                "source_id": link.source_id, "source_code": link.source.source_code, "title": link.source.title,
+                "claim": link.claim, "stance": link.stance, "citation_use": link.citation_use,
+                "scope_note": link.scope_note, "relevance_score": link.relevance_score,
+                "credibility_score": link.credibility_score, "credibility_grade": link.credibility_grade,
+                "rule_version": link.rule_version, "score_formula": formulas[link.rule_version],
+                "score_a": link.score_a, "score_s": link.score_s, "score_t": link.score_t, "score_d": link.score_d,
+                "timeliness": link.timeliness, "quality_breakdown": link.quality_breakdown,
+                "score_reference_date": _iso(link.score_reference_date),
+                **replays.get(link.id, {"replay_status": fallback_status}),
+            })
+        return {**summary, "answer": answer.answer_text, "sufficiency": answer.sufficiency,
+                "evidence_unavailable": False, "citations": citations}
 
     @app.delete("/api/answers/{answer_id}", status_code=204, response_class=Response)
     def delete_answer(answer_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
@@ -1415,7 +1482,7 @@ def create_app() -> FastAPI:
             AnswerRecord.id == answer_id, AnswerRecord.user_id == user.id, AnswerRecord.deleted_at.is_(None),
         ).values(user_id=None, question="", answer_text="", note="", course_id=None, term=None,
                  evidence_gap=None, helpfulness=None, sufficiency="unknown", model_mode="", created_at=now,
-                 deleted_at=now))
+                 score_replay=None, deleted_at=now))
         if erased.rowcount != 1:
             raise HTTPException(status_code=404, detail=unavailable)
         db.execute(delete(EvidenceLink).where(EvidenceLink.answer_id == answer_id))
@@ -1738,30 +1805,67 @@ def create_app() -> FastAPI:
     @app.get("/api/admin/scoring-config")
     def read_score_config(version: str | None = None, db: Session = Depends(get_db), user: User = Depends(require_roles("admin"))):
         weights, rule_version = get_score_config(db, version)
-        return {"weights": weights, "version": rule_version, "formula": "C = A×wA + S×wS + T×wT + D×wD"}
+        result = {"weights": weights, "version": rule_version, "formula": score_formula(weights)}
+        if version is None:
+            keys = db.scalars(select(SystemSetting.key).where(SystemSetting.key.startswith(ARCHIVE_SCORE_PREFIX, autoescape=True)))
+            archived = {key.removeprefix(ARCHIVE_SCORE_PREFIX) for key in keys}
+            archived.add(DEFAULT_RULE_VERSION)
+            result["archived_versions"] = sorted(
+                (item for item in archived if item != rule_version and re.fullmatch(RULE_VERSION_PATTERN, item)),
+                key=lambda item: int(item[1:-2]), reverse=True,
+            )
+        return result
 
     @app.put("/api/admin/scoring-config")
     def update_score_config(body: ScoreConfigUpdate, db: Session = Depends(get_db), user: User = Depends(require_roles("admin"))):
         weights = {"A": body.A, "S": body.S, "T": body.T, "D": body.D}
-        if abs(sum(weights.values()) - 1.0) > 0.0001:
-            raise HTTPException(status_code=422, detail="A/S/T/D权重之和必须为1.0")
-        setting = db.scalar(select(SystemSetting).where(SystemSetting.key == "score_weights"))
-        old = setting.value if setting else DEFAULT_WEIGHTS
-        version_num = 2
-        if setting:
-            old_version = setting.version or "V1.0"
-            archive_key = f"score_weights_{old_version}"
-            if not db.scalar(select(SystemSetting).where(SystemSetting.key == archive_key)):
-                db.add(SystemSetting(key=archive_key, value=dict(old), version=old_version, updated_by=user.id))
-            match = re.match(r"V(\d+)", old_version)
-            version_num = (int(match.group(1)) + 1) if match else 2
-            setting.value = weights; setting.version = f"V{version_num}.0"; setting.updated_by = user.id; setting.updated_at = utcnow()
+        if not body.confirmed:
+            raise HTTPException(422, "请确认启用新的评分规则。")
+        if not valid_score_weights(weights):
+            raise HTTPException(422, "A/S/T/D 权重需为 0 到 1 的有限数值，合计需为 1.0（容差 0.0001）。")
+
+        stale = "评分规则已由其他请求更新，请重新加载当前版本后确认。"
+        current = db.scalar(select(SystemSetting).where(SystemSetting.key == ACTIVE_SCORE_KEY))
+        old_weights, old_version = get_score_config(db)
+        if old_version != body.expected_version:
+            raise HTTPException(409, stale)
+        next_version = f"V{int(old_version[1:-2]) + 1}.0"
+        now = utcnow()
+        if current is None:
+            db.add(SystemSetting(key=ACTIVE_SCORE_KEY, value=weights, version=next_version,
+                                 updated_by=user.id, updated_at=now))
+            try:
+                db.flush()
+            except IntegrityError as error:
+                db.rollback()
+                raise HTTPException(409, stale) from error
         else:
-            setting = SystemSetting(key="score_weights", value=weights, version="V2.0", updated_by=user.id)
-            db.add(setting)
-        _record_operation(db, user.id, "scoring_config.update", "system_setting", "score_weights", details={"old_weights": old, "new_weights": weights, "new_version": setting.version})
+            changed = db.execute(update(SystemSetting).where(
+                SystemSetting.key == ACTIVE_SCORE_KEY, SystemSetting.version == old_version,
+            ).values(value=weights, version=next_version, updated_by=user.id, updated_at=now)
+              .execution_options(synchronize_session=False))
+            if changed.rowcount != 1:
+                raise HTTPException(409, stale)
+
+        archive_key = f"{ARCHIVE_SCORE_PREFIX}{old_version}"
+        next_archive_key = f"{ARCHIVE_SCORE_PREFIX}{next_version}"
+        existing = {row.key: row for row in db.scalars(select(SystemSetting).where(
+            SystemSetting.key.in_([archive_key, next_archive_key]),
+        ))}
+        archive = existing.get(archive_key)
+        if next_archive_key in existing or (archive and (
+            archive.version != old_version or not valid_score_weights(archive.value) or archive.value != old_weights
+        )):
+            raise ScoreRuleError(503, "评分规则归档存在冲突，请联系管理员。")
+        if archive is None:
+            db.add(SystemSetting(key=archive_key, value=old_weights, version=old_version,
+                                 updated_by=current.updated_by if current else None,
+                                 updated_at=current.updated_at if current else now))
+        _record_operation(db, user.id, "scoring_config.update", "system_setting", ACTIVE_SCORE_KEY,
+                          details={"old_weights": old_weights, "old_version": old_version,
+                                   "new_weights": weights, "new_version": next_version})
         db.commit()
-        return {"weights": weights, "version": setting.version, "message": "评分规则已更新；相同证据在同一规则版本下可复算。请在验收报告中记录规则版本。"}
+        return {"weights": weights, "version": next_version, "formula": score_formula(weights), "message": "评分规则已更新。"}
 
     @app.get("/api/admin/logs")
     def list_operation_logs(

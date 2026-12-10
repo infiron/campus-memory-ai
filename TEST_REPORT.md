@@ -1,5 +1,37 @@
 # 本地验证记录
 
+## V1.2 Phase 2 extraction and evidence-based Q&A
+
+Verified on 2026-12-11 on an isolated export of the working tree with synthetic Windows SQLite data and the external providers disabled.
+
+| Check | Result |
+|---|---|
+| Full backend regression | **185 passed in 49.89 seconds**, including 17 new Phase 2 cases. One existing Starlette/AnyIO deprecation warning. |
+| Extraction and model boundaries | Tested four-field validation, complete original sentences, invented/malformed values, timeout, simulated high embedding similarity for an irrelevant source, revoked sources before embedding, revocation between embedding and generation, malformed embedding replies, and authorized citation excerpt persistence. Existing draft recovery, answer-write rollback and permission tests passed. |
+| Scope, sufficiency and history | Tested course and semester mismatches, asking for a missing term without saving an answer, private questions, public rule guidance, supplemental M4 at 57.0, citation role/excerpt persistence, and continued score replay. |
+| Chrome desktop and 390 px emulation | Verified clarification focus and retained input, separate supplemental evidence, recovered historical citation role and replay, score-rule guidance and navigation, editable extraction fallback and preserved original. Mobile supplemental result had no page overflow. Also reran the prior replay and D-05 browser flows after Phase 2 backend integration. |
+| Thirty offline cases | **24 automatic matches, 0 differences, 6 designated for human judgment.** ANS-02 verifies synthetic M2 only in its isolated fixture, with M1/M2 as the only citations. EDGE-02 shows M4 as supplemental and current applicability as unconfirmed. EDGE-05 checks the rule explanation and independently verifies M1 at 75.5 without the top badge. |
+| Static checks | `git diff --check` and both changed JavaScript files passed `node --check`. |
+
+The offline checks cover cited IDs, known boundaries and expected behavior in the synthetic cases. An approved live provider, independent human citation-support judgments, provider-specific relevance calibration and complete device acceptance remain open.
+
+## V1.2 Phase 1B historical score and ranking replay
+
+Verified on 2026-12-11 against an isolated export of `rey` at `00f645a` with the replay changes applied, synthetic SQLite data, and AI provider configuration disabled.
+
+| Check | Result |
+|---|---|
+| Full backend regression | **168 passed in 49.46 seconds**. One existing Starlette/AnyIO deprecation warning. Seven new replay cases cover AT-36/37, D-05, schema compatibility, and transaction failures. |
+| Rules and rollout | Validated finite numeric inputs, exact tolerance bounds, explicit admin confirmation, unknown and corrupt versions, role denial, immutable archives, and successful concurrent-save arbitration and audit rollback on SQLite. |
+| Replay and data lifecycle | Replayed a historical top tie after changing the weights and invalidating an uncited peer. Verified one rule during an in-flight weight change, answer-level conflict suppression, legacy and corrupt snapshots, current eligibility masking, confirmed deletion, repeatable startup migration, and rollback when a citation write fails. |
+| Reference examples | M1 87.5, M2 81.0, M3 unscored, M4 57.0. M1 alone 75.5 without the top badge. |
+| Chrome desktop | Verified canceling and confirming activation, archive lookup, stale edit and reload, synchronized live rule display, replayed tie and badge, D-05 masking and permanent deletion. |
+| Chrome at 390 px | Owner history showed the original replayed scores without page-level horizontal overflow. |
+| Offline 30-case evaluation | 21 automatic matches, 3 existing differences (ANS-02, EDGE-02, EDGE-05), and 6 designated for human judgment. Live-model acceptance remains open. |
+| Static checks | `git diff --check` and `node --check` for `app.js` and `answer_history.js` passed. |
+
+Older answers retain stored values and can lack sufficient data to replay. Full AT-01–AT-52, physical mobile and cloud database acceptance remain open.
+
 ## V1.2 Phase 1B credibility ranking and ties
 
 Verified on 2026-12-11 on an isolated Windows checkout snapshot with synthetic SQLite data and model configuration disabled.

@@ -116,13 +116,16 @@ def ensure_schema_compatibility() -> None:
     if "evidence_links" in tables:
         evidence_columns = {column["name"] for column in inspect(engine).get_columns("evidence_links")}
         with engine.begin() as connection:
-            for column in ("timeliness", "quality_breakdown"):
+            optional = {"timeliness": "JSON", "quality_breakdown": "JSON",
+                        "citation_use": "VARCHAR(20)", "scope_note": "TEXT"}
+            for column, definition in optional.items():
                 if column not in evidence_columns:
-                    connection.execute(text(f"ALTER TABLE evidence_links ADD COLUMN {column} JSON"))
+                    connection.execute(text(f"ALTER TABLE evidence_links ADD COLUMN {column} {definition}"))
     if "answer_records" in tables:
         answer_columns = {column["name"] for column in inspect(engine).get_columns("answer_records")}
         optional = {"course_id": "INTEGER REFERENCES courses(id)", "term": "VARCHAR(80)",
-                    "evidence_gap": "BOOLEAN", "helpfulness": "VARCHAR(20)", "deleted_at": "TIMESTAMP"}
+                    "evidence_gap": "BOOLEAN", "helpfulness": "VARCHAR(20)", "deleted_at": "TIMESTAMP",
+                    "score_replay": "JSON"}
         with engine.begin() as connection:
             for column, definition in optional.items():
                 if column not in answer_columns:
