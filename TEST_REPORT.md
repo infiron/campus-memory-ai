@@ -1,5 +1,20 @@
 # 本地验证记录
 
+## V1.2 Phase 1B credibility ranking and ties
+
+Verified on 2026-12-11 on an isolated Windows checkout snapshot with synthetic SQLite data and model configuration disabled.
+
+| Check | Result |
+|---|---|
+| Complete backend regression | **161 passed in 47.17 s**, including four new ranking tests in `backend/tests/test_credibility_ranking.py`. One existing Starlette/AnyIO deprecation warning. |
+| Ranking coverage | Verified independent count, calendar date and S tie-breaks, complete same-day ties, separate term groups, checked and unchecked locators, unknown effective dates, a blocked leader, the 60-point boundary, insufficient groups, unresolved conflict and changes in source eligibility. Existing tie tests now verify their synthetic links before checking the same tie assertions. |
+| Desktop Chrome | Verified scope group headers, same-day tie badges in the score table, source detail and Q&A, and refreshed rankings after marking one source link invalid. |
+| Chrome at 390 px | The scoring view rendered without page-level horizontal overflow in mobile emulation. |
+| Reference scores | M1 87.5, M2 81.0, M3 unscored and M4 57.0. M1 alone scored 75.5 without a top badge. |
+| Offline 30-case AI evaluation | 21 automatic matches, 3 existing differences (ANS-02, EDGE-02, EDGE-05) and 6 designated human checks. Modes, outcomes and recorded differences matched the previous group across all 30 cases. |
+
+Historical replay, unknown rule version validation and live-model acceptance remain open.
+
 ## V1.2 Phase 1B traceability and content completeness
 
 Verified on 2026-12-10 on an isolated Windows checkout snapshot with synthetic SQLite data and the model configuration disabled.

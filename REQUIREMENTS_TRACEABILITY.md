@@ -39,6 +39,18 @@ Existing non-demo records require a reviewer decision to corroborate another rec
 | FR-09-04/05/06/12 and §5 | The live score and explanations use reviewed attribution, verified external locators, stable internal account records, known course/time, separately reviewed scenario/detail, source type and current permission. Verified by synthetic S/D arithmetic and locator tests and the M1–M4 reference probes. |
 | FR-09-08 and NFR-11 | New Q&A citations retain the public-safe S/D point breakdown. Existing records retain their stored numeric scores, and older records can lack the new breakdown. Regression coverage includes earlier values after reassessment. Full historical replay and complete rank/tie acceptance remain open. |
 
+## Phase 1B credibility ranking and ties
+
+**Confirmed decisions on 11 December 2026 (1A and 2A).** An external top reference needs a verified original link, a known effective date, a recognized source type, current content permission and approved claim scope and origin. Attribution review affects S. If all sources at the highest position fail the badge check, the group withholds the badge and explains the missing evidence. Exact top ties can earn one badge per qualifying independent origin.
+
+| V1.2 requirement | Implementation | Evidence and remaining scope |
+|---|---|---|
+| FR-09-02/04/05/06 and §5, AT-08/13/31/32 | Sources compare within the same school, course, claim and applicable time scope. Ranking compares displayed total, independently reviewed origin count, effective calendar date and S in descending order. Identical keys share a position. The score table displays groups and their ranks. | Backend and Chrome verified same-day ties, term isolation, ordered tie-breaks and source invalidation. The synthetic M1–M4 reference scores and single-source result were reproduced. |
+| FR-09-07/12, FR-08 and §5, AT-13/31/32 | The shared scorer restricts badges to qualifying sources at the highest position. A group needs at least two verified independent origins and a qualifying score of at least 60. Unresolved conflicts suppress the badge. Groups with all scores below 60 show an insufficient-evidence message. Live scoring, search, detail and Q&A expose the rank and badge reason. Q&A also retains its answer-level conflict safeguard. | Backend tests cover the 60-point boundary, incomplete leaders, independent ties and conflicts. Desktop Chrome verified tied badges in scoring, detail and Q&A, and refreshed the score table after marking a synthetic source invalid. Full acceptance for the broader Q&A and conflict scenarios remains open. |
+| FR-09-08/12, NFR-11, AT-37 | Live rank derives from current source data. Existing history continues to use saved score snapshots. | Full historical score and ranking replay and rejection of unrecognized rule versions remain open. |
+
+See [TEST_REPORT.md](TEST_REPORT.md) for the regression, Chrome and offline evaluation results.
+
 ## P0 功能需求
 
 | 需求 | 当前实现 | 验收/限制 |
@@ -51,7 +63,7 @@ Existing non-demo records require a reviewer decision to corroborate another rec
 | FR-06 引用式 AI 问答 | 只检索有效权限来源；答案与 EvidenceLink 绑定；空证据返回不足提示 | 使用模型时仍须运行引用匹配评估，不能仅靠提示词判定通过 |
 | FR-07 已有回答登记 | 来源标题、作者、URL、课程、时间、许可、正文、转载关系 | 新授予外部来源摘要或全文权限时须登记许可依据，含更换获准内容或重新启用。审核员与管理员可查看核验记录。AT-29、30 覆盖历史兼容、撤销和数据访问。 |
 | FR-08 不足与冲突提示 | 无证据提示、单样本限制、人工冲突标记、过期/范围提示；跨校资料不作为本校课程事实证据（§6.2 已实现代码级强制隔离） | 冲突识别依赖来源登记/审核员标记，自动语义冲突识别不是当前保证 |
-| FR-09 评分表与排序 | A/S/T/D公式、分项依据、规则版本与 M1–M4样例；已核查独立出处按学校、课程、主张和适用范围计数 | AT-08 样例已复算，AT-13/31/32 的独立来源和适用范围切片已验证；已完成 S/D 核查及分项说明，完整排序及历史复算仍待完成 |
+| FR-09 评分表与排序 | A/S/T/D公式、分项依据、规则版本与 M1–M4样例；已核查独立出处按学校、课程、主张和适用范围计数 | AT-08 样例已复算，AT-13/31/32 的独立来源和适用范围切片已验证；已验证 S/D 核查、分项说明、同组排序及并列最可信参考；历史复算及未知版本校验仍待完成 |
 | FR-10 身份与角色权限 | 后端校验 reader/contributor/reviewer/admin；可管理角色；签名令牌 | FR-10-05～07、AT-39：超级管理员继承管理员权限，并管理其他账号的管理员角色；网页保留超级管理员角色，角色变更记录前后值。两类管理员均可启停非管理员账号，普通管理员的账号状态仅由超级管理员管理。停用会使旧会话失效，重新启用后需登录。FR-10-08 / D-01：管理员按权限开通账号，用户通过 24 小时内一次性链接设置密码；重发使旧链接失效。已开通账号可按权限生成一次性密码重置链接，用户保存新密码后旧会话失效。生产需强密钥与 HTTPS。 |
 | FR-12 基础去重与下架同步 | 手动确认转载归并；权限/下架变化后当前查询过滤立即生效 | AT-09、AT-11 需覆盖所有缓存/索引部署；当前原型无独立向量缓存 |
 | 跨校资料隔离（V1.0 §6.2） | 选定课程时 `search_sources`/`retrieve_evidence`/`/api/credibility` 三入口按 `source.school == course.school` 过滤；来源 school 为空排除；课程 school 为空保守放行；scoring 分组键已含 school，外校不增加本校独立佐证数；M2（外部作者、school=本校）保持 81.0 | 3 个回归测试（跨校排除、同校可用、空学校排除）在本机 Windows PowerShell `pytest -q` 中通过（25 passed in 6.35s）；CodeArts 沙箱因 loopback 网络限制无法运行 TestClient，属环境限制非代码缺陷 |

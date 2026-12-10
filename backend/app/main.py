@@ -1250,8 +1250,8 @@ def create_app() -> FastAPI:
         # 跨校资料不能作为本校课程事实证据：来源学校必须与所选课程学校一致。
         if course_id and course_school:
             rows = [item for item in rows if bool(item.school) and item.school == course_school]
-        scored = score_sources(db, rows)
         weights, version = get_score_config(db)
+        scored = score_sources(rows, weights, version)
         formula = "C = " + " + ".join(f"{weights[key]:.12g} × {key}" for key in DEFAULT_WEIGHTS)
         return {"results": scored, "weights": weights, "rule_version": version, "formula": formula,
                 "note": "分数用于提示证据质量，不是事实为真的概率。转载不计为独立来源；‘最可信参考’是当前候选内的相对排序。"}
@@ -1331,11 +1331,16 @@ def create_app() -> FastAPI:
         db.commit(); db.refresh(answer)
         citations = []
         for item in used:
+            show_badge = bool(item.get("most_credible")) and not conflicts
+            ranking = item.get("ranking")
+            if conflicts and item.get("most_credible") and ranking is not None:
+                ranking = ranking | {"badge_reason": "answer_conflict"}
             citations.append({"id": item["id"], "source_code": item["source_code"], "title": item["title"], "author": item.get("author"),
                               "source_type": item["source_type"], "url": item.get("url"), "school": item.get("school"),
                               "course_name": item.get("course_name"), "term": item.get("term"),
                               "score": item.get("score"), "grade": item.get("grade"),
-                              "most_credible": bool(item.get("most_credible")) and not conflicts,
+                              "most_credible": show_badge,
+                              "tied_for_first": show_badge and bool(item.get("tied_for_first")), "ranking": ranking,
                               "score_a": item.get("score_a"), "score_s": item.get("score_s"), "score_t": item.get("score_t"), "score_d": item.get("score_d"),
                               "timeliness": item["timeliness"], "agreement": item.get("agreement"),
                               "quality_breakdown": item.get("quality_breakdown"),

@@ -70,6 +70,8 @@ def test_independent_origins_and_identical_copies_drive_agreement(client, tokens
         assert detail(client, item)["score_a"] == 50
         assert not detail(client, item)["most_credible"]
     b = create_source(client, admin, course, "independent-b", assessment(), claim_group=claim)
+    for item in (a, duplicate_url, identical_text, b):
+        change_link(client, admin, item, "verified")
     assert detail(client, a)["score_a"] == 80
     assert detail(client, b)["agreement"]["verified_origins"] == 2
     assert detail(client, a)["agreement"]["merged_origin"] is True

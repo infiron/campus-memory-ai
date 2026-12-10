@@ -69,6 +69,8 @@ def source_dict(db: Session, source: SourceRecord, include_content: bool = True)
         "score_t": score.get("score_t"),
         "score_d": score.get("score_d"),
         "most_credible": score.get("most_credible", False),
+        "tied_for_first": score.get("tied_for_first", False),
+        "ranking": score.get("ranking"),
         "independent_candidates": score.get("independent_candidates", 0),
         "limitations": score.get("limitations", []),
         "rule_version": score.get("rule_version", version),

@@ -1,13 +1,13 @@
 # 实现状态与交付边界
 
 基线：`校园集体记忆 AI 传承助手——项目需求规格说明书 V1.2`（2026-12-07）
-更新时间：2026-12-10
+更新时间：2026-12-11
 
 ## V1.2 progress
 
 Phase 1A implements reviewed exact occurrence dates, a T=30 unknown-date policy for internal experiences, and an explanation shared by live scoring, search detail and answer citations. Revisions follow the existing re-review flow. Live scores for older published experiences without a reviewed occurrence date can decrease, while saved answer scores retain their recorded values. Migration runs at startup without filling unknown dates from submission timestamps. The other credibility scoring inputs and rule replay remain open.
 
-The first Phase 1B group adds reviewer-confirmed claim scope and independent-source review. Matching locators, repeated contributors and exact excerpt copies collapse to a single origin. Clearly scoped legacy records remain eligible for a single-source score until reviewed. The next Phase 1B group added private item-level S/D review, verified-link locator points and public-safe breakdowns for new answer snapshots. Complete ranking and historical replay remain open.
+The first Phase 1B group adds reviewer-confirmed claim scope and independent-source review. Matching locators, repeated contributors and exact excerpt copies collapse to a single origin. Clearly scoped legacy records remain eligible for a single-source score until reviewed. The next Phase 1B group added private item-level S/D review, verified-link locator points and public-safe breakdowns for new answer snapshots. The credibility ranking group adds scoped comparisons, calendar-day ties and a verified evidence gate for the top badge. Local backend and Chrome verification passed. Historical replay and unknown rule version validation remain open.
 
 The checkout also contains course application and catalog management, persistent maintenance reviews, private answer history, and answer voting and knowledge-gap counts. Their remaining gaps are recorded in [REQUIREMENTS_TRACEABILITY.md](REQUIREMENTS_TRACEABILITY.md).
 
@@ -44,7 +44,7 @@ Current verification is in [TEST_REPORT.md](TEST_REPORT.md). The original protot
 4. 真实外部来源需团队逐条核验作者、权限、出处和链接；目前所有种子内容是合成演示数据，`example.org` 是占位链接。
 5. 性能目标（非AI查询95%在3秒内）尚未压测。
 6. 团队尚未决定最终项目代码许可证；发布前需补齐许可证选择与第三方依赖声明。
-7. 仅 M1 时 75.5 且不标注“最可信参考”已有初始审计的隔离复算证据，仍需持续覆盖独立来源变化及完整排序规则。
+7. 本轮已验证同组排序、并列及来源失效后的刷新；仅 M1 时为 75.5 分且不标注“最可信参考”。历史评分及排序复算、未知规则版本校验仍待完成。
 8. 方案PPT建议的前端技术栈是 Vue 3 + Vite；当前首个可运行原型用静态 HTML/CSS/JavaScript 降低启动门槛，后端为 FastAPI。需求文档未强制前端框架，但若团队决定严格遵循 PPT 的技术栈，需要将前端迁移 Vue 并再次验收。
 
 ## 安全提醒

@@ -1,7 +1,9 @@
 from datetime import datetime, timezone
-from sqlalchemy import func, or_, select
+from collections import Counter, defaultdict
+
+from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload
-from ..models import SourceRecord, SystemSetting
+from ..models import Experience, SourceRecord, SystemSetting
 from .claim_review import independent_groups, reviewed_official_fact, score_eligibility_reason, source_scope
 from .quality_review import completeness_components, traceability_components
 from .source_policy import public_source_filters
@@ -79,59 +81,43 @@ def _quality_components(source: SourceRecord) -> dict:
     }
 
 
-def score_source(db: Session, source: SourceRecord, weights: dict | None = None, rule_version: str = DEFAULT_RULE_VERSION, now: datetime | None = None) -> dict:
-    weights = weights or DEFAULT_WEIGHTS
-    ineligible_reason = score_eligibility_reason(source)
-    if ineligible_reason is not None:
-        return {
-            "source_id": source.id, "source_code": source.source_code, "title": source.title,
-            "score_a": None, "score_s": None, "score_t": None, "score_d": None,
-            "score": None, "grade": "不计分", "most_credible": False,
-            "independent_candidates": 0, "limitations": [ineligible_reason], "rule_version": rule_version,
-        }
+def _unscored(source: SourceRecord, reason: str, rule_version: str) -> dict:
+    return {
+        "source_id": source.id, "source_code": source.source_code, "title": source.title,
+        "score_a": None, "score_s": None, "score_t": None, "score_d": None,
+        "score": None, "grade": "不计分", "most_credible": False, "tied_for_first": False,
+        "independent_candidates": 0, "limitations": [reason], "rule_version": rule_version,
+    }
 
-    now = now or source.score_reference_date or datetime.now(timezone.utc).replace(tzinfo=None)
-    if now.tzinfo is not None:
-        now = now.astimezone(timezone.utc).replace(tzinfo=None)
-    scope = source_scope(source)
-    assert scope is not None
-    group = []
-    if source.course_id is not None:
-        group_stmt = select(SourceRecord).where(
-            SourceRecord.school == source.school,
-            SourceRecord.course_id == source.course_id,
-            or_(SourceRecord.claim_review["key"].as_string() == scope[0],
-                func.lower(SourceRecord.claim_group) == scope[0],
-                SourceRecord.claim_group == source.claim_group),
-            *public_source_filters(include_link_only=False),
-        ).options(joinedload(SourceRecord.experience), joinedload(SourceRecord.course))
-        group = [row for row in db.scalars(group_stmt)
-                 if source_scope(row) == scope and score_eligibility_reason(row) is None]
 
-    ranked_origins = independent_groups([row for row in group
-                                         if (row.claim_review or {}).get("origin") == "independent"])
-    assessed_origin = (source.claim_review or {}).get("origin", "unverified")
-    own_origin = ranked_origins.get(source.id)
-    n = len(set(ranked_origins.values())) if own_origin is not None else 0
-    merged_origin = own_origin is not None and sum(key == own_origin for key in ranked_origins.values()) > 1
-    group_conflict = source.unresolved_conflict or any(item.unresolved_conflict for item in group)
-    agreement = 100.0 if n >= 3 else 80.0 if n == 2 else 50.0
+def _group_key(source: SourceRecord) -> tuple:
+    if source.course_id is None:
+        return ("source", source.id)
+    return ("claim", source.school, source.course_id, *source_scope(source))
+
+
+def _score_row(
+    source: SourceRecord, weights: dict, rule_version: str, now: datetime,
+    independent_count: int, merged_origin: bool, group_conflict: bool,
+) -> dict:
     official_fact = reviewed_official_fact(source)
+    agreement = 100.0 if independent_count >= 3 else 80.0 if independent_count == 2 else 50.0
     a = 20.0 if group_conflict else 80.0 if official_fact else agreement
     quality = _quality_components(source)
     s = sum(item["points"] for item in quality["traceability"].values())
-    t, timeliness = _timeliness(source, now)
+    t, timeliness = _timeliness(source, source.score_reference_date or now)
     d = sum(item["points"] for item in quality["completeness"].values())
     total = round(weights["A"] * a + weights["S"] * s + weights["T"] * t + weights["D"] * d, 1)
 
-    limitations: list[str] = []
+    assessed_origin = (source.claim_review or {}).get("origin", "unverified")
+    limitations = []
     if assessed_origin == "unverified":
         limitations.append("独立性未核实，仅计单条来源，不为其他来源增加佐证")
     elif assessed_origin == "shared":
         limitations.append("已标为同源，不为其他来源增加独立佐证")
     if merged_origin:
         limitations.append("与相同出处或内容的资料合并计为一个来源")
-    if n <= 1:
+    if independent_count <= 1:
         limitations.append("独立来源单一，样本有限")
     if not quality["completeness"]["time"]["points"]:
         limitations.append("未注明经历学期或适用时间")
@@ -139,64 +125,147 @@ def score_source(db: Session, source: SourceRecord, weights: dict | None = None,
         limitations.append("作者或机构缺少可核验信息")
     if source.unresolved_conflict:
         limitations.append("存在未解决的实质性冲突")
-    if total >= 80 and (n >= 2 or official_fact) and not group_conflict:
+    if group_conflict:
+        limitations.append("同一范围存在未解决冲突，取消最可信标签")
+    if independent_count < 2:
+        limitations.append("至少需要两个独立候选才能标注最可信参考")
+
+    if total >= 80 and (independent_count >= 2 or official_fact) and not group_conflict:
         grade = "较高"
     elif total >= 60:
         grade = "中等"
     else:
         grade = "较低"
-    # A single subjective student experience cannot be rated above medium, regardless of total.
-    if source.source_type == "student_experience" and n <= 1 and not official_fact and grade == "较高":
-        grade = "中等"
 
-    top_candidates = {}
-    if n >= 2 and not group_conflict:
-        for item in group:
-            if item.id not in ranked_origins:
-                continue
-            item_quality = quality if item.id == source.id else _quality_components(item)
-            item_s = sum(part["points"] for part in item_quality["traceability"].values())
-            item_t, _ = _timeliness(item, item.score_reference_date or now)
-            item_d = sum(part["points"] for part in item_quality["completeness"].values())
-            item_a = 80.0 if reviewed_official_fact(item) else agreement
-            item_total = round(weights["A"] * item_a + weights["S"] * item_s
-                               + weights["T"] * item_t + weights["D"] * item_d, 1)
-            rank = (item_total, source_date_basis(item)[0] or datetime.min, item_s)
-            origin = ranked_origins[item.id]
-            candidate = (rank, -item.id)
-            if candidate > top_candidates.get(origin, ((-1, datetime.min, -1), 0)):
-                top_candidates[origin] = candidate
-    top_rank = max((rank for rank, _ in top_candidates.values()), default=None)
-    most_credible = bool(top_rank and top_rank[0] >= 60 and timeliness["date"]
-                         and top_candidates.get(own_origin) == (top_rank, -source.id))
-    tied_for_first = most_credible and sum(rank == top_rank for rank, _ in top_candidates.values()) > 1
-    independent_candidates = n
-    if group_conflict:
-        limitations.append("同一范围存在未解决冲突，取消最可信标签")
-    if independent_candidates < 2:
-        limitations.append("至少需要两个独立候选才能标注最可信参考")
+    _, scope, term = source_scope(source)
     return {
         "source_id": source.id, "source_code": source.source_code, "title": source.title,
-        "school": source.school, "course_name": source.course_name, "term": source.term, "claim_group": source.claim_group, "source_type": source.source_type,
+        "school": source.school, "course_name": source.course_name, "term": source.term,
+        "claim_group": source.claim_group, "source_type": source.source_type,
         "permission": source.permission, "status": source.status, "duplicate_of_id": source.duplicate_of_id,
-        "score_a": a, "score_s": s, "score_t": t, "score_d": d,
-        "score": total, "grade": grade, "most_credible": most_credible, "tied_for_first": tied_for_first,
-        "independent_candidates": independent_candidates, "limitations": limitations,
+        "score_a": a, "score_s": s, "score_t": t, "score_d": d, "score": total, "grade": grade,
+        "independent_candidates": independent_count, "limitations": limitations,
         "agreement": {
-            "claim": source.claim_group, "scope": scope[1], "term": source.term if scope[2] else None,
-            "verified_origins": n, "origin_status": assessed_origin, "merged_origin": merged_origin,
+            "claim": source.claim_group, "scope": scope, "term": source.term if term else None,
+            "verified_origins": independent_count, "origin_status": assessed_origin, "merged_origin": merged_origin,
             "unresolved_conflict": bool(group_conflict), "official_fact": official_fact,
         },
         "rule_version": rule_version, "score_reference_date": timeliness["reference_date"], "timeliness": timeliness,
-        "quality_breakdown": quality,
-        "content_excerpt": source.content_excerpt, "url": source.url,
+        "quality_breakdown": quality, "content_excerpt": source.content_excerpt, "url": source.url,
         "demo_data": source.demo_data,
     }
 
 
-def score_sources(db: Session, sources: list[SourceRecord]) -> list[dict]:
-    weights, version = get_score_config(db)
-    scored = [score_source(db, source, weights, version) for source in sources]
-    # Sort by score while leaving unscored reposts after scored records.
-    scored.sort(key=lambda item: (item["score"] is None, -(item["score"] or 0), item.get("source_code") or ""))
-    return scored
+def _rank_key(row: dict) -> tuple:
+    return row["score"], row["independent_candidates"], row["timeliness"]["date"] or "", row["score_s"]
+
+
+def _badge_blocker(row: dict, origins: dict[int, int]) -> str | None:
+    traceability = row["quality_breakdown"]["traceability"]
+    if row["source_id"] not in origins:
+        return "origin_unverified"
+    if not traceability["locator"]["points"]:
+        return "locator_unverified"
+    if not row["timeliness"]["date"]:
+        return "date_missing"
+    if not traceability["source_type"]["points"]:
+        return "source_type_unknown"
+    return None
+
+
+def _score_group(sources: list[SourceRecord], weights: dict, rule_version: str, now: datetime) -> list[dict]:
+    origins = independent_groups([source for source in sources if
+                                  (source.claim_review or {}).get("origin") == "independent"])
+    origin_sizes = Counter(origins.values())
+    conflict = any(source.unresolved_conflict for source in sources)
+    rows = []
+    for source in sources:
+        origin = origins.get(source.id)
+        rows.append(_score_row(source, weights, rule_version, now, len(origin_sizes) if origin is not None else 0,
+                               origin_sizes[origin] > 1, conflict))
+
+    # The record ID orders exact ties without breaking their shared position.
+    rows.sort(key=lambda row: row["source_id"])
+    rows.sort(key=_rank_key, reverse=True)
+    lead_key = _rank_key(rows[0])
+    insufficient = lead_key[0] < 60
+    group_blocker = None
+    if conflict:
+        group_blocker = "conflict"
+    elif insufficient:
+        group_blocker = "insufficient_score"
+    elif len(origin_sizes) < 2:
+        group_blocker = "too_few_origins"
+
+    badge_by_origin = {}
+    if group_blocker is None:
+        for row in rows:
+            if _rank_key(row) != lead_key:
+                break
+            source_id = row["source_id"]
+            if _badge_blocker(row, origins) is None:
+                badge_by_origin.setdefault(origins[source_id], source_id)
+
+    winners = set(badge_by_origin.values())
+    counts = Counter(_rank_key(row) for row in rows)
+    group_key = _group_key(sources[0])
+    previous_key = None
+    for index, row in enumerate(rows, start=1):
+        key = _rank_key(row)
+        if key != previous_key:
+            position = index
+            previous_key = key
+        awarded = row["source_id"] in winners
+        reason = group_blocker
+        if reason is None and not awarded:
+            if position == 1:
+                reason = _badge_blocker(row, origins) or "origin_already_represented"
+            elif not winners:
+                reason = "leader_missing_evidence"
+        row.update(most_credible=awarded, tied_for_first=awarded and len(winners) > 1, ranking={
+            "group": group_key, "position": position, "tied": counts[key] > 1,
+            "badge_reason": reason, "insufficient": insufficient,
+        })
+    return rows
+
+
+def score_source(
+    db: Session, source: SourceRecord, weights: dict | None = None,
+    rule_version: str = DEFAULT_RULE_VERSION, now: datetime | None = None,
+) -> dict:
+    reason = score_eligibility_reason(source)
+    if reason is not None:
+        return _unscored(source, reason, rule_version)
+    if now is None:
+        now = datetime.now(timezone.utc)
+    if now.tzinfo is not None:
+        now = now.astimezone(timezone.utc).replace(tzinfo=None)
+    sources = [source]
+    if source.course_id is not None:
+        scope = source_scope(source)
+        statement = select(SourceRecord).where(
+            SourceRecord.school == source.school, SourceRecord.course_id == source.course_id,
+            SourceRecord.id != source.id, *public_source_filters(include_link_only=False),
+        ).options(joinedload(SourceRecord.experience).joinedload(Experience.submitter))
+        sources.extend(row for row in db.scalars(statement)
+                       if source_scope(row) == scope and score_eligibility_reason(row) is None)
+
+    rows = _score_group(sources, weights or DEFAULT_WEIGHTS, rule_version, now)
+    return next(row for row in rows if row["source_id"] == source.id)
+
+
+def score_sources(sources: list[SourceRecord], weights: dict, rule_version: str) -> list[dict]:
+    groups = defaultdict(list)
+    unscored = []
+    for source in sources:
+        reason = score_eligibility_reason(source)
+        if reason is None:
+            groups[_group_key(source)].append(source)
+        else:
+            unscored.append(_unscored(source, reason, rule_version))
+
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    result = []
+    for key in sorted(groups):
+        result.extend(_score_group(groups[key], weights, rule_version, now))
+    return result + sorted(unscored, key=lambda row: row["source_code"] or "")

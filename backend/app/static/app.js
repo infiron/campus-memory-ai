@@ -277,6 +277,32 @@ async function renderOverview(host) {
   host.querySelectorAll("[data-go]").forEach(b => b.addEventListener("click", () => navigate(b.dataset.go)));
 }
 
+const rankReasons = {
+  conflict: "同组存在未解决的实质冲突",
+  answer_conflict: "当前回答涉及冲突证据，暂不授予推荐标签",
+  insufficient_score: "同组证据不足，所有来源都低于 60 分",
+  too_few_origins: "同组不足两个已核实的独立来源",
+  origin_unverified: "该来源未获独立出处确认",
+  locator_unverified: "该来源缺少已核验的原始链接或站内记录",
+  date_missing: "该来源缺少可用于评分的日期",
+  source_type_unknown: "该来源的类型未确认",
+  origin_already_represented: "同源记录已有一项获得标签",
+  leader_missing_evidence: "同组榜首资料缺少关键依据，暂不授予标签"
+};
+
+function credibilityBadge(item) {
+  return item.most_credible ? tag(item.tied_for_first ? "并列最可信参考" : "最可信参考", "green") : "";
+}
+
+function credibilityRank(item) {
+  if (!item.ranking) return "";
+  const { position, tied, badge_reason, insufficient } = item.ranking;
+  const place = `同组${tied ? "并列" : ""}第 ${position} 位`;
+  const scoreReason = insufficient && badge_reason !== "insufficient_score" ? rankReasons.insufficient_score : "";
+  const summary = [place, rankReasons[badge_reason], scoreReason].filter(Boolean).join(" · ");
+  return `<div class="small muted">${esc(summary)}</div>`;
+}
+
 function resultCard(item, index) {
   const sourceInfo = `${sourceTypeLabel(item.source_type)}${item.course_name ? " · " + item.course_name : ""}${item.term ? " · " + item.term : ""}`;
   const linkStatus = item.url ? tag(linkStatusLabels[item.link_status] || "链接状态未知",
@@ -285,10 +311,10 @@ function resultCard(item, index) {
     item.demo_data ? tag("演示数据", "amber") : "",
     item.navigation_only ? tag("仅链接导航", "gray") : "",
     linkStatus,
-    item.most_credible ? tag("最可信参考", "green") : ""
+    credibilityBadge(item)
   ].join("");
   return `<article class="result-item"><div class="result-top"><div><h3 class="result-title">${esc(item.title)}</h3><div class="result-meta"><span>${esc(sourceInfo)}</span><span>编号 ${esc(item.source_code || item.id)}</span>${item.timeliness?.date
-    ? `<span>${item.timeliness.basis === "experience_date" ? "经历日期" : "发布日期"} ${esc(item.timeliness.date)}</span>` : ""}</div></div><div class="tag-line">${tags}${item.score != null ? scorePill(item.score,item.grade) : tag("未评分", "gray")}</div></div><p class="result-excerpt">${esc((item.content_excerpt || "该来源未登记可显示的正文。").slice(0,500))}</p><div class="result-actions"><button class="btn btn-ghost btn-inline" data-source-details="${item.id}">查看详情</button>${item.url ? `<a class="btn btn-ghost btn-inline" href="${esc(item.url)}" target="_blank" rel="noopener noreferrer">打开原始链接 ↗</a>` : ""}${item.scope_note ? `<span class="small muted">${esc(item.scope_note)}</span>` : ""}</div></article>`;
+    ? `<span>${item.timeliness.basis === "experience_date" ? "经历日期" : "发布日期"} ${esc(item.timeliness.date)}</span>` : ""}</div></div><div class="tag-line">${tags}${item.score != null ? scorePill(item.score,item.grade) : tag("未评分", "gray")}</div></div>${credibilityRank(item)}<p class="result-excerpt">${esc((item.content_excerpt || "该来源未登记可显示的正文。").slice(0,500))}</p><div class="result-actions"><button class="btn btn-ghost btn-inline" data-source-details="${item.id}">查看详情</button>${item.url ? `<a class="btn btn-ghost btn-inline" href="${esc(item.url)}" target="_blank" rel="noopener noreferrer">打开原始链接 ↗</a>` : ""}${item.scope_note ? `<span class="small muted">${esc(item.scope_note)}</span>` : ""}</div></article>`;
 }
 function bindSourceDetails(host, registry = null) {
   host.querySelectorAll("[data-source-details]").forEach(button => button.addEventListener("click", async () => {
@@ -315,6 +341,7 @@ function showSourceDetail(item) {
   ${item.agreement ? `<p class="small muted">一致性依据：${esc(agreementText(item.agreement))}</p>` : ""}
   ${item.timeliness ? `<p class="small muted">时效依据：${esc(timelinessText(item.timeliness))}</p>` : ""}
   ${qualityScoreDetails(item.quality_breakdown)}
+  ${credibilityBadge(item)}${credibilityRank(item)}
   <div class="subsection-title">内容 / 摘要</div><div class="policy-callout" style="white-space:pre-wrap">${esc(item.content_excerpt || "未登记正文")}</div>
   <div class="subsection-title">来源与范围</div><div class="policy-callout">作者：${esc(item.author || "未注明")}<br>学校 / 课程：${esc(item.school || "未注明")} / ${esc(item.course_name || "未指定")}<br>适用学期：${esc(item.term || "未注明")}<br>可信度：${item.score == null ? "不计分" : Number(item.score).toFixed(1) + "（" + esc(item.grade) + "）"}<br>链接状态：${esc(item.link_status_note || linkStatusLabels[item.link_status] || "未记录")}<br>限制：${esc((item.limitations || []).join("；") || "未记录")}<br>${item.url ? `原始链接：<a href="${esc(item.url)}" target="_blank" rel="noopener noreferrer">${esc(item.url)}</a>` : "内部记录以稳定记录 ID 定位。"}</div>
   <div class="form-footer"><button class="btn btn-primary" data-close-detail>关闭</button></div>`;
@@ -425,7 +452,7 @@ async function renderQA(host, filters) {
       const result = await api("/qa", {method:"POST", body:{question:q,course_id:course?Number(course):null,term:term||null}});
       if (!output.isConnected || state.token !== questionToken) return;
       output.dataset.answerId = String(result.answer_id);
-      const citationHTML = result.citations.length ? `<div class="subsection-title">引用来源（${result.citations.length}）</div>${result.citations.map((c,i)=>`<div class="citation-item"><div class="citation-title">[${i+1}] ${esc(c.title)} <span class="mono muted">${esc(c.source_code)}</span></div><div class="citation-meta"><span>${esc(sourceTypeLabel(c.source_type))}</span><span>${esc(c.school || "学校未注明")}</span><span>${esc(c.course_name || "课程未注明")}</span><span>${esc(c.term || "学期未注明")}</span>${c.demo_data?`<span>${tag("演示数据","amber")}</span>`:""}</div><div style="margin-top:7px">${scorePill(c.score,c.grade)} ${c.most_credible?tag("最可信参考","green"):""}</div>${c.scope_note?`<p class="small muted">${esc(c.scope_note)}</p>`:""}${c.agreement ? `<p class="small muted">A ${c.score_a} · ${esc(agreementText(c.agreement))}</p>` : ""}
+      const citationHTML = result.citations.length ? `<div class="subsection-title">引用来源（${result.citations.length}）</div>${result.citations.map((c,i)=>`<div class="citation-item"><div class="citation-title">[${i+1}] ${esc(c.title)} <span class="mono muted">${esc(c.source_code)}</span></div><div class="citation-meta"><span>${esc(sourceTypeLabel(c.source_type))}</span><span>${esc(c.school || "学校未注明")}</span><span>${esc(c.course_name || "课程未注明")}</span><span>${esc(c.term || "学期未注明")}</span>${c.demo_data?`<span>${tag("演示数据","amber")}</span>`:""}</div><div style="margin-top:7px">${scorePill(c.score,c.grade)} ${credibilityBadge(c)}</div>${credibilityRank(c)}${c.scope_note?`<p class="small muted">${esc(c.scope_note)}</p>`:""}${c.agreement ? `<p class="small muted">A ${c.score_a} · ${esc(agreementText(c.agreement))}</p>` : ""}
       ${c.timeliness ? `<p class="small muted">T ${c.score_t} · ${esc(timelinessText(c.timeliness))}</p>` : ""}${qualityScoreDetails(c.quality_breakdown)}<div class="citation-actions" style="margin-top:8px;display:flex;flex-wrap:wrap;gap:8px"><button class="btn btn-ghost btn-inline" data-cite-detail="${c.id}">展开评分依据</button><button type="button" class="btn btn-ghost btn-inline" data-report-citation="${i}" title="将此引用作为纠错反馈提交，来源 ID 与问题类型会自动填入">⚑ 报告引用问题</button></div></div>`).join("")}` : `<div class="notice warning" style="margin-top:13px">未找到足够的可用证据。系统没有生成无来源结论。</div>`;
       $("qa-result").innerHTML = `<div class="tag-line">${result.sufficiency === "supported"?tag("存在多条可用证据","green"):result.sufficiency === "limited"?tag("样本有限","amber"):result.sufficiency === "conflict"?tag("存在冲突","red"):tag("证据不足","gray")}${tag(result.model_mode === "configured-model"?"模型筛选 · 原文摘录":result.model_mode === "insufficient"?"证据不足":"证据模板模式", "blue")}</div><div class="qa-answer">${esc(result.answer)}</div><div class="notice" style="margin-top:12px"><span class="notice-icon">i</span><div>${esc(result.notice)} ${esc(result.demo_warning || "")}</div></div>${citationHTML}`;
       $("qa-result").querySelectorAll("[data-cite-detail]").forEach(b=>b.addEventListener("click",async()=>{try{const c=await api(`/sources/${b.dataset.citeDetail}`);showSourceDetail(c);}catch(e){toast(e.message,true);}}));
@@ -757,13 +784,47 @@ host.innerHTML=pageHeading("SOURCE REGISTRY","来源管理",titles.sources[1])+f
   });
 }
 
-async function renderScoring(host) {
-  const data=await api("/credibility");
-  const rows=data.results;
-  host.innerHTML=pageHeading("EVIDENCE QUALITY", "可信度评分表", titles.scoring[1], `<button class="btn btn-ghost" id="score-refresh">重新计算</button>`)+`<div class="notice" style="margin-bottom:16px"><span class="notice-icon">◎</span><div><strong>${esc(data.formula)}</strong><br>${esc(data.note)} 当前规则版本：${esc(data.rule_version)}。</div></div><div class="card"><div class="card-header"><div><h2 class="card-title">同类资料排序</h2><div class="card-subtitle">转载不算独立来源；主张范围不同的资料不会互相增加 A 维度分。</div></div>${tag("A/S/T/D", "blue")}</div><div class="table-wrap"><table class="data-table"><thead><tr><th>来源</th><th>A 一致性</th><th>S 可追溯</th><th>T 时效</th><th>D 完整</th><th>总分 C</th><th>结论</th></tr></thead><tbody>${rows.map(r=>`<tr><td><strong>${esc(r.source_code||r.id)} · ${esc(r.title)}</strong><div class="small muted" style="margin-top:5px">${esc(r.course_name||"")} ${esc(r.term||"")}</div>${r.duplicate_of_id?`<div style="margin-top:5px">${tag("转载已归并","purple")}</div>`:""}</td><td>${r.score_a == null ? "—" : `<strong>${r.score_a}</strong>
+function credibilityTableBodies(rows) {
+  const groups = new Map();
+  for (const row of rows) {
+    const key = JSON.stringify(row.ranking?.group || ["unscored"]);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(row);
+  }
+  return [...groups.values()].map(group => {
+    const first = group[0];
+    const applicableTerm = first.agreement?.scope === "general_advice" ? "本课程一般建议" : first.term;
+    const title = first.ranking
+      ? [first.school, first.course_name, first.claim_group, applicableTerm].filter(Boolean).join(" · ")
+      : "不计分的来源";
+    return `<tbody><tr><th scope="rowgroup" colspan="7">${esc(title)}</th></tr>
+      ${group.map(credibilityTableRow).join("")}</tbody>`;
+  }).join("");
+}
+
+function credibilityTableRow(r) {
+  return `<tr><td><strong>${esc(r.source_code||r.id)} · ${esc(r.title)}</strong><div class="small muted" style="margin-top:5px">${esc(r.course_name||"")} ${esc(r.term||"")}</div>${r.duplicate_of_id?`<div style="margin-top:5px">${tag("转载已归并","purple")}</div>`:""}</td><td>${r.score_a == null ? "—" : `<strong>${r.score_a}</strong>
       <div class="small muted">${esc(agreementText(r.agreement))}</div>`}</td><td>${r.score_s == null ? "—" : `<strong>${r.score_s}</strong>${qualityScoreDetail(r.quality_breakdown?.traceability, "评分依据")}`}</td><td>${r.score_t == null ? "—" : `<strong>${r.score_t}</strong>${r.timeliness
-      ? `<div class="small muted">${esc(timelinessText(r.timeliness))}</div>` : ""}`}</td><td>${r.score_d == null ? "—" : `<strong>${r.score_d}</strong>${qualityScoreDetail(r.quality_breakdown?.completeness, "评分依据")}`}</td><td>${r.score==null?"—":`<strong>${Number(r.score).toFixed(1)}</strong><div class="score-bar"><span style="width:${Math.max(0,Math.min(100,r.score))}%"></span></div>`}</td><td>${scorePill(r.score,r.grade)}${r.most_credible?`<div style="margin-top:6px">${tag(r.tied_for_first?"并列最可信参考":"最可信参考","green")}</div>`:""}<div class="small muted" style="margin-top:5px;max-width:230px">${esc((r.limitations||[]).join("；"))}</div></td></tr>`).join("")}</tbody></table></div><div class="table-foot">M1–M4 是需求文档中的合成演示例子。M1=87.5、M2=81.0、M4=57.0；M3 是 M2 的转载，不额外计分。评分日固定为 2026-10-14 的示例结果；新来源采用实际评分日。</div></div><div class="spacer-20"></div><div class="grid grid-2"><div class="card card-pad"><h2 class="card-title">四个评分维度</h2><div class="status-list" style="margin-top:13px"><div class="status-row"><span class="status-dot"></span><div><strong>A · 多来源一致性（${(data.weights.A * 100).toFixed(1)}%）</strong><p>独立来源数量与冲突状态；复制转载不增加佐证数量。</p></div></div><div class="status-row"><span class="status-dot"></span><div><strong>S · 来源可追溯性（${(data.weights.S * 100).toFixed(1)}%）</strong><p>可定位出处、作者/机构标识、来源类型与许可状态。</p></div></div><div class="status-row"><span class="status-dot"></span><div><strong>T · 时效性（${(data.weights.T * 100).toFixed(1)}%）</strong><p>平台内经验使用审核通过的实际经历日期。外部来源缺少经历日期时可使用发布日期。日期未知或课程有重大变化时计 30 分。</p></div></div><div class="status-row"><span class="status-dot"></span><div><strong>D · 内容完整性（${(data.weights.D * 100).toFixed(1)}%）</strong><p>课程、经历学期、具体场景和可执行细节。</p></div></div></div></div><div class="card card-pad"><h2 class="card-title">标签限制</h2><div class="status-list" style="margin-top:13px"><div class="status-row"><span class="status-dot"></span><div><strong>较高：80–100</strong><p>至少两份独立来源相互支持，或当前有效官方资料直接支持正式事实，且无重大冲突。单条主观经验最多为中等。</p></div></div><div class="status-row"><span class="status-dot"></span><div><strong>最可信参考</strong><p>至少两个独立候选、最高分≥60、无重大冲突且关键依据齐全。只表示当前候选的相对排序。</p></div></div><div class="status-row"><span class="status-dot"></span><div><strong>暂不评分</strong><p>来源缺失、权限不足或适用范围不清时，不强行生成数字评分。</p></div></div></div></div></div>`;
-  $("score-refresh").addEventListener("click",()=>renderScoring(host));
+      ? `<div class="small muted">${esc(timelinessText(r.timeliness))}</div>` : ""}`}</td><td>${r.score_d == null ? "—" : `<strong>${r.score_d}</strong>${qualityScoreDetail(r.quality_breakdown?.completeness, "评分依据")}`}</td><td>${r.score==null?"—":`<strong>${Number(r.score).toFixed(1)}</strong><div class="score-bar"><span style="width:${Math.max(0,Math.min(100,r.score))}%"></span></div>`}</td><td>${scorePill(r.score,r.grade)}${credibilityBadge(r)}${credibilityRank(r)}<div class="small muted" style="margin-top:5px;max-width:230px">${esc((r.limitations||[]).join("；"))}</div></td></tr>`;
+}
+
+async function renderScoring(host) {
+  const data = await api("/credibility");
+  if (state.page !== "scoring") return;
+  host.innerHTML=pageHeading("EVIDENCE QUALITY", "可信度评分表", titles.scoring[1], `<button class="btn btn-ghost" id="score-refresh">重新计算</button>`)+`<div class="notice" style="margin-bottom:16px"><span class="notice-icon">◎</span><div><strong>${esc(data.formula)}</strong><br>${esc(data.note)} 当前规则版本：${esc(data.rule_version)}。</div></div><div class="card"><div class="card-header"><div><h2 class="card-title">同类资料排序</h2><div class="card-subtitle">组内依次比较总分、独立来源数、日期及 S 分。各组按主张与适用范围区分。</div></div>${tag("A/S/T/D", "blue")}</div><div class="table-wrap"><table class="data-table"><thead><tr><th>来源</th><th>A 一致性</th><th>S 可追溯</th><th>T 时效</th><th>D 完整</th><th>总分 C</th><th>结论</th></tr></thead>${credibilityTableBodies(data.results)}</table></div><div class="table-foot">M1–M4 是需求文档中的合成演示例子。M1=87.5、M2=81.0、M4=57.0；M3 是 M2 的转载，不额外计分。评分日固定为 2026-10-14 的示例结果；新来源采用实际评分日。</div></div><div class="spacer-20"></div><div class="grid grid-2"><div class="card card-pad"><h2 class="card-title">四个评分维度</h2><div class="status-list" style="margin-top:13px"><div class="status-row"><span class="status-dot"></span><div><strong>A · 多来源一致性（${(data.weights.A * 100).toFixed(1)}%）</strong><p>独立来源数量与冲突状态；复制转载不增加佐证数量。</p></div></div><div class="status-row"><span class="status-dot"></span><div><strong>S · 来源可追溯性（${(data.weights.S * 100).toFixed(1)}%）</strong><p>可定位出处、作者/机构标识、来源类型与许可状态。</p></div></div><div class="status-row"><span class="status-dot"></span><div><strong>T · 时效性（${(data.weights.T * 100).toFixed(1)}%）</strong><p>平台内经验使用审核通过的实际经历日期。外部来源缺少经历日期时可使用发布日期。日期未知或课程有重大变化时计 30 分。</p></div></div><div class="status-row"><span class="status-dot"></span><div><strong>D · 内容完整性（${(data.weights.D * 100).toFixed(1)}%）</strong><p>课程、经历学期、具体场景和可执行细节。</p></div></div></div></div><div class="card card-pad"><h2 class="card-title">标签限制</h2><div class="status-list" style="margin-top:13px"><div class="status-row"><span class="status-dot"></span><div><strong>较高：80–100</strong><p>至少两份独立来源相互支持，或当前有效官方资料直接支持正式事实，且无重大冲突。单条主观经验最多为中等。</p></div></div><div class="status-row"><span class="status-dot"></span><div><strong>最可信参考</strong><p>同组至少有两个独立来源。达到 60 分的榜首资料须具备可评分日期、明确的来源类型和核验出处。同组有实质冲突时暂不授予。</p></div></div><div class="status-row"><span class="status-dot"></span><div><strong>暂不评分</strong><p>来源缺失、权限不足或适用范围不清时，不强行生成数字评分。</p></div></div></div></div></div>`;
+  const refresh = $("score-refresh");
+  refresh.addEventListener("click", async () => {
+    refresh.disabled = true;
+    refresh.textContent = "正在计算…";
+    try {
+      await renderScoring(host);
+    } catch (error) {
+      if (state.page === "scoring") toast(error.message, true);
+    } finally {
+      refresh.disabled = false;
+      refresh.textContent = "重新计算";
+    }
+  });
 }
 
 async function renderFeedback(host) {

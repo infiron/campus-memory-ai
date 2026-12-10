@@ -196,6 +196,10 @@ def test_credibility_groups_by_term_and_retains_complete_ties(client, tokens):
         })
         assert response.status_code == 200, response.text
         source_ids.append(response.json()["source"]["id"])
+        verified = client.put(f"/api/sources/{source_ids[-1]}/link-status", headers=admin, json={
+            "link_status": "verified", "reason": "已核验合成验收链接",
+        })
+        assert verified.status_code == 200, verified.text
     rows = {item["source_id"]: item for item in client.get("/api/credibility").json()["results"]}
     spring_a, spring_b, fall = (rows[source_id] for source_id in source_ids)
     assert spring_a["score_a"] == spring_b["score_a"] == 80
