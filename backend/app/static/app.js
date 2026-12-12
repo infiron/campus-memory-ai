@@ -601,10 +601,14 @@ function experienceEditor(exp) {
 }
 function experienceCourseOptions(exp) {
   const courses = state.courses.filter(course => course.name);
+  const matched = state.courseFromApplication;
+  state.courseFromApplication = null;
+  if (matched && !courses.some(course => course.id === matched.id)) courses.unshift(matched);
+  const selectedId = exp?.course_id ?? matched?.id;
   if (exp && !courses.some(course => course.id === exp.course_id)) {
     courses.unshift({ id: exp.course_id, name: exp.course_name, school: exp.school, inactive: true });
   }
-  return courses.map(course => `<option value="${course.id}" ${course.id === exp?.course_id ? "selected" : ""}>
+  return courses.map(course => `<option value="${course.id}" ${course.id === selectedId ? "selected" : ""}>
     ${esc(course.name)} · ${esc(course.school)}${course.inactive ? "（已停用）" : ""}
   </option>`).join("");
 }

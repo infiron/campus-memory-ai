@@ -105,7 +105,7 @@ class ExperienceEdit(ExperienceOccurrence):
     advice: str = Field(default="未提及", max_length=4000)
 
 class ConfirmExperience(ExperienceEdit):
-    confirm: bool = True
+    confirm: StrictBool = False
     publication_authorized: StrictBool = False
 
 class ReviewAction(BaseModel):
@@ -764,7 +764,7 @@ def create_app() -> FastAPI:
         if not exp.course or not exp.course.active:
             raise HTTPException(status_code=409, detail="课程已停用，无法送审")
         if not body.confirm:
-            raise HTTPException(status_code=400, detail="需确认AI整理结果后再送审")
+            raise HTTPException(status_code=422, detail="需确认AI整理结果后再送审")
         if not body.publication_authorized:
             raise HTTPException(status_code=422, detail="请确认发布授权声明后再提交审核")
         raw_text = body.raw_text.strip() if body.raw_text is not None else exp.raw_text
@@ -779,7 +779,8 @@ def create_app() -> FastAPI:
             exp.original_raw_text = exp.original_raw_text or exp.raw_text
             exp.raw_text = raw_text
         for key in ("difficulty", "assignments", "assessment", "advice"):
-            setattr(exp, key, getattr(body, key).strip() or "未提及")
+            if key in body.model_fields_set:
+                setattr(exp, key, getattr(body, key).strip() or "未提及")
         exp.confirmed = True
         exp.status = "pending_review"
         exp.review_reason = ""

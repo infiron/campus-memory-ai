@@ -1,4 +1,26 @@
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+
+from sqlalchemy import select
+
+from app.database import SessionLocal
+from app.models import User
+
+
+@contextmanager
+def add_contributor_role(username):
+    with SessionLocal() as db:
+        user = db.scalar(select(User).where(User.username == username))
+        original_roles = list(user.roles)
+        user.roles = [*original_roles, "contributor"]
+        db.commit()
+    try:
+        yield
+    finally:
+        with SessionLocal() as db:
+            user = db.scalar(select(User).where(User.username == username))
+            user.roles = original_roles
+            db.commit()
 
 
 def course_fields(name="合成课程管理验证", school="合成课程管理学校", code="CM-101"):
@@ -46,9 +68,11 @@ def test_course_application_privacy_and_three_stage_flow(client, tokens):
     assert all(row["name"] != details["name"] for row in client.get("/api/courses").json())
     assert client.get("/api/course-applications/queue", headers=reader).status_code == 403
     assert not any(row["id"] == item["id"] for row in client.get("/api/course-applications/mine", headers=reviewer).json()["results"])
-    assert client.patch(url, json=details | {"version": item["version"]}, headers=reviewer).status_code == 404
-    duplicate = application(client, reviewer, details | {"school": " " + details["school"], "code": "ｃｍ－１０１"})
-    assert submit(client, reviewer, duplicate).status_code == 409
+    assert client.patch(url, json=details | {"version": item["version"]}, headers=reviewer).status_code == 403
+    with add_contributor_role("reviewer_demo"):
+        assert client.patch(url, json=details | {"version": item["version"]}, headers=reviewer).status_code == 404
+        duplicate = application(client, reviewer, details | {"school": " " + details["school"], "code": "ｃｍ－１０１"})
+        assert submit(client, reviewer, duplicate).status_code == 409
 
     returned = decide(client, reviewer, item, "return", reason="请补充验证说明")
     assert returned.status_code == 200, returned.text
@@ -79,8 +103,9 @@ def test_course_application_privacy_and_three_stage_flow(client, tokens):
 def test_direct_approval_requires_independent_admin_and_audit_reason(client, tokens):
     admin, owner = (tokens(name) for name in ("admin_demo", "contributor_demo"))
     fields = course_fields(name="合成管理员例外甲", code="EX-001")
-    own = submit(client, admin, application(client, admin, fields)).json()
-    assert decide(client, admin, own, "direct_approve", reason="确有必要", verification="已核实").status_code == 403
+    with add_contributor_role("admin_demo"):
+        own = submit(client, admin, application(client, admin, fields)).json()
+        assert decide(client, admin, own, "direct_approve", reason="确有必要", verification="已核实").status_code == 403
     assert client.post("/api/admin/courses", headers=admin, json=fields).status_code == 409
 
     fields = course_fields(name="合成管理员例外乙", code="EX-002")
@@ -112,7 +137,7 @@ def test_catalog_deactivation_preserves_history_and_restores_only_eligible_conte
 
     public_exp, trial, pending = (make_experience() for _ in range(3))
     for exp in (public_exp, pending):
-        assert client.post(exp + "/confirm", headers=contributor, json={"publication_authorized": True}).status_code == 200
+        assert client.post(exp + "/confirm", headers=contributor, json={"confirm": True, "publication_authorized": True}).status_code == 200
     published = client.post(public_exp + "/review", headers=reviewer, json={"action": "approve", "claim_group": "归纳证明"})
     assert published.status_code == 200, published.text
     source_id = published.json()["experience"]["source_id"]
@@ -216,3 +241,109 @@ def test_catalog_schema_upgrade_keeps_legacy_course_id(tmp_path, monkeypatch):
     finally:
         legacy.dispose()
 
+
+def test_only_contributors_can_change_applications_and_legacy_owner_can_read(client, tokens):
+    reviewer = tokens("reviewer_demo")
+    fields = course_fields(name="合成贡献权限验证", code="APPLICANT-ROLE")
+    with add_contributor_role("reviewer_demo"):
+        draft = application(client, reviewer, fields)
+    url = f"/api/course-applications/{draft['id']}"
+
+    assert client.post("/api/course-applications", json=fields).status_code == 401
+    for role in ("reviewer_demo", "admin_demo", "super_admin_demo", "reader_demo"):
+        headers = tokens(role)
+        assert client.post("/api/course-applications", headers=headers, json=fields).status_code == 403
+        assert client.patch(url, headers=headers, json=fields | {"version": draft["version"]}).status_code == 403
+        assert submit(client, headers, draft).status_code == 403
+
+    history = client.get("/api/course-applications/mine", headers=reviewer).json()["results"]
+    saved = next(row for row in history if row["id"] == draft["id"])
+    assert saved["status"] == "draft" and saved["version"] == draft["version"]
+    assert saved["evidence_note"] == fields["evidence_note"]
+    admin_history = client.get("/api/course-applications/mine", headers=tokens("admin_demo")).json()["results"]
+    assert all(row["id"] != draft["id"] for row in admin_history)
+
+
+def check_matches(client, headers, fields):
+    identity = {key: fields[key] for key in ("school", "name", "code")}
+    return client.post("/api/course-applications/check-matches", headers=headers, json=identity)
+
+
+def test_match_preview_preserves_distinct_codes_and_hides_inactive_course_details(client, tokens):
+    owner, admin, reviewer = (tokens(name) for name in ("contributor_demo", "admin_demo", "reviewer_demo"))
+    fields = course_fields(name="合成机器视觉专题", school="合成课程匹配学校", code="CAM-01")
+    first = register(client, admin, fields)
+    second = register(client, admin, fields | {"code": "CAM-02"})
+    other_school = register(client, admin, fields | {"school": "其他合成学校"})
+    assert check_matches(client, reviewer, fields).status_code == 403
+    assert check_matches(client, None, fields).status_code == 401
+    assert check_matches(client, owner, fields | {"name": " "}).status_code == 422
+
+    normalized = fields | {"school": " 合成课程匹配学校 ", "name": "旧名称", "code": "ｃａｍ－０１"}
+    exact = check_matches(client, owner, normalized).json()["courses"]
+    assert [(item["id"], item["match"]) for item in exact] == [(first["id"], "same_code")]
+    no_code = fields | {"code": ""}
+    overlap = check_matches(client, owner, no_code).json()["courses"]
+    assert {item["id"] for item in overlap} == {first["id"], second["id"]}
+    assert all(item["match"] == "same_name_missing_code" for item in overlap)
+    assert other_school["id"] not in {item["id"] for item in overlap}
+    assert not check_matches(client, owner, fields | {"code": "CAM-03"}).json()["courses"]
+    assert client.post("/api/admin/courses", headers=admin, json=no_code).status_code == 409
+
+    disabled = client.patch(f"/api/admin/courses/{first['id']}/visibility", headers=admin,
+                            json={"active": False, "reason": "合成验收停用", "version": first["version"]})
+    assert disabled.status_code == 200, disabled.text
+    preview = check_matches(client, owner, fields).json()
+    assert preview["inactive_match"] and preview["courses"] == []
+    blocked = submit(client, owner, application(client, owner, fields))
+    assert blocked.status_code == 409 and fields["name"] not in blocked.json()["detail"]
+
+
+def test_pending_application_preview_redacts_other_applicants_and_does_not_write(client, tokens):
+    owner, reviewer = (tokens(name) for name in ("contributor_demo", "reviewer_demo"))
+    fields = course_fields(name="合成盲审申请匹配", code="PRIVATE-MATCH", school="合成申请学校")
+    pending = submit(client, owner, application(client, owner, fields)).json()
+    preview = check_matches(client, owner, fields).json()
+    assert preview["pending_match"] and preview["own_pending_codes"] == [pending["application_code"]]
+    with add_contributor_role("reviewer_demo"):
+        before = client.get("/api/course-applications/mine", headers=reviewer).json()
+        other = check_matches(client, reviewer, fields)
+        assert other.status_code == 200
+        assert other.json() == {"courses": [], "inactive_match": False, "pending_match": True, "own_pending_codes": []}
+        assert client.get("/api/course-applications/mine", headers=reviewer).json() == before
+        duplicate = application(client, reviewer, fields)
+        blocked = submit(client, reviewer, duplicate)
+        assert blocked.status_code == 409 and pending["application_code"] not in blocked.text
+
+
+def test_admin_links_selected_existing_course_with_verification_and_audit(client, tokens):
+    owner, reviewer, admin = (tokens(name) for name in ("contributor_demo", "reviewer_demo", "admin_demo"))
+    fields = course_fields(name="合成行政确认验收", code="", school="合成行政确认学校")
+    draft = application(client, owner, fields)
+    pending = submit(client, owner, draft)
+    assert pending.status_code == 200, pending.text
+    item = pending.json()
+    first = register(client, admin, fields | {"code": "SEL-01"})
+    second = register(client, admin, fields | {"code": "SEL-02"})
+    verification, reason = "核对合成正式课程编号和课程说明", "例外情况下直接确认已有目录"
+    opts = {"verification": verification, "reason": reason, "existing_course_id": second["id"]}
+
+    queue = client.get("/api/course-applications/queue", headers=admin).json()["results"]
+    entry = next(row for row in queue if row["id"] == item["id"])
+    assert [course["id"] for course in entry["candidates"]] == [first["id"], second["id"]]
+    assert decide(client, reviewer, item, "direct_approve", **opts).status_code == 403
+    assert decide(client, admin, item, "direct_approve", **(opts | {"verification": ""})).status_code == 422
+    assert decide(client, admin, item, "direct_approve", **(opts | {"reason": ""})).status_code == 422
+    assert decide(client, admin, item, "direct_approve", verification=verification, reason=reason).status_code == 409
+
+    approved = decide(client, admin, item, "direct_approve", **opts)
+    assert approved.status_code == 200, approved.text
+    assert approved.json()["course_id"] == second["id"]
+    assert decide(client, admin, item, "direct_approve", **opts).status_code == 409
+    logs = client.get("/api/admin/logs", headers=admin, params={
+        "target_type": "course_application", "target_id": str(item["id"]),
+    }).json()["operation_logs"]
+    decisions = [record for record in logs if record["action"] == "course_application.direct_approve"]
+    assert len(decisions) == 1
+    assert decisions[0]["details"] == {"before": "pending_review", "after": "approved", "reason": reason,
+                                       "verification": verification, "course_id": second["id"]}

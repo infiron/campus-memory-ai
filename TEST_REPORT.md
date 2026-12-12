@@ -1,5 +1,33 @@
 # 本地验证记录
 
+## V1.2 Phase 3 course matching and direct confirmation
+
+Verified on 2026-12-12 with synthetic SQLite data and offline AI configuration.
+
+| Check | Result |
+|---|---|
+| Full backend regression | **190 passed in 50.32 seconds**, including three additional course tests. One existing Starlette/AnyIO deprecation warning. |
+| D-03 1A | Normalized school, code and name checks. Distinct codes and different schools remain separate. Missing-code matches block creation and submission, with read-only preview for contributors. Preview redacts other applicants' reference numbers and inactive catalog details. Verified explicit selection when more than one known course matches. |
+| D-03 2A | Direct confirmation continues to require an admin, another owner's pending application, written verification and a separate reason. Checked role denial, missing fields, required selection, stale repeat, stable existing course ID and a single audit record. Existing concurrency and rollback tests passed. |
+| Chrome desktop | Exercised match preview, choosing a course from the submission and personal-record entry points, duplicate prevention before draft creation, distinct-code submission, and direct confirmation of a selected matching course. The earlier contributor and experience-confirmation browser flow also passed. |
+| Offline AI regression | **24 automatic matches, 0 differences, 6 pending human judgments** across the same 30 synthetic cases. |
+
+The applicable local FR-19-03/08/10–12 and FR-20-03 checks passed. Full catalog, lifecycle and deployment acceptance remains open.
+
+## V1.2 Phase 3 application and confirmation permissions
+
+Verified on 2026-12-12 using a disposable export with synthetic SQLite data and offline AI configuration.
+
+| Check | Result |
+|---|---|
+| Full backend regression | **187 passed in 54.97 seconds**. Two focused regressions added. One existing Starlette/AnyIO deprecation warning. |
+| API permissions | Course application create, edit and submit require the contributor role. Reviewer-only, administrator-only, super-admin-only and reader accounts were denied. Dual-role users can apply, and the applicant cannot review or approve their own application. Legacy owner history remains readable where the existing history permission allowed it. |
+| Experience review entry | Missing, false, string, numeric and null confirmation values were rejected. Draft and returned states were preserved on failure. `confirm: true` with publication authorization submitted the draft, preserving saved fields omitted by the caller. |
+| Chrome desktop | Verified reviewer entry controls, contributor course application, separate publication authorization, submission request with `confirm: true`, and reviewer course queue. |
+| Offline AI regression | **24 automatic matches, 0 differences, 6 cases awaiting human judgment**, across the same 30 synthetic cases. |
+
+This verifies the local FR-04-03 and FR-19-01 changes and relevant AT-02/03/27/41/43/45 scenarios. The remaining Phase 3 scope and D-03 decisions are tracked in the handover.
+
 ## V1.2 Phase 2 extraction and evidence-based Q&A
 
 Verified on 2026-12-11 on an isolated export of the working tree with synthetic Windows SQLite data and the external providers disabled.

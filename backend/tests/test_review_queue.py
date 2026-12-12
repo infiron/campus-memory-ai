@@ -111,7 +111,7 @@ def test_return_resubmit_approve_and_withdraw_refresh_the_current_queue(client, 
         draft_ids.append(created.json()["experience"]["id"])
 
     def submit(draft_id, revised=None):
-        body = {"difficulty": "课程学习难点已核对", "publication_authorized": True}
+        body = {"difficulty": "课程学习难点已核对", "confirm": True, "publication_authorized": True}
         if revised:
             body["raw_text"] = revised
         result = client.post(f"/api/experiences/{draft_id}/confirm", headers=contributor, json=body)
@@ -183,7 +183,7 @@ def test_evidence_reply_requeues_the_same_experience_without_publishing_it(clien
     assert created.status_code == 200, created.text
     experience_id = created.json()["experience"]["id"]
     path = f"/api/experiences/{experience_id}"
-    confirmed = client.post(f"{path}/confirm", headers=owner, json={"difficulty": "归纳证明的复习顺序", "publication_authorized": True})
+    confirmed = client.post(f"{path}/confirm", headers=owner, json={"difficulty": "归纳证明的复习顺序", "confirm": True, "publication_authorized": True})
     assert confirmed.status_code == 200, confirmed.text
     submitted = confirmed.json()["experience"]
     params = {"experience_id": experience_id}
@@ -284,7 +284,7 @@ def test_withdrawn_experience_reopens_privately_and_requires_fresh_approval(clie
     reopen = {"action": "reopen_revision", "reason": "请核对新版公告后重新送审。"}
     withdrawn_queue = {"queue_status": "withdrawn", "experience_id": experience_id}
 
-    assert client.post(f"{url}/confirm", headers=owner, json={"publication_authorized": True}).status_code == 200
+    assert client.post(f"{url}/confirm", headers=owner, json={"confirm": True, "publication_authorized": True}).status_code == 200
     assert client.post(review, headers=reviewer, json=reopen).status_code == 409
     approved = client.post(review, headers=reviewer, json=approve)
     assert approved.status_code == 200, approved.text
@@ -324,7 +324,7 @@ def test_withdrawn_experience_reopens_privately_and_requires_fresh_approval(clie
     assert client.post("/api/qa", json=qa).json()["citations"] == []
 
     assert client.patch(url, headers=owner, json={"raw_text": revised}).status_code == 200
-    assert client.post(f"{url}/confirm", headers=owner, json={"publication_authorized": True}).status_code == 200
+    assert client.post(f"{url}/confirm", headers=owner, json={"confirm": True, "publication_authorized": True}).status_code == 200
     pending, = client.get(QUEUE, headers=reviewer, params={"experience_id": experience_id}).json()["results"]
     assert (pending["original_raw_text"], pending["raw_text"]) == (original, revised)
     assert [(row["action"], row["reason"]) for row in pending["withdrawal_history"]] == [
@@ -373,14 +373,14 @@ def test_rejected_experience_can_only_be_reopened_by_administrators(client, toke
     path = f"/api/experiences/{exp_id}"
     review = f"{path}/review"
     approve = {"action": "approve", "claim_group": "递推证明复习"}
-    assert client.post(f"{path}/confirm", headers=owner, json={"publication_authorized": True}).status_code == 200
+    assert client.post(f"{path}/confirm", headers=owner, json={"confirm": True, "publication_authorized": True}).status_code == 200
     old_source = None
     if previously_published:
         published = client.post(review, headers=reviewer, json=approve)
         assert published.status_code == 200, published.text
         old_source = published.json()["experience"]["source_id"]
         assert client.post(f"{path}/revise", headers=owner).status_code == 200
-        assert client.post(f"{path}/confirm", headers=owner, json={"publication_authorized": True}).status_code == 200
+        assert client.post(f"{path}/confirm", headers=owner, json={"confirm": True, "publication_authorized": True}).status_code == 200
 
     rejected = {"action": "reject", "reason": "旧版练习册的适用范围不明确。"}
     assert client.post(review, headers=reviewer, json=rejected).status_code == 200
@@ -426,7 +426,7 @@ def test_rejected_experience_can_only_be_reopened_by_administrators(client, toke
         ("reject", rejected["reason"]), ("reopen_rejected", reopen["reason"]),
     ]
     assert client.patch(path, headers=owner, json={"raw_text": revised}).status_code == 200
-    assert client.post(f"{path}/confirm", headers=owner, json={"publication_authorized": True}).status_code == 200
+    assert client.post(f"{path}/confirm", headers=owner, json={"confirm": True, "publication_authorized": True}).status_code == 200
     queued, = client.get(QUEUE, headers=reviewer, params={"experience_id": exp_id}).json()["results"]
     assert (queued["original_raw_text"], queued["raw_text"]) == (original, revised)
     assert queued["rejection_history"] == mine["rejection_history"]
@@ -456,7 +456,7 @@ def test_approval_requires_reason_only_for_selected_flags(client, tokens, course
     assert created.status_code == 200, created.text
     exp_id = created.json()["experience"]["id"]
     path = f"/api/experiences/{exp_id}"
-    assert client.post(f"{path}/confirm", headers=owner, json={"publication_authorized": True}).status_code == 200
+    assert client.post(f"{path}/confirm", headers=owner, json={"confirm": True, "publication_authorized": True}).status_code == 200
     group = "归纳证明复习"
     flags = {"unresolved_conflict": conflict, "major_course_change": course_change}
     approval = {"action": "approve", "claim_group": f" {group} ", **flags}
@@ -530,7 +530,7 @@ def test_contributor_can_correct_metadata_and_course_locks_after_publication(cli
     assert replay.status_code == 200 and replay.json()["experience"] == draft
     altered_retry = client.post("/api/experiences", headers=headers, json=original | changed)
     assert altered_retry.status_code == 409
-    assert client.post(f"{url}/confirm", headers=owner, json={"difficulty": draft["difficulty"], "publication_authorized": True}).status_code == 200
+    assert client.post(f"{url}/confirm", headers=owner, json={"difficulty": draft["difficulty"], "confirm": True, "publication_authorized": True}).status_code == 200
     assert client.patch(url, headers=owner, json={"term": "2027秋"}).status_code == 409
     entry, = client.get(QUEUE, headers=reviewer, params={"experience_id": exp_id, "course_id": other_course}).json()["results"]
     assert entry["original_raw_text"] == original["raw_text"]
@@ -558,7 +558,7 @@ def test_contributor_can_correct_metadata_and_course_locks_after_publication(cli
     with SessionLocal() as db:
         source = db.get(SourceRecord, source_id)
         assert (source.term, source.author) == (public["term"], public["author"])
-    assert client.post(f"{url}/confirm", headers=owner, json={"publication_authorized": True}).status_code == 200
+    assert client.post(f"{url}/confirm", headers=owner, json={"confirm": True, "publication_authorized": True}).status_code == 200
     entry, = client.get(QUEUE, headers=reviewer, params={"experience_id": exp_id}).json()["results"]
     assert entry["metadata_comparison"]["baseline"] == "published"
     assert entry["metadata_comparison"]["previous"]["term"] == "2027春"
@@ -584,7 +584,7 @@ def test_publication_authorization_is_required_for_each_submission(client, token
     assert client.patch(path, headers=owner, json={"advice": "先整理关键定义再做题"}).status_code == 200
 
     for invalid in ({}, {"publication_authorized": False}, {"publication_authorized": "true"}):
-        refused = client.post(confirm, headers=owner, json=invalid)
+        refused = client.post(confirm, headers=owner, json={"confirm": True, **invalid})
         assert refused.status_code == 422, refused.text
     draft = client.get(path, headers=owner).json()
     assert draft["status"] == "draft" and draft["publication_authorized_at"] is None
@@ -593,7 +593,7 @@ def test_publication_authorization_is_required_for_each_submission(client, token
 
     now = main.utcnow()
     monkeypatch.setattr(main, "utcnow", lambda: now)
-    accepted = {"publication_authorized": True}
+    accepted = {"confirm": True, "publication_authorized": True}
     submitted = client.post(confirm, headers=owner, json=accepted)
     assert submitted.status_code == 200, submitted.text
     first_stamp = now.isoformat()
@@ -602,7 +602,7 @@ def test_publication_authorization_is_required_for_each_submission(client, token
     assert client.post(f"{path}/review", headers=reviewer, json={
         "action": "return", "reason": "请补充使用卡片的具体做法。",
     }).status_code == 200
-    assert client.post(confirm, headers=owner, json={}).status_code == 422
+    assert client.post(confirm, headers=owner, json={"confirm": True}).status_code == 422
     assert client.get(path, headers=owner).json()["status"] == "returned"
 
     now += timedelta(minutes=5)
@@ -616,3 +616,40 @@ def test_publication_authorization_is_required_for_each_submission(client, token
         {"publication_statement_version": 1, "publication_authorized_at": timestamp}
         for timestamp in (now.isoformat(), first_stamp)
     ]
+
+
+def test_review_submission_requires_explicit_boolean_confirmation_and_keeps_saved_fields(client, tokens, courses):
+    owner = tokens("contributor_demo")
+    reviewer = tokens("reviewer_demo")
+    created = client.post("/api/experiences", headers=owner, json={
+        "course_id": courses[0], "term": TERM, "raw_text": "用不同符号记录证明推导过程和复查结果。",
+    })
+    assert created.status_code == 200, created.text
+    draft_id = created.json()["experience"]["id"]
+    path = f"/api/experiences/{draft_id}"
+    fields = {"difficulty": "识别隐含条件", "assignments": "独立核对两个例题",
+              "assessment": "没有提到考核比例", "advice": "逐步复核每条条件"}
+    saved = client.patch(path, headers=owner, json=fields)
+    assert saved.status_code == 200 and saved.json()["experience"]["status"] == "draft"
+
+    for confirmation in ({}, {"confirm": False}, {"confirm": "true"}, {"confirm": 1}, {"confirm": None}):
+        denied = client.post(f"{path}/confirm", headers=owner, json={"publication_authorized": True, **confirmation})
+        assert denied.status_code == 422, denied.text
+    draft = client.get(path, headers=owner).json()
+    assert draft["status"] == "draft" and not draft["confirmed"] and draft["publication_authorized_at"] is None
+    assert {key: draft[key] for key in fields} == fields
+    queue = client.get(QUEUE, headers=reviewer, params={"experience_id": draft_id}).json()
+    assert not queue["results"]
+
+    valid = {"confirm": True, "publication_authorized": True}
+    accepted = client.post(f"{path}/confirm", headers=owner, json=valid)
+    assert accepted.status_code == 200, accepted.text
+    pending = accepted.json()["experience"]
+    assert pending["status"] == "pending_review" and pending["confirmed"]
+    assert {key: pending[key] for key in fields} == fields
+    returned = client.post(f"{path}/review", headers=reviewer, json={"action": "return", "reason": "请再核对具体条件"})
+    assert returned.status_code == 200, returned.text
+    denied = client.post(f"{path}/confirm", headers=owner, json={"publication_authorized": True})
+    assert denied.status_code == 422
+    assert client.get(path, headers=owner).json()["status"] == "returned"
+    assert client.post(f"{path}/confirm", headers=owner, json=valid).status_code == 200

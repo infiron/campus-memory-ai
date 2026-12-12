@@ -13,6 +13,8 @@ The final Phase 1B group adds exact version lookup, confirmed and atomic rule ac
 
 Phase 2 implements D-02 options 1A and 2A. Model extraction is validated against complete original sentences. Q&A asks for clarification when scope affects evidence use. Only authorized relevant excerpts can become primary answers, and supplemental evidence stays explicitly labeled even in saved history. The 30-case offline run recorded 24 automatic matches, no differences, and six pending human judgments. Live-provider and human quality acceptance remain open.
 
+The first Phase 3 slice enforces contributor-only course application writes and explicit boolean confirmation before experience review. Legacy owner history and fields omitted from a review submission remain available. Backend regression and targeted Chrome checks passed. D-03 options 1A and 2A are implemented. Read-only duplicate guidance, same-school identity checks and logged direct confirmation are verified locally. Broader catalog and experience lifecycle acceptance remains open.
+
 The checkout also contains course application and catalog management, persistent maintenance reviews, private answer history, and answer voting and knowledge-gap counts. Their remaining gaps are recorded in [REQUIREMENTS_TRACEABILITY.md](REQUIREMENTS_TRACEABILITY.md).
 
 Current verification is in [TEST_REPORT.md](TEST_REPORT.md). The original prototype results below are historical evidence.

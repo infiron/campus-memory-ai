@@ -13,18 +13,22 @@ from .security import has_role, require_roles
 from .services.input_policy import privacy_warnings, validate_source_url
 
 router = APIRouter(prefix="/api")
-applicant_role = require_roles("contributor", "reviewer", "admin")
+applicant_role = require_roles("contributor")
+application_history_role = require_roles("contributor", "reviewer", "admin")
 reviewer_role = require_roles("reviewer", "admin")
 admin_role = require_roles("admin")
 OPEN_STATES = ("pending_review", "pending_admin")
 
 
-class CourseFields(BaseModel):
+class CourseIdentity(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
 
     school: str = Field("", max_length=160)
     name: str = Field("", max_length=160)
     code: str = Field("", max_length=40)
+
+
+class CourseFields(CourseIdentity):
     department: str = Field("", max_length=160)
     default_term: str = Field("", max_length=80)
     evidence_note: str = Field("", max_length=2000)
@@ -71,35 +75,54 @@ def key(value: str) -> str:
     return "".join(normalize("NFKC", value).casefold().split())
 
 
-def duplicate(left, right) -> bool:
+def identity_match(left, right) -> Literal["same_code", "same_name_missing_code"] | None:
     if key(left.school) != key(right.school):
-        return False
-    if left.code and right.code:
-        return key(left.code) == key(right.code)
-    return key(left.name) == key(right.name)
+        return None
+    left_code, right_code = key(left.code), key(right.code)
+    if left_code and right_code:
+        return "same_code" if left_code == right_code else None
+    return "same_name_missing_code" if key(left.name) == key(right.name) else None
+
+
+def duplicate(left, right) -> bool:
+    return identity_match(left, right) is not None
+
+
+def matching_courses(db: Session, fields, exclude: int | None = None):
+    for course in db.scalars(select(Course).order_by(Course.id)):
+        match = identity_match(course, fields)
+        if course.id != exclude and match is not None:
+            yield course, match
 
 
 def find_course(db: Session, fields, exclude: int | None = None):
-    return next((row for row in db.scalars(select(Course).order_by(Course.id))
-                 if row.id != exclude and duplicate(row, fields)), None)
+    return next((course for course, _ in matching_courses(db, fields, exclude)), None)
 
 
-def unique_application(db: Session, fields, exclude: int | None = None, applicant_id: int | None = None) -> None:
-    query = select(CourseApplication).where(CourseApplication.status.in_(OPEN_STATES))
+def matching_applications(db: Session, fields, exclude: int | None = None, applicant_id: int | None = None):
+    query = select(CourseApplication).where(CourseApplication.status.in_(OPEN_STATES)).order_by(CourseApplication.id)
     if applicant_id is not None:
         query = query.where(CourseApplication.applicant_id == applicant_id)
     for entry in db.scalars(query):
         if entry.id != exclude and duplicate(entry, fields):
-            raise HTTPException(409, f"相同课程已有在途申请 CA-{entry.id:04d}，请等待处理")
+            yield entry
+
+
+def unique_application(db: Session, fields, exclude: int | None = None, applicant_id: int | None = None) -> None:
+    entry = next(matching_applications(db, fields, exclude, applicant_id), None)
+    if entry is not None:
+        reference = f" CA-{entry.id:04d}" if applicant_id == entry.applicant_id else ""
+        raise HTTPException(409, f"相同课程已有在途申请{reference}，请等待处理")
+
+
+def check_identity(fields) -> None:
+    if not any(char.isalnum() for char in fields.school) or not any(char.isalnum() for char in fields.name):
+        raise HTTPException(422, "请填写可识别的学校和课程名称")
 
 
 def check_fields(fields, *, complete: bool = False, require_evidence: bool = True) -> None:
-    if complete and (
-        not fields.school or not fields.name
-        or not any(char.isalnum() for char in fields.school)
-        or not any(char.isalnum() for char in fields.name)
-    ):
-        raise HTTPException(422, "请填写可识别的学校和课程名称")
+    if complete:
+        check_identity(fields)
     if complete and require_evidence and not (len(fields.evidence_note) >= 2 or fields.evidence_url):
         raise HTTPException(422, "请填写可核查的验证说明或提供官方链接")
     if fields.evidence_url:
@@ -163,7 +186,7 @@ def create_application(body: CourseFields, db: Session = Depends(get_db), user: 
 
 
 @router.get("/course-applications/mine")
-def list_mine(db: Session = Depends(get_db), user: User = Depends(applicant_role)):
+def list_mine(db: Session = Depends(get_db), user: User = Depends(application_history_role)):
     rows = db.scalars(select(CourseApplication).where(CourseApplication.applicant_id == user.id)
                       .order_by(CourseApplication.updated_at.desc(), CourseApplication.id.desc()))
     return {"results": [application_view(row) for row in rows]}
@@ -176,14 +199,30 @@ def list_queue(stage: Literal["pending_review", "pending_admin"] = "pending_revi
         raise HTTPException(403, "只有管理员可查看待确认队列")
     rows = db.scalars(select(CourseApplication).where(CourseApplication.status == stage)
                       .order_by(CourseApplication.submitted_at, CourseApplication.id))
-    return {"results": [application_view(row) | {"candidate": matching_summary(db, row)} for row in rows]}
+    results = []
+    for row in rows:
+        candidates = matching_summaries(db, row)
+        results.append(application_view(row) | {"candidate": candidates[0] if candidates else None, "candidates": candidates})
+    return {"results": results}
 
 
-def matching_summary(db, row):
-    course = find_course(db, row)
-    if not course:
-        return None
-    return {"id": course.id, "name": course.name, "school": course.school, "active": course.active}
+def matching_summaries(db, row):
+    candidates = [{"id": course.id, "name": course.name, "school": course.school, "code": course.code,
+                   "active": course.active, "match": match} for course, match in matching_courses(db, row)]
+    return sorted(candidates, key=lambda item: (item["match"] != "same_code", not item["active"], item["id"]))
+
+
+@router.post("/course-applications/check-matches")
+def check_application_matches(body: CourseIdentity, db: Session = Depends(get_db), user: User = Depends(applicant_role)):
+    check_identity(body)
+    courses = matching_summaries(db, body)
+    applications = list(matching_applications(db, body))
+    return {
+        "courses": [{key: value for key, value in course.items() if key != "active"} for course in courses if course["active"]],
+        "inactive_match": any(not course["active"] for course in courses),
+        "pending_match": bool(applications),
+        "own_pending_codes": [f"CA-{entry.id:04d}" for entry in applications if entry.applicant_id == user.id],
+    }
 
 
 @router.patch("/course-applications/{application_id}")
@@ -208,9 +247,11 @@ def submit_application(application_id: int, body: Version,
     if row.status not in {"draft", "returned"}:
         raise HTTPException(409, "该申请当前不能提交")
     check_fields(row, complete=True)
-    course = find_course(db, row)
-    if course:
-        raise HTTPException(409, f"已有同范围课程 #{course.id}「{course.name}」；请使用已启用课程或联系管理员恢复")
+    courses = matching_summaries(db, row)
+    if courses:
+        if any(course["active"] for course in courses):
+            raise HTTPException(409, "已有匹配课程，请核对课程编号并使用已有课程")
+        raise HTTPException(409, "存在已停用的匹配课程，请联系管理员核实")
     unique_application(db, row, exclude=row.id)
     before = row.status
     row.status = "pending_review"

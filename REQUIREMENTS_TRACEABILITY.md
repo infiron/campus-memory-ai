@@ -10,7 +10,7 @@ The V1.2 baseline includes P0, P1, P2 and the proposed FR-16–FR-20 scope. Hist
 
 | V1.2 requirement | Implementation | Evidence and remaining scope |
 |---|---|---|
-| FR-02-02/03/06, FR-04-03, AT-01/27 | An optional date is saved before extraction and participates in same-request recovery. An owner can change or clear it on an editable draft and must save it before confirming. | Covered date validation, exact-day entry, cleared date, role denial, stale confirmation and original snapshots. The separate API explicit-confirmation audit gap remains open. |
+| FR-02-02/03/06, FR-04-03, AT-01/27 | An optional date is saved before extraction and participates in same-request recovery. An owner can change or clear it on an editable draft and must save it before confirming. | Covered date validation, exact-day entry, cleared date, role denial, stale confirmation and original snapshots. Phase 3 verifies the explicit confirmation API requirement. |
 | FR-05-02/06/08/12, AT-03/28 | Review shows current date and changed metadata. Approval copies the reviewed date (or unknown) to the source in the same transaction and audits known dates and explicit clearance. | Desktop review and API evidence, including rollback and concurrent approval. This covers the date slice of these multi-part cases. |
 | FR-09-04/05/06, §5 T, AT-08/32 | T uses completed calendar months and shows the date basis, scoring day, elapsed months and course-change limit. Legacy draft-derived dates are excluded from date-based scoring and maintenance. Seeded sample dates remain available. | Date tests cover month boundaries, leap day, known/unknown and major changes. M1–M4 reference regression passed. The remaining A/S/D and ranking gaps are open. |
 | FR-09-08/12, NFR-11, AT-37 | New Q&A snapshots use the same T basis and points as the answer shown. Startup upgrades add nullable fields and an explicit review marker. Existing answer snapshots retain their values. | API and migration tests cover consistency, re-review, legacy scores and repeated startup. Replay of all ranking inputs and unknown-version handling remain open. |
@@ -74,6 +74,22 @@ See [TEST_REPORT.md](TEST_REPORT.md) for the full local run and offline evaluati
 | FR-06-05–12 and FR-08, AT-04/06/07/12/23 | Scoped primary and supplemental evidence, reviewed conflicts, fallback, applicable date and link detail, stable citation marker, and system guidance for app/rule queries. Citation excerpts, roles and scope notes are persisted with score replay. D-05 preserves current-eligibility masking. | Formal claim-by-claim human support rate and full browser and permission coverage. |
 
 Local results are in [TEST_REPORT.md](TEST_REPORT.md). NFR-06 and CR-03 remain open pending an approved live provider and independent review.
+
+## Phase 3 application and confirmation permissions
+
+| Requirement | Implementation and local evidence | Remaining scope |
+|---|---|---|
+| FR-04-03, AT-02/03/27 | Only an explicit JSON boolean `true` confirms the fields. Publication authorization stays separate. Invalid confirmation retains a draft or returned record and its saved fields. API regression and the `我已核对，提交审核` browser flow passed. | Remaining end-to-end experience lifecycle acceptance. |
+| FR-19-01/05/06, applicable AT-41/43/45 steps | Course application create, edit and submit require contributor. A reviewer or administrator needs that role to apply. Existing owner-only history remains readable under its prior permissions. The reviewer queue retains its own role check. API and Chrome verified contributor entry, reviewer restriction and review queue. | Broader course application and catalog acceptance. |
+
+## Phase 3 course matching and direct confirmation
+
+**Confirmed D-03 options 1A and 2A (12 December 2026).** Same-school and same-name candidates overlap if either course code is missing. Distinct verified codes distinguish same-name courses. Administrator direct confirmation of another applicant's pending request requires a reason and written verification.
+
+| Requirement | Implementation and local evidence | Remaining scope |
+|---|---|---|
+| FR-19-03/04, FR-20-03 and AT-41/42/48 | Contributor preflight finds normalized matches and offers an existing enabled course. Other applicants' references and inactive catalog details are withheld. Transactional validation still runs at submission and catalog changes. API and Chrome checks passed. | Verify broader catalog form and workflow acceptance. |
+| FR-19-08/10–12 and AT-44–46 | Reviewer and admin queues list all course candidates. Admin explicitly selects a matching active course when linking. Direct confirmation records verification and an exception reason atomically, with self-review and stale-write guards. | Verify broader browser review states and production database behavior. |
 
 ## P0 功能需求
 

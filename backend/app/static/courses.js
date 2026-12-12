@@ -1,5 +1,5 @@
 const courseStatuses = {draft:"草稿",pending_review:"待审核",returned:"退回修改",pending_admin:"待管理员确认",approved:"已通过",rejected:"已拒绝"};
-function mayApplyForCourse() { return roleHas("contributor", "reviewer", "admin"); }
+function mayApplyForCourse() { return roleHas("contributor"); }
 function coursePanel(host, title, html, first = false) {
   const panel = document.createElement("section");
   panel.className = "card card-pad";
@@ -32,15 +32,89 @@ function bindCourseForm(form, task) {
     finally { for (const button of buttons) button.disabled = false; }
   });
 }
+function courseIdentityFields(form) {
+  return Object.fromEntries(["school", "name", "code"].map(key => [key, form.elements[key].value.trim()]));
+}
+
+function useMatchingCourse(course) {
+  const selector = document.querySelector('#submit-form select[name="course_id"]');
+  if (selector) {
+    if (selector.disabled) {
+      toast("该经验的课程已固定。请新建经验来使用所选课程。", true);
+      return;
+    }
+    if (![...selector.options].some(option => option.value === String(course.id))) {
+      selector.add(new Option(`${course.name} · ${course.school}`, course.id));
+    }
+    selector.value = String(course.id);
+    selector.dispatchEvent(new Event("change", { bubbles: true }));
+    selector.focus();
+    return;
+  }
+  state.draft = null;
+  const retained = experienceDraftChanges.get("new");
+  if (retained) retained.course_id = String(course.id);
+  state.courseFromApplication = course;
+  navigate("submit");
+}
+
+function showCourseMatches(output, result) {
+  const notices = [];
+  if (result.courses.length) {
+    notices.push(`<p>请核对匹配的已启用课程。有相同编号或同校同名且缺少编号时，不能作为新课程送审。</p>
+      <ul>${result.courses.map(course => `<li>${esc(course.name)} · ${esc(course.school)} · ${esc(course.code || "编号未注明")}
+        （${course.match === "same_code" ? "同校同编号" : "同校同名，缺少编号"}）
+        <button type="button" class="btn btn-ghost btn-inline" data-use-course="${course.id}">使用已有课程</button></li>`).join("")}</ul>`);
+  }
+  if (result.inactive_match) notices.push('<p>有匹配课程已停用，请联系管理员核实。</p>');
+  if (result.pending_match) {
+    const own = result.own_pending_codes.map(esc).join("、");
+    notices.push(`<p>相同课程已有在途申请${own ? `。你的申请编号为 ${own}` : ""}，请等待处理。</p>`);
+  }
+  output.innerHTML = notices.join("") || "当前未发现匹配课程或在途申请。";
+  for (const button of output.querySelectorAll("[data-use-course]")) {
+    button.onclick = () => useMatchingCourse(result.courses.find(course => course.id === Number(button.dataset.useCourse)));
+  }
+}
+
 function openCourseApplication(panel, item = null, refresh = null) {
   panel.classList.remove("hidden");
   panel.innerHTML = `<h3 class="card-title">${item ? "编辑 " + esc(item.application_code) : "申请新增课程"}</h3>
     <p class="card-subtitle">送审时需要学校、课程名及可核查的课程说明或链接。</p>
-    <form>${courseFormFields(item || {})}${courseFormMessage}<div class="form-footer">
+    <form>${courseFormFields(item || {})}${courseFormMessage}<div role="status" data-course-matches></div><div class="form-footer">
+    <button type="button" class="btn btn-ghost" data-check-course>查找匹配课程</button>
     <button class="btn btn-ghost" value="draft">保存草稿</button><button class="btn btn-primary" value="submit">保存并提交审核</button></div></form>`;
   const form = panel.querySelector("form");
+  const output = form.querySelector("[data-course-matches]");
+  const check = form.querySelector("[data-check-course]");
+  let request = 0;
+  async function checkMatches() {
+    const id = ++request;
+    const body = courseIdentityFields(form);
+    output.textContent = "正在查找匹配课程…";
+    const matches = await api("/course-applications/check-matches", { method: "POST", body });
+    if (!form.isConnected || id !== request) return null;
+    showCourseMatches(output, matches);
+    return matches;
+  }
+  form.addEventListener("input", event => {
+    if (["school", "name", "code"].includes(event.target.name)) {
+      request++;
+      output.textContent = "";
+    }
+  });
+  check.onclick = async () => {
+    check.disabled = true;
+    try { await checkMatches(); }
+    catch (error) { if (form.isConnected) output.textContent = error.message; }
+    finally { check.disabled = false; }
+  };
   bindCourseForm(form, async action => {
     const body = courseValues(form);
+    if (action === "submit") {
+      const matches = await checkMatches();
+      if (!matches || matches.courses.length || matches.inactive_match || matches.pending_match) return;
+    }
     item = item ? await api(`/course-applications/${item.id}`, {method:"PATCH",body:{...body,version:item.version}})
       : await api("/course-applications", {method:"POST",body});
     if (action === "submit") item = await api(`/course-applications/${item.id}/submit`, {method:"POST",body:{version:item.version}});
@@ -85,8 +159,10 @@ function courseApplicationDetails(item, showEvidence = false) {
     ${item.course_id ? `<p>正式课程 #${item.course_id}</p>` : ""}`;
 }
 function mountMyCourseApplications(host) {
-  if (!mayApplyForCourse()) return;
-  const panel = coursePanel(host,"我的课程申请",`<div class="heading-actions"><button type="button" class="btn btn-ghost" data-new-course>申请新增课程</button></div>
+  const mayApply = mayApplyForCourse();
+  if (!mayApply && !roleHas("reviewer", "admin")) return;
+  const newApplication = '<div class="heading-actions"><button type="button" class="btn btn-ghost" data-new-course>申请新增课程</button></div>';
+  const panel = coursePanel(host,"我的课程申请",`${mayApply ? newApplication : ""}
     <div class="card card-pad hidden" data-editor></div><div role="status" data-results></div>`);
   const editor = panel.querySelector("[data-editor]"), list = panel.querySelector("[data-results]");
   async function load() {
@@ -95,15 +171,16 @@ function mountMyCourseApplications(host) {
       const {results} = await api("/course-applications/mine");
       if (!panel.isConnected) return;
       editor.classList.add("hidden");
+      panel.classList.toggle("hidden", !mayApply && !results.length);
       list.innerHTML = results.length ? results.map(item => `<article class="result-item">${courseApplicationDetails(item)}
-        ${["draft","returned"].includes(item.status) ? `<button type="button" class="btn btn-ghost" data-edit="${item.id}">继续填写申请</button>` : ""}</article>`).join("")
+        ${mayApply && ["draft","returned"].includes(item.status) ? `<button type="button" class="btn btn-ghost" data-edit="${item.id}">继续填写申请</button>` : ""}</article>`).join("")
         : emptyState("暂无课程申请","目录缺少课程时，可提交核实申请。");
       for (const button of list.querySelectorAll("[data-edit]")) {
         button.onclick = () => openCourseApplication(editor, results.find(item => item.id === Number(button.dataset.edit)), load);
       }
     } catch (error) { list.textContent = error.message; }
   }
-  panel.querySelector("[data-new-course]").onclick = () => openCourseApplication(editor, null, load);
+  if (mayApply) panel.querySelector("[data-new-course]").onclick = () => openCourseApplication(editor, null, load);
   load();
 }
 
@@ -114,25 +191,35 @@ async function loadCourseReview(panel, stage) {
     const {results} = await api(`/course-applications/queue?stage=${stage}`);
     if (!panel.isConnected) return;
     panel.innerHTML = results.length ? results.map(item => {
-      const course = item.candidate;
+      const candidates = item.candidates || (item.candidate ? [item.candidate] : []);
+      const activeMatches = candidates.filter(course => course.active);
       const button = (text,value,style="ghost") => `<button class="btn btn-${style}" name="action" value="${value}">${text}</button>`;
       return `<article class="result-item">${courseApplicationDetails(item,true)}
-        ${course ? `<p class="notice warning">已有课程 #${course.id} · ${esc(course.name)} · ${course.active ? "启用" : "停用"}</p>` : ""}
+        ${candidates.length ? `<ul class="notice warning">${candidates.map(course => `<li>已有课程 #${course.id} · ${esc(course.name)} · ${esc(course.code || "编号未注明")} · ${course.active ? "启用" : "停用"}</li>`).join("")}</ul>` : ""}
         ${item.applicant_id !== state.user?.id ? `<form data-course-decision="${item.id}" style="margin-top:12px">
           ${confirming ? "" : '<label class="field"><span class="field-label">核实依据</span><textarea name="verification" class="textarea small" maxlength="2000"></textarea></label>'}
           <label class="field"><span class="field-label">处理理由（退回、拒绝和直接确认时必填）</span><input class="input" name="reason" maxlength="2000"></label>
-          ${course?.active && admin ? `<label class="checkline"><input type="checkbox" name="existing_course_id" value="${course.id}">关联已有课程 #${course.id}</label>` : ""}
+          ${activeMatches.length && admin ? `<label class="field"><span class="field-label">关联已有课程</span>
+            <select class="select" name="existing_course_id"><option value="">核对后选择课程</option>
+              ${activeMatches.map(course => `<option value="${course.id}">#${course.id} · ${esc(course.name)} · ${esc(course.code || "编号未注明")}</option>`).join("")}
+            </select></label>` : ""}
           ${courseFormMessage}<div class="form-footer">
           ${confirming ? "" : button("核实通过","verify","primary")}
-          ${admin && (!course || course.active) ? button(confirming ? "确认启用" : "直接核实并确认", confirming ? "approve" : "direct_approve","primary") : ""}
+          ${admin && (!candidates.length || activeMatches.length) ? button(confirming ? "确认启用" : "例外直接核实并确认", confirming ? "approve" : "direct_approve","primary") : ""}
           ${button("退回修改","return")}${button("拒绝","reject")}</div></form>` : '<p class="small muted">本人申请由其他有权限的人员处理。</p>'}</article>`;
     }).join("") : emptyState("暂无待处理的课程申请","新申请会显示在对应的审核阶段。");
     for (const form of panel.querySelectorAll("[data-course-decision]")) {
       const item = results.find(row => row.id === Number(form.dataset.courseDecision));
       bindCourseForm(form, async action => {
-        if (!action || (["approve","direct_approve"].includes(action) && !confirm("确认将这门课程加入启用目录？"))) return;
+        if (!action) return;
         const body = courseValues(form);
-        if (body.existing_course_id) body.existing_course_id = Number(body.existing_course_id);
+        if (["approve", "direct_approve"].includes(action)) {
+          if (form.elements.existing_course_id && !body.existing_course_id) throw new Error("请先核对并选择要关联的课程。");
+          if (!confirm(body.existing_course_id ? "确认关联所选的已启用课程？" : "确认将这门课程加入启用目录？")) return;
+          if (body.existing_course_id) body.existing_course_id = Number(body.existing_course_id);
+        } else {
+          delete body.existing_course_id;
+        }
         await api(`/course-applications/${item.id}/decision`, {method:"POST",body:{...body,action,version:item.version}});
         toast("课程申请处理已保存。");
         if (panel.isConnected) await loadCourseReview(panel, stage);
