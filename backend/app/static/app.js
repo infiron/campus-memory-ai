@@ -72,6 +72,8 @@ async function api(path, options={}) {
 }
 function setUser(user, token) {
   if (state.user?.id !== user?.id) {
+    if ($("detail-dialog").open) $("detail-dialog").close();
+    $("detail-content").replaceChildren();
     $("qa-history-delete-dialog")?.remove();
     $("qa-history-dialog")?.remove();
     $("qa-result")?.replaceChildren();
@@ -317,13 +319,23 @@ function resultCard(item, index) {
   return `<article class="result-item"><div class="result-top"><div><h3 class="result-title">${esc(item.title)}</h3><div class="result-meta"><span>${esc(sourceInfo)}</span><span>编号 ${esc(item.source_code || item.id)}</span>${item.timeliness?.date
     ? `<span>${item.timeliness.basis === "experience_date" ? "经历日期" : "发布日期"} ${esc(item.timeliness.date)}</span>` : ""}</div></div><div class="tag-line">${tags}${item.score != null ? scorePill(item.score,item.grade) : tag("未评分", "gray")}</div></div>${credibilityRank(item)}<p class="result-excerpt">${esc((item.content_excerpt || "该来源未登记可显示的正文。").slice(0,500))}</p><div class="result-actions"><button class="btn btn-ghost btn-inline" data-source-details="${item.id}">查看详情</button>${item.url ? `<a class="btn btn-ghost btn-inline" href="${esc(item.url)}" target="_blank" rel="noopener noreferrer">打开原始链接 ↗</a>` : ""}${item.scope_note ? `<span class="small muted">${esc(item.scope_note)}</span>` : ""}</div></article>`;
 }
-function bindSourceDetails(host, registry = null) {
-  host.querySelectorAll("[data-source-details]").forEach(button => button.addEventListener("click", async () => {
-    try {
-      const item = registry?.find(source => String(source.id) === button.dataset.sourceDetails);
-      showSourceDetail(item || await api(`/sources/${button.dataset.sourceDetails}`));
-    }
-    catch (error) { toast(error.message, true); }
+async function readSourceForAction(button, path, show) {
+  const token = state.token;
+  button.disabled = true;
+  try {
+    const data = await api(path);
+    if (button.isConnected && state.token === token) show(data);
+  } catch (error) {
+    if (button.isConnected && state.token === token) toast(error.message, true);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+function bindSourceDetails(host, registry = false) {
+  host.querySelectorAll("[data-source-details]").forEach(button => button.addEventListener("click", () => {
+    const path = `/sources/${button.dataset.sourceDetails}${registry ? "/registry" : ""}`;
+    readSourceForAction(button, path, showSourceDetail);
   }));
 }
 function timelinessText(details) {
@@ -344,7 +356,7 @@ function showSourceDetail(item) {
   ${item.timeliness ? `<p class="small muted">时效依据：${esc(timelinessText(item.timeliness))}</p>` : ""}
   ${qualityScoreDetails(item.quality_breakdown)}
   ${credibilityBadge(item)}${credibilityRank(item)}
-  <div class="subsection-title">内容 / 摘要</div><div class="policy-callout" style="white-space:pre-wrap">${esc(item.content_excerpt || "未登记正文")}</div>
+  <div class="subsection-title">内容 / 摘要</div><div class="policy-callout" style="white-space:pre-wrap">${esc(item.content_excerpt || item.content_unavailable_reason || "未登记正文")}</div>
   <div class="subsection-title">来源与范围</div><div class="policy-callout">作者：${esc(item.author || "未注明")}<br>学校 / 课程：${esc(item.school || "未注明")} / ${esc(item.course_name || "未指定")}<br>适用学期：${esc(item.term || "未注明")}<br>可信度：${item.score == null ? "不计分" : Number(item.score).toFixed(1) + "（" + esc(item.grade) + "）"}<br>链接状态：${esc(item.link_status_note || linkStatusLabels[item.link_status] || "未记录")}<br>限制：${esc((item.limitations || []).join("；") || "未记录")}<br>${item.url ? `原始链接：<a href="${esc(item.url)}" target="_blank" rel="noopener noreferrer">${esc(item.url)}</a>` : "内部记录以稳定记录 ID 定位。"}</div>
   <div class="form-footer"><button class="btn btn-primary" data-close-detail>关闭</button></div>`;
   $("detail-dialog").showModal(); $("detail-content").querySelectorAll("[data-close-detail]").forEach(b => b.addEventListener("click", () => $("detail-dialog").close()));
@@ -797,29 +809,79 @@ async function renderSources(host) {
   const requestToken = state.token;
   const data=await api("/sources");
   if (state.page !== "sources" || requestToken !== state.token) return;
+  const pendingGrants = data.results.filter(source => source.permission_review_required).length;
+  const reviewQueue = roleHas("admin") ? `<label class="checkline">
+    <input type="checkbox" id="source-legacy-queue">仅显示待复核的历史许可（${pendingGrants}）
+  </label><p id="source-legacy-empty" class="small muted hidden">没有待复核的历史许可。</p>` : "";
   const formHTML=roleHas("admin")?`<div class="card card-pad" style="margin-bottom:16px"><div class="section-title-row"><div><h2>登记已有回答 / 公开资料</h2><p>先登记真实出处与适用范围，再核查内容许可；不得把“可访问链接”当作“获准处理正文”。</p></div>${tag("FR-07 · P0","blue")}</div><form id="source-create-form"><div class="form-grid"><div class="field span-2"><label class="field-label">标题</label><input class="input" name="title" required minlength="2"></div><div class="field"><label class="field-label">来源类型</label><select class="select" name="source_type"><option value="external_answer">外部公开回答</option><option value="official_document">官方资料</option><option value="student_experience">学生经验</option><option value="other">其他</option></select></div><div class="field"><label class="field-label">课程（可选）</label><select class="select" name="course_id">${courseOptions()}</select></div><div class="field"><label class="field-label">作者 / 发布机构</label><input class="input" name="author" placeholder="若未知请如实留空"></div><div class="field"><label class="field-label">机构（补充）</label><input class="input" name="organization"></div><div class="field span-2"><label class="field-label">原始链接</label><input class="input" name="url" type="url" required placeholder="https://…"></div><div class="field"><label class="field-label">适用学期</label><input class="input" name="term" placeholder="未知就留空"></div><div class="field"><label class="field-label">主张 / 主题组</label><input class="input" name="claim_group" required placeholder="例如：线性代数-期末复习方法"></div><div class="field"><label class="field-label">发布时间（可选）</label><input class="input" name="published_at" type="date"></div><div class="field"><label class="field-label">经历时间（优先用于时效评分）</label><input class="input" name="experience_date" type="date" max="${new Date().toISOString().slice(0, 10)}"></div><div class="field span-2"><label class="field-label">允许使用的正文 / 摘要</label><textarea class="textarea" name="content_excerpt" placeholder="只有获准使用的内容才能填写进可检索正文；仅可展示链接的资料不要复制其正文。"></textarea></div><div class="field"><label class="field-label">内容使用权限</label><select class="select" name="permission"><option value="pending">待确认（默认安全）</option><option value="link_only">仅可展示链接</option><option value="abstract_allowed">允许摘要用于检索生成</option><option value="full_text_allowed">允许全文用于检索生成</option><option value="prohibited">禁止使用</option></select></div><div class="field"><label class="field-label">转载归并到来源 ID（可选）</label><input class="input" name="duplicate_of_id" type="number" min="1" placeholder="例如：对应原始来源ID"></div></div><div class="grid grid-2" style="margin-top:12px"><label class="checkline"><input type="checkbox" name="official">来源为官方资料</label><label class="checkline"><input type="checkbox" name="current_official_fact">当前有效官方资料直接支持正式事实</label><label class="checkline"><input type="checkbox" name="major_course_change">已知重大课程变化（T=30并限制适用范围）</label><label class="checkline"><input type="checkbox" name="unresolved_conflict">存在未解决的实质性冲突</label><label class="checkline span-2"><input type="checkbox" name="confirm_reviewed">我已核查作者、出处、适用范围和内容使用许可（摘要/全文权限必选）</label></div>${permissionBasisFields({ id: "create", text: "选择摘要或全文许可时必填。写明授权方、许可条款或可追溯说明，避免填写私人联系方式。" })}${claimReviewFields(null, true)}${qualityReviewFields(null, true)}<div class="form-footer"><button class="btn btn-primary" type="submit">登记来源</button></div></form></div>`:"";
-host.innerHTML=pageHeading("SOURCE REGISTRY","来源管理",titles.sources[1])+formHTML+`<div class="card"><div class="card-header"><div><h2 class="card-title">来源目录</h2><div class="card-subtitle">包括已获准来源、仅链接、转载归并及管理员待处理项。</div></div>${tag(`${data.results.length} 条`,"gray")}</div><div class="result-list">${data.results.length?data.results.map(s=>`<article class="result-item"><div class="result-top"><div><h3 class="result-title">${esc(s.title)}</h3><div class="result-meta"><span class="mono">${esc(s.source_code)}</span><span>${esc(sourceTypeLabel(s.source_type))}</span><span>${esc(s.course_name||"未指定课程")}</span></div></div><div class="tag-line">${statusTag(s.status)}${tag(permissionLabels[s.permission]||s.permission,s.permission==="prohibited"?"red":s.permission==="pending"?"amber":"blue")}${s.url?tag(linkStatusLabels[s.link_status]||"链接状态未知",s.link_status==="invalid"?"red":s.link_status==="verified"?"green":"amber"):""}${s.demo_data?tag("演示", "amber"):""}</div></div><p class="result-excerpt">${esc((s.content_excerpt||"未登记正文").slice(0,300))}</p>${renderPermissionRecord(s)}<div class="result-actions"><button class="btn btn-ghost btn-inline" data-source-details="${s.id}">详情 / 评分</button>${s.can_review_claim && s.status === "active" && s.course_id && !s.duplicate_of_id
-      && ["abstract_allowed", "full_text_allowed"].includes(s.permission) && s.link_status !== "invalid"
+host.innerHTML=pageHeading("SOURCE REGISTRY","来源管理",titles.sources[1])+formHTML+`<div class="card"><div class="card-header"><div><h2 class="card-title">来源目录</h2><div class="card-subtitle">包括已获准来源、仅链接、转载归并及管理员待处理项。</div></div>${tag(`${data.results.length} 条`,"gray")}</div>${reviewQueue}<div class="result-list">${data.results.length?data.results.map(s=>`<article class="result-item" data-source-registry-row data-source-legacy="${Boolean(s.permission_review_required)}"><div class="result-top"><div><h3 class="result-title">${esc(s.title)}</h3><div class="result-meta"><span class="mono">${esc(s.source_code)}</span><span>${esc(sourceTypeLabel(s.source_type))}</span><span>${esc(s.course_name||"未指定课程")}</span></div></div><div class="tag-line">${statusTag(s.status)}${tag(permissionLabels[s.permission]||s.permission,s.permission==="prohibited"?"red":s.permission==="pending"?"amber":"blue")}${s.url?tag(linkStatusLabels[s.link_status]||"链接状态未知",s.link_status==="invalid"?"red":s.link_status==="verified"?"green":"amber"):""}${s.demo_data?tag("演示", "amber"):""}</div></div><p class="result-excerpt">${esc(s.content_excerpt || s.content_unavailable_reason || "未登记正文")}</p>${renderPermissionRecord(s)}<div class="result-actions"><button class="btn btn-ghost btn-inline" data-source-details="${s.id}">详情 / 评分</button>${s.can_review_claim && s.status === "active" && s.course_id && !s.duplicate_of_id
+      && !s.content_unavailable_reason
       ? `<button class="btn btn-ghost btn-inline" data-edit-claim-review="${s.id}">核查主张与来源</button>` : ""}${s.duplicate_of_code?tag("转载 → "+s.duplicate_of_code,"purple"):""}${roleHas("admin")?`<button class="btn btn-ghost btn-inline" data-save-permission="${s.id}">更新许可</button>${s.url?`<select class="select link-status-select" data-link-status-id="${s.id}" style="max-width:170px;padding:6px;font-size:10px"><option value="unchecked" ${s.link_status==="invalid"?"disabled":""} ${s.link_status==="unchecked"?"selected":""}>待核验</option><option value="verified" ${s.link_status==="verified"?"selected":""}>已核验</option><option value="invalid" ${s.link_status==="invalid"?"selected":""}>链接失效</option></select><button class="btn btn-ghost btn-inline" data-save-link-status="${s.id}">更新链接状态</button>`:""}`:""}</div></article>`).join(""):emptyState("还没有来源","管理员可以登记已获准的外部回答、官方资料或来源链接。","↗")}</div><div class="table-foot">来源用途规则：待确认或禁止来源不会进入问答；仅链接资料只用于导航，不参与内容评分；转载应指向原始来源，不重复计分。</div></div>`;
   if (roleHas("admin")) {
     const form = $("source-create-form");
     bindSourceCreationBasis(form);
+    const queue = $("source-legacy-queue");
+    queue.addEventListener("change", () => {
+      host.querySelectorAll("[data-source-registry-row]").forEach(row => {
+        row.classList.toggle("hidden", queue.checked && row.dataset.sourceLegacy !== "true");
+      });
+      $("source-legacy-empty").classList.toggle("hidden", !queue.checked || pendingGrants > 0);
+    });
     bindClaimReviewFields(form.querySelector("[data-claim-review]"), () => ({
       claim_group: form.elements.claim_group.value.trim(), term: form.elements.term.value.trim(),
       course_id: Number(form.elements.course_id.value) || null, url: form.elements.url.value.trim()
     }));
   }
-  const sourcesById = new Map(data.results.map(source => [String(source.id), source]));
   host.querySelectorAll("[data-edit-claim-review]").forEach(button => {
-    button.addEventListener("click", () => openSourceClaimReview(host, sourcesById.get(button.dataset.editClaimReview)));
+    button.addEventListener("click", () => readSourceForAction(
+      button, `/sources/${button.dataset.editClaimReview}/registry`, source => openSourceClaimReview(host, source)
+    ));
   });
-  if(roleHas("admin")) $("source-create-form").addEventListener("submit",async e=>{e.preventDefault();const f=e.currentTarget;const fd=new FormData(f);const body={};for(const [k,v] of fd.entries())body[k]=v;body.course_id=body.course_id?Number(body.course_id):null;body.duplicate_of_id=body.duplicate_of_id?Number(body.duplicate_of_id):null;for(const k of ["official","current_official_fact","major_course_change","unresolved_conflict","confirm_reviewed"])body[k]=f.elements[k].checked;body.experience_date=body.experience_date||null;body.published_at=body.published_at||null;body.claim_review=readClaimReview(f.querySelector("[data-claim-review]"));body.quality_review=readQualityReview(f);const submit = f.querySelector('[type="submit"]'); if (submit.disabled) return; submit.disabled = true;try{const result=await api("/sources",{method:"POST",body});toast(`来源已登记。${result.source.source_code}`);if (f.isConnected && state.page === "sources") await renderSources(host);}catch(err){toast(err.message,true);}finally{submit.disabled=false;}});
-  bindSourceDetails(host, data.results);
-  host.querySelectorAll("[data-save-permission]").forEach(button => {
-    button.addEventListener("click", () => {
-      const source = data.results.find(item => String(item.id) === button.dataset.savePermission);
-      openSourcePermissionDialog(host, source);
+  if (roleHas("admin")) {
+    const form = $("source-create-form");
+    const submit = form.querySelector('[type="submit"]');
+    let attempt;
+    form.addEventListener("submit", async event => {
+      event.preventDefault();
+      if (submit.disabled) return;
+      const body = Object.fromEntries(new FormData(form));
+      for (const name of ["course_id", "duplicate_of_id"]) body[name] = body[name] ? Number(body[name]) : null;
+      for (const name of ["official", "current_official_fact", "major_course_change", "unresolved_conflict", "confirm_reviewed"]) {
+        body[name] = form.elements[name].checked;
+      }
+      for (const name of ["experience_date", "published_at", "obtained_at"]) body[name] = body[name] || null;
+      body.claim_review = readClaimReview(form.querySelector("[data-claim-review]"));
+      body.quality_review = readQualityReview(form);
+      const payload = JSON.stringify(body);
+      if (attempt?.payload !== payload) attempt = {payload, key: createRequestId()};
+      submit.disabled = true;
+      let result;
+      try {
+        result = await api("/sources", {method: "POST", headers: {"Idempotency-Key": attempt.key}, body});
+      } catch (error) {
+        if (form.isConnected && state.token === requestToken) toast(error.message, true);
+      } finally {
+        submit.disabled = false;
+      }
+      if (!result || !form.isConnected || state.token !== requestToken) return;
+      attempt = undefined;
+      form.reset();
+      form.elements.permission.dispatchEvent(new Event("change"));
+      const {source} = result;
+      const saved = `来源已登记 · ${source.source_code}（ID ${source.id}） · ${statusLabels[source.status]} · ${permissionLabels[source.permission]}`;
+      toast(saved);
+      try {
+        await renderSources(host);
+      } catch (error) {
+        if (form.isConnected && state.token === requestToken) toast(`${saved}。目录刷新失败，请重新加载。`, true);
+      }
     });
+  }
+  bindSourceDetails(host, true);
+  host.querySelectorAll("[data-save-permission]").forEach(button => {
+    button.addEventListener("click", () => readSourceForAction(
+      button, `/sources/${button.dataset.savePermission}/registry`, source => openSourcePermissionDialog(host, source)
+    ));
   });
   host.querySelectorAll("[data-save-link-status]").forEach(button => {
     const id = button.dataset.saveLinkStatus;
@@ -831,7 +893,7 @@ host.innerHTML=pageHeading("SOURCE REGISTRY","来源管理",titles.sources[1])+f
     button.addEventListener("click", async () => {
       const value = select.value;
       if (source.link_status === "invalid" && value === "verified") {
-        openSourceRestorationDialog(host, source);
+        await readSourceForAction(button, `/sources/${id}/registry`, current => openSourceRestorationDialog(host, current));
         return;
       }
       const notes = { verified: "管理员已打开并核验原始链接", invalid: "管理员核查发现链接失效", unchecked: "重新核验链接状态" };
@@ -839,7 +901,7 @@ host.innerHTML=pageHeading("SOURCE REGISTRY","来源管理",titles.sources[1])+f
       if (!reason) return;
       button.disabled = true;
       try {
-        const result = await api(`/sources/${id}/link-status`, { method: "PUT", body: { link_status: value, reason } });
+        const result = await api(`/sources/${id}/link-status`, { method: "PUT", body: { link_status: value, reason, expected_updated_at: source.updated_at } });
         toast(result.message);
         if (button.isConnected) await renderSources(host);
       } catch (error) {
@@ -909,19 +971,6 @@ async function renderFeedback(host) {
   const draft = state.feedbackDraft;
   let activeDraft = draft;
   const isReviewer = roleHas("reviewer", "admin");
-  let sourceById = new Map();
-
-  // Reviewer/admin may inspect the full source registry, including withdrawn or
-  // invalid records. Ordinary users never receive this additional data.
-  if (isReviewer) {
-    try {
-      const sourceData = await api("/sources");
-      sourceById = new Map((sourceData.results || []).map(source => [String(source.id), source]));
-    } catch (_) {
-      // Keep the feedback queue usable even if the supplementary source lookup fails.
-    }
-  }
-
   if (state.page !== "feedback" || state.token !== requestToken) return;
 
   const prefillTarget = draft ? draft.target_type : "";
@@ -930,11 +979,10 @@ async function renderFeedback(host) {
 
   const feedbackRows = data.results.length ? data.results.map(feedback => {
     const descriptionParts = splitFeedbackDescription(feedback.description);
-    const source = feedback.target_type === "source" ? sourceById.get(String(feedback.target_id)) : null;
     const sourceSummary = isReviewer && feedback.target_type === "source"
-      ? (source
-        ? `<div class="policy-callout" style="margin-top:9px"><strong>关联来源：</strong>${esc(source.source_code || `来源 #${source.id}`)} · ${esc(source.title || "未命名来源")}<br><span class="small muted">${esc(source.school || "学校未注明")} · ${esc(source.course_name || "课程未指定")} · ${esc(statusLabels[source.status] || source.status || "状态未知")} · ${esc(permissionLabels[source.permission] || source.permission || "权限未知")}</span><div style="margin-top:8px"><button type="button" class="btn btn-ghost btn-inline" data-feedback-source="${source.id}">查看关联来源详情</button></div></div>`
-        : `<div class="policy-callout" style="margin-top:9px">关联来源：#${esc(feedback.target_id)}。来源记录当前无法从来源登记表读取，请结合反馈编号进一步核查。</div>`)
+      ? `<div class="policy-callout" style="margin-top:9px">关联来源 #${esc(feedback.target_id)}
+          <button class="btn btn-ghost btn-inline" type="button" data-feedback-source="${feedback.target_id}"
+            data-source-feedback-id="${feedback.id}">查看关联来源详情</button></div>`
       : "";
 
     const contextBlock = descriptionParts.citationContext
@@ -1006,11 +1054,9 @@ async function renderFeedback(host) {
   });
 
   host.querySelectorAll("[data-feedback-source]").forEach(button => {
-    button.addEventListener("click", () => {
-      const source = sourceById.get(String(button.dataset.feedbackSource));
-      if (source) showSourceDetail(source);
-      else toast("无法读取关联来源详情，请刷新反馈列表后重试。", true);
-    });
+    button.addEventListener("click", () => readSourceForAction(
+      button, `/feedback/${button.dataset.sourceFeedbackId}/source`, showSourceDetail
+    ));
   });
 
   const resolutionActions = {

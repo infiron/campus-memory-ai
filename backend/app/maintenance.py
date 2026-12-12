@@ -12,7 +12,7 @@ from .models import OperationLog, SourceRecord, User, utcnow
 from .security import require_roles
 from .services.retrieval import source_dict, tokenize
 from .services.scoring import source_date_basis
-from .services.source_policy import ALLOWED_RAG_PERMISSIONS
+from .services.source_policy import can_use_as_evidence
 
 
 router = APIRouter(prefix="/api/admin/maintenance")
@@ -47,7 +47,7 @@ def course_scope(source):
 
 
 def comparison_tokens(source):
-    if source.permission in ALLOWED_RAG_PERMISSIONS and all(course_scope(source)):
+    if can_use_as_evidence(source) and all(course_scope(source)):
         return tokenize(f"{source.title} {source.content_excerpt}".lower())
     return set()
 

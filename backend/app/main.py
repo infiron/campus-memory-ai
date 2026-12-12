@@ -2,10 +2,11 @@ from contextlib import asynccontextmanager
 from datetime import date, datetime, time, timezone
 from pathlib import Path
 from uuid import UUID, uuid4
+from hashlib import sha256
 import re
-from typing import Literal
+from typing import Annotated, Literal
 
-from fastapi import FastAPI, Depends, Header, HTTPException, Query, Response, status
+from fastapi import FastAPI, Depends, Header, HTTPException, Path as ApiPath, Query, Response, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -20,7 +21,7 @@ from .config import settings
 from .course_management import router as course_router, initialize_catalog_lock, lock_catalog
 from .maintenance import router as maintenance_router
 from .database import Base, engine, get_db, SessionLocal, ensure_schema_compatibility
-from .models import (User, Course, Experience, ExperienceEvidenceReply, SourceRecord, AnswerRecord, EvidenceLink,
+from .models import (User, Course, Experience, ExperienceEvidenceReply, SourcePermissionEvidence, SourceRecord, AnswerRecord, EvidenceLink,
                      ReviewLog, Feedback, OperationLog, SystemSetting, utcnow)
 from .security import (
     DEMO_SUPER_ADMIN_USERNAME, RoleName, can_manage_account_status, demo_super_admin_enabled,
@@ -39,7 +40,8 @@ from .services.feedback import (
 )
 from .services.input_policy import privacy_warnings as _privacy_warnings, validate_source_url as _validate_source_url
 from .services.permission_records import (
-    clear_permission_basis, permission_snapshot, record_permission_basis, source_for_registry, validate_permission_basis,
+    SourceAuthorization, archive_legacy_permission, clear_permission_basis, current_permission_evidence, permission_audit_ref,
+    record_permission_basis, source_for_registry, validate_permission_basis,
 )
 from .services.qa_scope import HISTORICAL_APPLICABILITY, interface_information, resolve_scope
 from .services.quality_review import QualityReviewInput, quality_review_record
@@ -122,7 +124,10 @@ class ExperienceEvidenceSubmit(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
     description: str = Field(min_length=5, max_length=3000)
 
-class SourceCreate(BaseModel):
+SourceID = Annotated[int, ApiPath(ge=1, le=2**63 - 1)]
+
+
+class SourceCreate(SourceAuthorization):
     model_config = ConfigDict(str_strip_whitespace=True)
 
     title: str = Field(min_length=2, max_length=300)
@@ -131,7 +136,7 @@ class SourceCreate(BaseModel):
     url: str = Field(default="", max_length=2000)
     source_type: Literal["external_answer", "official_document", "student_experience", "other"] = "external_answer"
     school: str = Field(default="", max_length=160)
-    course_id: int | None = None
+    course_id: int | None = Field(default=None, ge=1, le=2**63 - 1)
     course_name: str = Field(default="", max_length=160)
     term: str = Field(default="", max_length=80)
     claim_group: str = Field(min_length=2, max_length=180)
@@ -147,10 +152,8 @@ class SourceCreate(BaseModel):
     experience_date: str | None = Field(default=None, max_length=40)
     published_at: str | None = Field(default=None, max_length=40)
     obtained_at: str | None = Field(default=None, max_length=40)
-    duplicate_of_id: int | None = None
-    confirm_reviewed: bool = False
-    permission_basis: str = Field(default="", max_length=1000)
-    permission_basis_url: str = Field(default="", max_length=2000)
+    duplicate_of_id: int | None = Field(default=None, ge=1, le=2**63 - 1)
+    confirm_reviewed: StrictBool = False
     claim_review: ClaimReviewInput | None = None
     quality_review: QualityReviewInput | None = None
 
@@ -159,25 +162,23 @@ class SourceReviewUpdate(ClaimReviewUpdate):
     quality_review: QualityReviewInput | None = None
 
 
-class PermissionUpdate(BaseModel):
+class PermissionUpdate(SourceAuthorization):
     model_config = ConfigDict(str_strip_whitespace=True)
 
     permission: Literal["link_only", "abstract_allowed", "full_text_allowed", "pending", "prohibited"]
     reason: str = Field(min_length=2, max_length=2000)
     content_excerpt: str | None = Field(default=None, max_length=12000)
-    confirm_reviewed: bool = False
-    permission_basis: str = Field(default="", max_length=1000)
-    permission_basis_url: str = Field(default="", max_length=2000)
+    confirm_reviewed: StrictBool = False
+    expected_updated_at: str | None = Field(default=None, min_length=1, max_length=32)
 
-class LinkRestoration(BaseModel):
+
+class LinkRestoration(SourceAuthorization):
     model_config = ConfigDict(str_strip_whitespace=True)
 
     confirm_reviewed: StrictBool
     expected_updated_at: str = Field(max_length=32)
     course_name: str = Field(max_length=160)
     basis_action: Literal["reuse", "replace"] | None = None
-    permission_basis: str = Field(default="", max_length=1000)
-    permission_basis_url: str = Field(default="", max_length=2000)
 
 
 class LinkStatusUpdate(BaseModel):
@@ -186,47 +187,60 @@ class LinkStatusUpdate(BaseModel):
     link_status: Literal["unchecked", "verified", "invalid"]
     reason: str = Field(min_length=2, max_length=2000)
     restoration: LinkRestoration | None = None
+    expected_updated_at: str | None = Field(default=None, min_length=1, max_length=32)
 
 
-def _review_link_restoration(source: SourceRecord, review: LinkRestoration, user: User) -> dict:
-    if review.expected_updated_at != _iso(source.updated_at) or review.course_name != source.course_name:
+def _check_source_revision(source: SourceRecord, expected: str | None, *, required: bool = False) -> None:
+    if (required or expected is not None) and expected != _iso(source.updated_at):
         raise HTTPException(409, "来源已变更，请刷新目录后重新核查。")
-    if not review.confirm_reviewed:
-        raise HTTPException(422, "请确认已核查原始链接、适用范围与当前使用许可。")
-    _validate_source_url(source.url)
-    if source.status != "active" or source.permission not in VISIBLE_PERMISSIONS:
-        raise HTTPException(409, "请先核查并更新已撤回或待确认的来源许可。")
+
+
+def _check_source_reactivation(source: SourceRecord, permission: str, excerpt: str | None) -> None:
+    if source.url or source.experience_id is None:
+        _validate_source_url(source.url)
     if source.course_id is not None and (not source.course or not source.course.active or
             (source.school, source.course_name) != (source.course.school, source.course.name)):
         raise HTTPException(409, "来源课程已停用或与登记范围不一致。")
     exp = source.experience
-    if source.experience_id is not None and (not exp or exp.status != "published" or
-            not exp.course.active or (exp.course_id, exp.term) != (source.course_id, source.term)):
+    if source.experience_id is not None and (not exp or exp.status != "published" or not exp.course
+            or not exp.course.active or (exp.course_id, exp.term) != (source.course_id, source.term)):
         raise HTTPException(409, "关联经验须已审核发布，且与来源范围一致。")
-    if source.permission in ALLOWED_RAG_PERMISSIONS:
-        if not (source.content_excerpt or "").strip() or _privacy_warnings(source.content_excerpt):
+    if permission in ALLOWED_RAG_PERMISSIONS:
+        if not (excerpt or "").strip() or _privacy_warnings(excerpt):
             raise HTTPException(422, "请先补充或脱敏获准使用的正文或摘要。")
         if exp and _privacy_warnings(" ".join([exp.raw_text, exp.difficulty, exp.assignments, exp.assessment, exp.advice])):
             raise HTTPException(422, "请先完成关联经验的隐私核查。")
 
-    previous = permission_snapshot(source)
+
+def _review_link_restoration(db: Session, source: SourceRecord, review: LinkRestoration, user: User) -> dict:
+    _check_source_revision(source, review.expected_updated_at, required=True)
+    if review.course_name != source.course_name:
+        raise HTTPException(409, "来源范围已变更，请刷新目录后重新核查。")
+    if not review.confirm_reviewed:
+        raise HTTPException(422, "请确认已核查原始链接、适用范围与当前使用许可。")
+    if source.status != "active" or source.permission not in VISIBLE_PERMISSIONS:
+        raise HTTPException(409, "请先核查并更新已撤回或待确认的来源许可。")
+    _check_source_reactivation(source, source.permission, source.content_excerpt)
+
+    proof = current_permission_evidence(db, source)
+    previous = permission_audit_ref(source, proof)
     if source.permission in ALLOWED_RAG_PERMISSIONS and source.experience_id is None:
         if review.basis_action == "replace":
-            validate_permission_basis(review.permission_basis, review.permission_basis_url, required=True)
-            record_permission_basis(source, review.permission_basis, review.permission_basis_url, user)
-        elif review.basis_action == "reuse" and previous and previous["verified_by"] and previous["verified_at"]:
-            if review.permission_basis or review.permission_basis_url:
-                raise HTTPException(422, "填写新依据时请选择更新许可依据。")
-            validate_permission_basis(previous["basis"].strip(), previous["url"] or "", required=True)
-        else:
+            validate_permission_basis(review)
+            if proof is None:
+                previous = permission_audit_ref(source, archive_legacy_permission(db, source))
+            proof = record_permission_basis(db, source, review, user, source.permission)
+        elif review.basis_action != "reuse" or proof is None:
             raise HTTPException(422, "请选择仍然有效的已核验记录，或填写新的许可依据。")
-    elif review.basis_action or review.permission_basis or review.permission_basis_url:
+        elif review.has_permission_evidence():
+            raise HTTPException(422, "填写新依据时请选择更新许可依据。")
+    elif review.basis_action or review.has_permission_evidence():
         raise HTTPException(422, "此来源无需登记外部内容许可依据。")
     return {
-        "confirm_reviewed": True, "url": source.url, "school": source.school, "course_id": source.course_id,
+        "confirm_reviewed": True, "school": source.school, "course_id": source.course_id,
         "course_name": source.course_name, "term": source.term, "claim_group": source.claim_group,
         "experience_id": source.experience_id, "permission": source.permission, "basis_action": review.basis_action,
-        "previous_permission_record": previous, "permission_record": permission_snapshot(source),
+        "previous_permission_record": previous, "permission_record": permission_audit_ref(source, proof),
     }
 
 class QuestionRequest(BaseModel):
@@ -987,8 +1001,24 @@ def create_app() -> FastAPI:
         }
 
     @app.post("/api/sources")
-    def register_source(body: SourceCreate, db: Session = Depends(get_db), user: User = Depends(require_roles("admin"))):
+    def register_source(
+        body: SourceCreate, request_id: UUID | None = Header(None, alias="Idempotency-Key"),
+        db: Session = Depends(get_db), user: User = Depends(require_roles("admin")),
+    ):
         lock_catalog(db)
+        request_key = request_id.hex if request_id else None
+        request_digest = sha256(body.model_dump_json().encode("utf-8")).hexdigest() if request_key else None
+        message = "来源已登记。仅允许范围内的内容可进入AI上下文；仅链接条目不参与评分。"
+        if request_key:
+            existing = db.scalar(select(SourceRecord).where(
+                SourceRecord.created_by == user.id, SourceRecord.registration_request_id == request_key,
+            ))
+            if existing:
+                if existing.registration_request_digest != request_digest:
+                    raise HTTPException(409, "此登记请求已用于其他内容，请刷新后重新提交。")
+                result = source_for_registry(db, existing, include_permission=True)
+                db.rollback()
+                return {"source": result, "message": message}
         _validate_source_url(body.url)
         course = db.get(Course, body.course_id) if body.course_id is not None else None
         if body.course_id is not None and (not course or not course.active):
@@ -1023,13 +1053,13 @@ def create_app() -> FastAPI:
                 raise HTTPException(status_code=422, detail="允许摘要或全文时，请登记获准内容")
             if _privacy_warnings(body.content_excerpt):
                 raise HTTPException(status_code=422, detail="登记正文或摘要可能包含邮箱或手机号，请先脱敏")
-            validate_permission_basis(body.permission_basis, body.permission_basis_url, required=True)
-        elif body.permission_basis or body.permission_basis_url:
+            validate_permission_basis(body)
+        elif body.has_permission_evidence():
             raise HTTPException(status_code=422, detail="仅在授予摘要或全文许可时登记许可依据。")
         occurrence = _parse_date(body.experience_date)
         if occurrence is not None and occurrence.date() > utcnow().date():
             raise HTTPException(status_code=422, detail="经历日期不能晚于今天（UTC）")
-        source_code = f"SRC-{uuid4().hex[:8].upper()}"
+        source_code = f"SRC-{uuid4().hex.upper()}"
         status_value = "active" if body.permission in {"link_only", "abstract_allowed", "full_text_allowed"} else ("withdrawn" if body.permission == "prohibited" else "pending")
         source = SourceRecord(
             source_code=source_code, title=body.title.strip(), author=body.author.strip(), organization=body.organization.strip(),
@@ -1040,18 +1070,20 @@ def create_app() -> FastAPI:
             official=body.official, current_official_fact=body.current_official_fact, major_course_change=body.major_course_change, unresolved_conflict=body.unresolved_conflict,
             has_concrete_scenario=body.has_concrete_scenario, has_actionable_detail=body.has_actionable_detail,
             experience_date=occurrence, published_at=_parse_date(body.published_at), obtained_at=_parse_date(body.obtained_at) or utcnow(),
-            created_by=user.id, demo_data=False)
-        if body.permission_basis:
-            record_permission_basis(source, body.permission_basis, body.permission_basis_url, user)
+            created_by=user.id, demo_data=False, registration_request_id=request_key,
+            registration_request_digest=request_digest)
         db.add(source)
         db.flush()
+        proof = None
+        if body.permission in ALLOWED_RAG_PERMISSIONS:
+            proof = record_permission_basis(db, source, body, user, body.permission)
         if body.claim_review:
             source.claim_review = claim_review_record(db, source, body.claim_group, body.claim_review, user)
             if (reason := score_eligibility_reason(source)) is not None:
                 raise HTTPException(422, reason)
         details = {
             "permission": source.permission, "status": source.status, "duplicate_of_id": source.duplicate_of_id,
-            "permission_record": permission_snapshot(source),
+            "permission_record": permission_audit_ref(source, proof),
         }
         if source.claim_review:
             details["claim_review"] = source.claim_review
@@ -1060,10 +1092,11 @@ def create_app() -> FastAPI:
             details["quality_review"] = source.quality_review
         _record_operation(db, user.id, "source.register", "source", source.id, details=details)
         db.commit()
-        return {"source": source_for_registry(db, source), "message": "来源已登记。仅允许范围内的内容可进入AI上下文；仅链接条目不参与评分。"}
+        return {"source": source_for_registry(db, source, include_permission=True), "message": message}
 
     @app.get("/api/sources")
-    def list_sources(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    def list_sources(response: Response, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+        response.headers["Cache-Control"] = "private, no-store"
         stmt = select(SourceRecord).options(joinedload(SourceRecord.experience), joinedload(SourceRecord.duplicate_of))
         privileged = has_role(user, "admin", "reviewer")
         if privileged:
@@ -1072,8 +1105,11 @@ def create_app() -> FastAPI:
             stmt = stmt.where(*public_source_filters())
         sources = db.scalars(stmt.order_by(SourceRecord.created_at.desc())).all()
         if privileged:
-            return {"results": [source_for_registry(db, item) | {"can_review_claim": may_review_source_claim(user, item)}
-                                for item in sources]}
+            admin = has_role(user, "admin")
+            return {"results": [
+                source_for_registry(db, item, include_permission=admin, summary=True)
+                | {"can_review_claim": may_review_source_claim(user, item)} for item in sources
+            ]}
         if not sources:
             return {"results": []}
         weights, version = get_score_config(db)
@@ -1115,7 +1151,7 @@ def create_app() -> FastAPI:
 
     @app.put("/api/sources/{source_id}/claim-review")
     def update_claim_review(
-        source_id: int, body: SourceReviewUpdate, db: Session = Depends(get_db),
+        source_id: SourceID, body: SourceReviewUpdate, db: Session = Depends(get_db),
         user: User = Depends(require_roles("reviewer", "admin")),
     ):
         lock_catalog(db)
@@ -1154,10 +1190,41 @@ def create_app() -> FastAPI:
             details["quality_review"] = source.quality_review
         _record_operation(db, user.id, "source.claim_review", "source", source.id, details=details)
         db.commit()
-        return {"source": source_for_registry(db, source), "message": "主张与来源核查已记录，当前评分已更新。"}
+        return {"source": source_for_registry(
+            db, source, include_permission=has_role(user, "admin"), include_review=True,
+        ), "message": "主张与来源核查已记录，当前评分已更新。"}
+
+    @app.get("/api/sources/{source_id}/registry")
+    def registry_source_detail(
+        source_id: SourceID, response: Response, db: Session = Depends(get_db),
+        user: User = Depends(require_roles("reviewer", "admin")),
+    ):
+        source = db.get(SourceRecord, source_id)
+        if not source:
+            raise HTTPException(404, "来源不存在")
+        response.headers["Cache-Control"] = "private, no-store"
+        return source_for_registry(
+            db, source, include_permission=has_role(user, "admin"), include_review=may_review_source_claim(user, source),
+        )
+
+    @app.get("/api/sources/{source_id}/permission-evidence/{evidence_id}")
+    def read_source_permission_evidence(
+        source_id: SourceID, evidence_id: SourceID, response: Response, db: Session = Depends(get_db),
+        _: User = Depends(require_roles("admin")),
+    ):
+        proof = db.scalar(select(SourcePermissionEvidence).join(
+            SourceRecord, SourceRecord.source_code == SourcePermissionEvidence.source_code,
+        ).where(SourcePermissionEvidence.id == evidence_id, SourceRecord.id == source_id))
+        if not proof:
+            raise HTTPException(404, "许可凭证不存在")
+        response.headers["Cache-Control"] = "private, no-store"
+        return {"id": proof.id, "grantor": proof.grantor, "usage": proof.usage, "reference": proof.reference,
+                "locator": proof.locator, "permission": proof.permission, "verified_by": proof.verified_by,
+                "verified_at": _iso(proof.verified_at), "basis": proof.basis, "url": proof.basis_url,
+                "legacy": proof.legacy}
 
     @app.get("/api/sources/{source_id}")
-    def get_source_detail(source_id: int, db: Session = Depends(get_db)):
+    def get_source_detail(source_id: SourceID, db: Session = Depends(get_db)):
         source = db.scalar(
             select(SourceRecord).options(joinedload(SourceRecord.experience), joinedload(SourceRecord.duplicate_of))
             .where(SourceRecord.id == source_id, *public_source_filters())
@@ -1167,52 +1234,76 @@ def create_app() -> FastAPI:
         return source_dict(db, source)
 
     @app.put("/api/sources/{source_id}/permission")
-    def update_source_permission(source_id: int, body: PermissionUpdate, db: Session = Depends(get_db), user: User = Depends(require_roles("admin"))):
+    def update_source_permission(source_id: SourceID, body: PermissionUpdate, db: Session = Depends(get_db), user: User = Depends(require_roles("admin"))):
         lock_catalog(db)
         source = db.get(SourceRecord, source_id)
         if not source:
             raise HTTPException(status_code=404, detail="来源不存在")
-        old = source.permission
+        _check_source_revision(source, body.expected_updated_at)
+        old_permission = source.permission
+        old_status = source.status
         old_excerpt = source.content_excerpt
-        previous_record = permission_snapshot(source)
-        if (body.permission in VISIBLE_PERMISSIONS and source.experience_id is not None
-                and (not source.experience or source.experience.status != "published")):
-            raise HTTPException(status_code=409, detail="关联经验须经重新审核发布后才能启用来源")
+        proof = current_permission_evidence(db, source)
+        previous_record = permission_audit_ref(source, proof)
+        if _privacy_warnings(body.reason):
+            raise HTTPException(422, "请先移除变更理由中的私人联系方式。")
+
+        new_excerpt = ""
         if body.permission in ALLOWED_RAG_PERMISSIONS:
             if not body.confirm_reviewed:
-                raise HTTPException(status_code=400, detail="请确认已重新核查出处、作者、适用范围与使用许可")
+                raise HTTPException(400, "请确认已重新核查出处、作者、适用范围与使用许可")
             new_excerpt = body.content_excerpt
-            if new_excerpt is None and old == body.permission:
-                new_excerpt = source.content_excerpt
-            if not new_excerpt:
-                raise HTTPException(status_code=422, detail="此来源没有已获准保存的正文/摘要，请先补充获准内容")
-            if _privacy_warnings(new_excerpt):
-                raise HTTPException(status_code=422, detail="正文/摘要包含可能的邮箱或手机号；请先脱敏再保存")
-            if source.experience_id is None:
-                new_grant = old != body.permission or new_excerpt != old_excerpt or source.status != "active"
-                validate_permission_basis(body.permission_basis, body.permission_basis_url, required=new_grant)
-                if body.permission_basis:
-                    record_permission_basis(source, body.permission_basis, body.permission_basis_url, user)
-            elif body.permission_basis or body.permission_basis_url:
-                raise HTTPException(status_code=422, detail="站内经验的来源许可随经验审核记录维护。")
-            source.content_excerpt = new_excerpt
-        else:
-            if body.permission_basis or body.permission_basis_url:
-                raise HTTPException(status_code=422, detail="仅在授予摘要或全文许可时登记许可依据。")
-            source.content_excerpt = ""
-            clear_permission_basis(source)
+            if new_excerpt is None and old_permission == body.permission:
+                new_excerpt = old_excerpt
+            if not new_excerpt or _privacy_warnings(new_excerpt):
+                raise HTTPException(422, "请填写获准使用且不含私人联系方式的正文或摘要。")
+        elif body.has_permission_evidence():
+            raise HTTPException(422, "仅在授予摘要或全文许可时登记许可依据。")
+
+        restoring = body.permission in VISIBLE_PERMISSIONS and (
+            old_status != "active" or old_permission not in VISIBLE_PERMISSIONS
+        )
+        if body.permission in VISIBLE_PERMISSIONS and (restoring or old_permission != body.permission
+                or new_excerpt != old_excerpt or body.has_permission_evidence()):
+            _check_source_reactivation(source, body.permission, new_excerpt)
+        new_grant = body.permission in ALLOWED_RAG_PERMISSIONS and (
+            restoring or old_permission != body.permission or new_excerpt != old_excerpt
+        )
+        if body.permission in ALLOWED_RAG_PERMISSIONS and source.experience_id is None:
+            if new_grant or body.has_permission_evidence():
+                validate_permission_basis(body)
+        elif body.has_permission_evidence():
+            raise HTTPException(422, "站内经验的来源许可随经验审核记录维护。")
+        if restoring:
+            _check_source_revision(source, body.expected_updated_at, required=True)
+
+        replacing_evidence = body.permission in ALLOWED_RAG_PERMISSIONS and source.experience_id is None and (
+            new_grant or body.has_permission_evidence()
+        )
+        if proof is None and (replacing_evidence or body.permission not in ALLOWED_RAG_PERMISSIONS):
+            previous_record = permission_audit_ref(source, archive_legacy_permission(db, source))
+        source.content_excerpt = new_excerpt
         source.permission = body.permission
+        if replacing_evidence:
+            proof = record_permission_basis(db, source, body, user, body.permission)
+        elif body.permission not in ALLOWED_RAG_PERMISSIONS:
+            clear_permission_basis(source)
+            proof = None
+
         if body.permission in {"pending", "prohibited"}:
             source.status = "withdrawn" if body.permission == "prohibited" else "pending"
-            source.withdrawal_reason = body.reason.strip()
+            source.withdrawal_reason = body.reason
         else:
             source.status = "active"
-            source.withdrawal_reason = ""
+            if source.link_status != "invalid":
+                source.withdrawal_reason = ""
+        source.updated_at = utcnow()
         content_changed = old_excerpt != source.content_excerpt
         details = {
-            "old_permission": old, "new_permission": body.permission, "reason": body.reason.strip(),
+            "old_permission": old_permission, "new_permission": body.permission, "reason": body.reason,
+            "old_source_status": old_status, "new_source_status": source.status,
             "content_changed": content_changed,
-            "previous_permission_record": previous_record, "permission_record": permission_snapshot(source),
+            "previous_permission_record": previous_record, "permission_record": permission_audit_ref(source, proof),
         }
         if content_changed and source.claim_review:
             details["invalidated_claim_review"] = source.claim_review
@@ -1222,23 +1313,28 @@ def create_app() -> FastAPI:
             source.quality_review = source.quality_review | {"scenario_basis": None, "actionable_basis": None}
             details["quality_review"] = source.quality_review
         _record_operation(db, user.id, "source.permission.update", "source", source.id, details=details)
-        db.commit(); db.refresh(source)
-        return {"source": source_for_registry(db, source), "message": "权限状态已更新；后续检索会即时应用当前权限和状态过滤。"}
+        db.commit()
+        db.refresh(source)
+        return {"source": source_for_registry(db, source, include_permission=True),
+                "message": "权限状态已更新；后续检索会即时应用当前权限和状态过滤。"}
 
     @app.put("/api/sources/{source_id}/link-status")
-    def update_source_link_status(source_id: int, body: LinkStatusUpdate, db: Session = Depends(get_db), user: User = Depends(require_roles("admin"))):
+    def update_source_link_status(source_id: SourceID, body: LinkStatusUpdate, db: Session = Depends(get_db), user: User = Depends(require_roles("admin"))):
         lock_catalog(db)
         source = db.get(SourceRecord, source_id)
         if not source:
             raise HTTPException(status_code=404, detail="来源不存在")
         if not source.url.strip():
             raise HTTPException(status_code=409, detail="该记录使用平台内部稳定ID，无外部链接需要核验")
+        _check_source_revision(source, body.expected_updated_at)
+        if _privacy_warnings(body.reason):
+            raise HTTPException(422, "请先移除核验理由中的私人联系方式。")
         old_status = source.link_status
         details = {"old_status": old_status, "new_status": body.link_status, "reason": body.reason}
         if old_status == "invalid" and body.link_status != "invalid":
             if body.link_status != "verified" or body.restoration is None:
                 raise HTTPException(409, "失效链接须完成恢复核查，才能重新公开。")
-            details["restoration"] = _review_link_restoration(source, body.restoration, user)
+            details["restoration"] = _review_link_restoration(db, source, body.restoration, user)
             source.withdrawal_reason = ""
         elif body.restoration is not None:
             raise HTTPException(409, "当前链接状态已变更，请刷新目录。")
@@ -1254,7 +1350,7 @@ def create_app() -> FastAPI:
             "unchecked": "链接已设为待核验。AI 问答引用外部链接前须核验。",
             "verified": "链接已核验。AI 问答将按使用许可和适用范围筛选证据。",
         }
-        return {"source": source_for_registry(db, source), "message": messages[body.link_status]}
+        return {"source": source_for_registry(db, source, include_permission=True), "message": messages[body.link_status]}
 
     @app.get("/api/credibility")
     def credibility(course_id: int | None = None, db: Session = Depends(get_db)):
@@ -1286,12 +1382,18 @@ def create_app() -> FastAPI:
     async def ask_question(
         body: QuestionRequest, db: Session = Depends(get_db), user: User | None = Depends(get_optional_user),
     ):
+        user_id = user.id if user else None
         question = body.question.strip()
         if len(question) < 3:
             raise HTTPException(status_code=422, detail="请输入至少3个非空白字符")
         private = bool(PRIVATE_REQUEST.search(question) or _privacy_warnings(question))
         course_id, term = (None, None) if private else resolve_scope(db, question, body.course_id, body.term)
         started_at = utcnow()
+
+        def fresh_qa_source_ids(ids: list[int]) -> set[int]:
+            with SessionLocal() as check_db:
+                return current_qa_source_ids(check_db, ids, started_at)
+
         official_only = bool(OFFICIAL_QUESTION.search(question))
         historical = bool(HISTORICAL_APPLICABILITY.search(question))
         information = interface_information(question) if not private else None
@@ -1318,9 +1420,9 @@ def create_app() -> FastAPI:
             score_run = ScoreRun(weights, version, started_at)
             evidence = await retrieve_evidence(
                 db, question, course_id=course_id, term=term, official_only=official_only and not historical,
-                historical=historical, score_run=score_run,
+                historical=historical, score_run=score_run, validate_candidates=fresh_qa_source_ids,
             )
-            current_ids = current_qa_source_ids(db, [item["id"] for item in evidence], started_at)
+            current_ids = fresh_qa_source_ids([item["id"] for item in evidence])
             evidence = [item for item in evidence if item["id"] in current_ids]
             answer_text, model_mode, used_ids = await answer_from_evidence(question, evidence)
             if official_only and not used_ids:
@@ -1330,10 +1432,17 @@ def create_app() -> FastAPI:
                     "sufficiency": "insufficient", "model_mode": model_mode, "citations": [],
                     "clarification": clarification, "course_id": course_id, "notice": "", "demo_warning": ""}
         if used_ids:
-            current_ids = current_qa_source_ids(db, used_ids, started_at)
-            if current_ids != set(used_ids):
-                answer_text, model_mode, used_ids = await answer_from_evidence(question, [])
-                evidence = []
+            # Start a fresh, short write transaction shared with source and catalog changes.
+            db.rollback()
+            try:
+                lock_catalog(db)
+                current_ids = current_qa_source_ids(db, [item["id"] for item in evidence], started_at)
+            except SQLAlchemyError as error:
+                db.rollback()
+                raise HTTPException(503, "回答和引用未保存，请稍后重试。") from error
+            if len(current_ids) != len(evidence):
+                answer_text = "原资料的引用资格已变更，请重新提问。"
+                model_mode, used_ids, evidence = "insufficient", [], []
         evidence_by_id = {item["id"]: item for item in evidence}
         used = [evidence_by_id[source_id] for source_id in dict.fromkeys(used_ids)]
         primary = [item for item in used if item.get("citation_use") != "supplement"]
@@ -1357,10 +1466,10 @@ def create_app() -> FastAPI:
             sufficiency = "supported"
         stats_term = term if term and re.fullmatch(r"20[0-9]{2}[春夏秋冬]", term) else None
         answer = AnswerRecord(question=question, answer_text=answer_text,
-                              user_id=user.id if user else None, course_id=course_id, term=stats_term,
+                              user_id=user_id, course_id=course_id, term=stats_term,
                               evidence_gap=retrieval_attempted and not primary, sufficiency=sufficiency,
                               note="; ".join(sorted({item.get("scope_note", "") for item in evidence if item.get("scope_note")})), model_mode=model_mode)
-        if user is not None and used and score_run is not None:
+        if user_id is not None and used and score_run is not None:
             answer.score_replay = capture_score_replay(score_run, used, conflicts)
         try:
             db.add(answer)
@@ -1393,7 +1502,7 @@ def create_app() -> FastAPI:
                               "quality_breakdown": item.get("quality_breakdown"),
                               "limitations": item.get("limitations", []), "citation_use": item["citation_use"],
                               "quote": citation_excerpt(item), "stance": item["stance"], "scope_note": item.get("scope_note", ""), "demo_data": item.get("demo_data", False)})
-        return {"answer_id": answer.id, "can_vote": user is not None, "question": body.question, "answer": answer_text, "sufficiency": answer.sufficiency,
+        return {"answer_id": answer.id, "can_vote": user_id is not None, "question": body.question, "answer": answer_text, "sufficiency": answer.sufficiency,
                 "model_mode": model_mode, "citations": citations, "next_view": next_view,
                 "evidence_has_conflict": bool(used and has_conflict),
                 "scoring_rule": {"version": score_run.version, "weights": score_run.weights,
@@ -1532,6 +1641,19 @@ def create_app() -> FastAPI:
              **({"resolution_log_id": f.resolution_log_id} if can_review else {})}
             for f in db.scalars(statement)
         ]}
+
+    @app.get("/api/feedback/{feedback_id}/source")
+    def read_feedback_source(
+        feedback_id: SourceID, response: Response, db: Session = Depends(get_db),
+        _: User = Depends(require_roles("reviewer", "admin")),
+    ):
+        source = db.scalar(select(SourceRecord).join(
+            Feedback, and_(Feedback.target_type == "source", Feedback.target_id == SourceRecord.id),
+        ).where(Feedback.id == feedback_id))
+        if not source:
+            raise HTTPException(404, "反馈的关联来源不可用。")
+        response.headers["Cache-Control"] = "private, no-store"
+        return source_dict(db, source)
 
     @app.get("/api/feedback/{feedback_id}/history")
     def read_feedback_history(

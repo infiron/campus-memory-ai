@@ -120,7 +120,10 @@ function bindMaintenanceDetails(details, candidateId) {
         <p data-maintenance-save-status class="small" role="status"></p>
       </form>`;
     content.querySelectorAll("[data-maintenance-source]").forEach((button, index) => {
-      button.addEventListener("click", () => showSourceDetail(data.sources[index]));
+      button.addEventListener("click", () => readSourceForAction(button, path, current => {
+        const source = current.sources.find(item => item.id === data.sources[index].id);
+        if (source) showSourceDetail(source);
+      }));
     });
     const history = content.querySelector("[data-maintenance-history]");
     const form = content.querySelector("form");

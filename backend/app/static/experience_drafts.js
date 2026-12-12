@@ -111,7 +111,7 @@ function clearSavedExperienceInputs(key, names) {
   if (!Object.keys(changes).length) experienceDraftChanges.delete(key);
 }
 
-function createExperienceRequestId() {
+function createRequestId() {
   const bytes = crypto.getRandomValues(new Uint8Array(16));
   return Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join("");
 }
@@ -175,7 +175,7 @@ function bindExperienceDraftWorkflow(host, experience) {
         });
       } else {
         experienceCreateAttempt ??= {
-          id: createExperienceRequestId(), body
+          id: createRequestId(), body
         };
         response = await api("/experiences", {
           method: "POST", headers: { "Idempotency-Key": experienceCreateAttempt.id },

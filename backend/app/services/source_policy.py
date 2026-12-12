@@ -32,10 +32,25 @@ def ai_evidence_filters():
     ]
 
 
+def source_content_unavailable_reason(source: SourceRecord) -> str | None:
+    if source.status != "active":
+        return "来源当前未启用。"
+    if source.permission not in ALLOWED_RAG_PERMISSIONS:
+        return "当前许可不允许访问正文。"
+    if source.duplicate_of_id is not None:
+        return "转载来源请查阅原始记录。"
+    if source.url and source.link_status == "invalid":
+        return "外部链接当前失效。"
+    if source.course_id is not None and (not source.course or not source.course.active):
+        return "关联课程当前不可用。"
+    if source.experience_id is not None:
+        experience = source.experience
+        if not experience or experience.status != "published" or not experience.course or not experience.course.active:
+            return "关联经验当前未发布或课程不可用。"
+    if not (source.content_excerpt or "").strip():
+        return "来源当前没有可用正文。"
+    return None
+
+
 def can_use_as_evidence(source: SourceRecord) -> bool:
-    return bool(
-        source and source.status == "active" and source.permission in ALLOWED_RAG_PERMISSIONS
-        and source.duplicate_of_id is None and not (source.url and source.link_status == "invalid")
-        and (source.content_excerpt or "").strip()
-        and (source.experience_id is None or (source.experience and source.experience.status == "published"))
-    )
+    return source_content_unavailable_reason(source) is None

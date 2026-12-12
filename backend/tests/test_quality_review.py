@@ -1,6 +1,8 @@
 import pytest
 from sqlalchemy import create_engine, select, text
 
+from conftest import SYNTHETIC_PROOF
+
 from app import database, main
 from app.database import SessionLocal
 from app.models import EvidenceLink, Experience
@@ -33,7 +35,7 @@ def test_external_locator_and_attribution_points_are_separate(client, tokens):
     changed = client.put(f"/api/sources/{source['id']}/permission", headers=admin, json={
         "permission": "abstract_allowed", "confirm_reviewed": True,
         "reason": "合成换稿测试", "content_excerpt": "合成替换摘要，需重新核查内容。",
-        "permission_basis": "重新核实摘要许可。",
+        **SYNTHETIC_PROOF, "permission_basis": "重新核实摘要许可。",
     })
     assert changed.status_code == 200, changed.text
     updated = detail(client, source)

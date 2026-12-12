@@ -73,10 +73,17 @@ def ensure_schema_compatibility() -> None:
                 "permission_basis_url": "VARCHAR(2000)",
                 "permission_verified_by": "INTEGER REFERENCES users(id)",
                 "permission_verified_at": "TIMESTAMP",
+                "registration_request_id": "VARCHAR(32)",
+                "registration_request_digest": "VARCHAR(64)",
             }
             for column, definition in permission_columns.items():
                 if column not in columns:
                     connection.execute(text(f"ALTER TABLE source_records ADD COLUMN {column} {definition}"))
+            if "created_by" in columns:
+                connection.execute(text(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS uq_sources_creator_registration_request "
+                    "ON source_records (created_by, registration_request_id)"
+                ))
     if "experiences" in tables:
         experience_columns = {column["name"] for column in inspect(engine).get_columns("experiences")}
         with engine.begin() as connection:

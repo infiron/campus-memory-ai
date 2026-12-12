@@ -106,6 +106,7 @@ class Experience(Base):
 
 class SourceRecord(Base):
     __tablename__ = "source_records"
+    __table_args__ = (Index("uq_sources_creator_registration_request", "created_by", "registration_request_id", unique=True),)
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     source_code: Mapped[str] = mapped_column(String(40), unique=True, index=True, default="")
     experience_id: Mapped[int | None] = mapped_column(ForeignKey("experiences.id"), nullable=True, unique=True, index=True)
@@ -144,6 +145,8 @@ class SourceRecord(Base):
     obtained_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     score_reference_date: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    registration_request_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    registration_request_digest: Mapped[str | None] = mapped_column(String(64), nullable=True)
     demo_data: Mapped[bool] = mapped_column(Boolean, default=False)
     withdrawal_reason: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
@@ -152,6 +155,24 @@ class SourceRecord(Base):
     course: Mapped[Course | None] = relationship()
     permission_verifier: Mapped[User | None] = relationship(foreign_keys=[permission_verified_by])
     duplicate_of: Mapped["SourceRecord | None"] = relationship(remote_side=[id], foreign_keys=[duplicate_of_id])
+
+class SourcePermissionEvidence(Base):
+    __tablename__ = "source_permission_evidence"
+    __table_args__ = (UniqueConstraint("source_code", "verified_at"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    source_code: Mapped[str] = mapped_column(ForeignKey("source_records.source_code"), index=True)
+    grantor: Mapped[str | None] = mapped_column(String(200))
+    usage: Mapped[str | None] = mapped_column(String(1000))
+    locator: Mapped[str] = mapped_column(Text)
+    reference: Mapped[str | None] = mapped_column(String(2000))
+    basis: Mapped[str | None] = mapped_column(Text)
+    basis_url: Mapped[str | None] = mapped_column(String(2000))
+    permission: Mapped[str] = mapped_column(String(40))
+    verified_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    verified_at: Mapped[datetime | None] = mapped_column(DateTime)
+    legacy: Mapped[bool] = mapped_column(Boolean, default=False)
+
 
 class AnswerRecord(Base):
     __tablename__ = "answer_records"

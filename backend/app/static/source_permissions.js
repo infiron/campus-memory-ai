@@ -2,24 +2,30 @@ const sourceContentPermissions = new Set(["abstract_allowed", "full_text_allowed
 
 function permissionBasisFields(hint) {
   return `<div class="form-grid hidden" data-permission-basis-fields>
-    <label class="field span-2"><span class="field-label">许可依据</span>
+    <label class="field"><span class="field-label">授权方</span>
+      <input class="input" name="permission_grantor" minlength="2" maxlength="200">
+    </label>
+    <label class="field"><span class="field-label">获准用途</span>
+      <input class="input" name="permission_usage" minlength="2" maxlength="1000">
+    </label>
+    <label class="field span-2"><span class="field-label">可追溯的许可依据编号或链接</span>
+      <input class="input" name="permission_reference" minlength="2" maxlength="2000">
+    </label>
+    <label class="field span-2"><span class="field-label">补充核查说明（可选）</span>
       <textarea class="textarea" name="permission_basis" rows="3" minlength="2" maxlength="1000"
         aria-describedby="permission-basis-${hint.id}"></textarea>
     </label>
     <p id="permission-basis-${hint.id}" class="small muted span-2">${hint.text}</p>
-    <label class="field span-2"><span class="field-label">公开许可链接（可选）</span>
-      <input class="input" name="permission_basis_url" type="url" maxlength="2000" placeholder="https://…">
-    </label>
   </div>`;
 }
 
 function syncPermissionBasisFields(form, allowed, required) {
   const fields = form.querySelector("[data-permission-basis-fields]");
   fields.classList.toggle("hidden", !allowed);
-  form.elements.permission_basis.disabled = !allowed;
-  form.elements.permission_basis_url.disabled = !allowed;
-  const url = form.elements.permission_basis_url.value.trim();
-  form.elements.permission_basis.required = required || (allowed && Boolean(url));
+  const controls = [...fields.querySelectorAll("input, textarea")];
+  const hasInput = controls.some(field => field.value.trim());
+  for (const field of fields.querySelectorAll("input")) field.required = allowed && (required || hasInput);
+  for (const field of controls) field.disabled = !allowed;
 }
 
 function bindSourceCreationBasis(form) {
@@ -29,22 +35,22 @@ function bindSourceCreationBasis(form) {
     form.elements.confirm_reviewed.required = allowed;
   };
   form.elements.permission.addEventListener("change", sync);
-  form.elements.permission_basis_url.addEventListener("input", sync);
+  form.querySelector("[data-permission-basis-fields]").addEventListener("input", sync);
   sync();
 }
 
 function renderPermissionRecord(source) {
   if (!Object.hasOwn(source, "permission_record")) return "";
   const record = source.permission_record;
-  if (!record) {
-    const label = sourceContentPermissions.has(source.permission) ? "未记录许可依据" : "未授予摘要或全文许可";
-    return `<p class="small muted">${label}</p>`;
-  }
+  const pending = source.permission_review_required ? '<p class="small muted">历史许可待复核</p>' : "";
+  if (!record) return pending;
   const verified = record.verified_at ? new Date(record.verified_at).toLocaleString("zh-CN") : "日期未记录";
   const verifier = record.verifier_name || (record.verified_by ? `#${record.verified_by}` : "核验人未记录");
-  return `<details>
+  return `${pending}<details>
     <summary>查看许可依据</summary>
-    <p class="small">${esc(record.basis)}</p>
+    ${record.evidence_id ? `<p class="small">授权方 ${esc(record.grantor)} · 获准用途 ${esc(record.usage)}
+      <br>原始来源 ${esc(record.locator)}<br>许可凭证 ${esc(record.reference)}</p>` : ""}
+    ${record.basis ? `<p class="small">${esc(record.basis)}</p>` : ""}
     <p class="small muted">核验人 ${esc(verifier)} · ${esc(verified)}</p>
     ${record.url ? `<a class="small" href="${esc(record.url)}" target="_blank" rel="noopener noreferrer">查看公开许可链接</a>` : ""}
   </details>`;
@@ -53,7 +59,7 @@ function renderPermissionRecord(source) {
 function openSourceRestorationDialog(host, source) {
   const externalContent = sourceContentPermissions.has(source.permission) && source.experience_id == null;
   const record = source.permission_record;
-  const canReuse = Boolean(record?.verified_by && record?.verified_at && record.basis?.trim().length >= 2);
+  const canReuse = Boolean(record?.evidence_id && !source.permission_review_required);
   const dialog = document.createElement("dialog");
   dialog.className = "dialog-card wide-dialog";
   dialog.setAttribute("aria-labelledby", "restore-link-title");
@@ -177,7 +183,7 @@ function openSourcePermissionDialog(host, source) {
     sync();
   });
   excerpt.addEventListener("input", sync);
-  form.elements.permission_basis_url.addEventListener("input", sync);
+  form.querySelector("[data-permission-basis-fields]").addEventListener("input", sync);
   dialog.querySelectorAll("[data-permission-close]").forEach(button => {
     button.addEventListener("click", () => dialog.close());
   });
@@ -188,6 +194,7 @@ function openSourcePermissionDialog(host, source) {
     if (save.disabled) return;
     const body = Object.fromEntries(new FormData(form));
     body.confirm_reviewed = form.elements.confirm_reviewed.checked;
+    body.expected_updated_at = source.updated_at;
     save.disabled = true;
     status.textContent = "正在保存许可…";
     try {

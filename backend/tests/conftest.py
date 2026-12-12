@@ -20,6 +20,13 @@ from app.main import app
 from app.database import engine
 
 
+SYNTHETIC_PROOF = {
+    "permission_grantor": "合成测试授权方",
+    "permission_usage": "允许教学测试保存并使用获准内容",
+    "permission_reference": "synthetic-authorization-record",
+}
+
+
 @pytest.fixture(scope="session")
 def client():
     try:

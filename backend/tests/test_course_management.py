@@ -8,6 +8,8 @@ import pytest
 
 from sqlalchemy import select
 
+from conftest import SYNTHETIC_PROOF
+
 from app.database import SessionLocal
 from app.models import User
 from app.services import ai, retrieval
@@ -449,7 +451,7 @@ def test_visibility_filters_provider_inputs_and_preserves_linked_application(cli
             "source_type": "external_answer", "url": f"https://example.org/visibility-model/{tag}",
             "claim_group": "编号绳结验证法", "content_excerpt": excerpt,
             "published_at": datetime.now(timezone.utc).date().isoformat(), "permission": "abstract_allowed",
-            "permission_basis": "合成数据验收授权", "confirm_reviewed": True,
+            **SYNTHETIC_PROOF, "permission_basis": "合成数据验收授权", "confirm_reviewed": True,
         })
         assert created.status_code == 200, created.text
         source = created.json()["source"]

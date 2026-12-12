@@ -6,12 +6,15 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
+from conftest import SYNTHETIC_PROOF
+
 from app.services import ai, retrieval
 
 
 def test_embedding_receives_only_eligible_excerpt(monkeypatch):
     base = dict(status="active", permission="abstract_allowed", duplicate_of_id=None, url="",
                 link_status="verified", experience_id=None, experience=None, course_id=1,
+                course=SimpleNamespace(active=True),
                 school="BIT", term="2026秋", title="课程", course_name="测试",
                 content_excerpt="复习时建议先整理笔记", unresolved_conflict=False, claim_review=None, claim_group="合成复习")
     overrides = [
@@ -20,11 +23,12 @@ def test_embedding_receives_only_eligible_excerpt(monkeypatch):
         {"url": "https://example.org", "link_status": "invalid"}, {"duplicate_of_id": 1},
         {"experience_id": 41, "experience": SimpleNamespace(status="draft", raw_text="不公开的原文")},
         {"term": "2026春"},
-        {"experience_id": 42, "experience": SimpleNamespace(status="published", raw_text="未获准进入模型的全文")},
+        {"experience_id": 42, "experience": SimpleNamespace(status="published", course=SimpleNamespace(active=True), raw_text="未获准进入模型的全文")},
         {"term": "", "content_excerpt": "复习时可按章节整理笔记，学期未知。"},
         {"url": "https://example.invalid/pending", "link_status": "unchecked"},
         {"url": "https://example.invalid/demo", "link_status": "demo_placeholder"},
         {"url": "https://example.invalid/verified", "link_status": "verified"},
+        {"course": SimpleNamespace(active=False)},
     ]
     candidates = [SimpleNamespace(**(base | kw | {"id": i})) for i, kw in enumerate(overrides, 1)]
     requests = []
@@ -190,7 +194,7 @@ def test_credibility_groups_by_term_and_retains_complete_ties(client, tokens):
             "course_id": course["id"], "term": term, "claim_group": "彩色标记复习样例",
             "published_at": "2026-11-01", "content_excerpt": f"合成独立记录 {suffix}：使用分色记录梳理归纳证明。",
             "claim_review": {"scope": "term_specific", "origin": "independent", "basis": f"核查独立材料 {suffix}。"},
-            "permission_basis": "合成验收资料的已核查许可。",
+            **SYNTHETIC_PROOF, "permission_basis": "合成验收资料的已核查许可。",
             "permission": "abstract_allowed", "confirm_reviewed": True, "author_verified": True,
             "has_concrete_scenario": True, "has_actionable_detail": True,
         })
@@ -376,7 +380,7 @@ def test_official_questions_require_current_official_evidence(client, tokens):
         "course_id": course["id"], "term": "2026春", "url": "https://example.org/synthetic-assessment",
         "claim_group": "合成教学公告", "source_type": "official_document",
         "official": True, "current_official_fact": True, "permission": "abstract_allowed",
-        "permission_basis": "合成验收资料的已核查许可。",
+        **SYNTHETIC_PROOF, "permission_basis": "合成验收资料的已核查许可。",
         "confirm_reviewed": True, "content_excerpt": "合成案例中，线性代数期末考试占总评百分比为百分之六十。",
     })
     assert source.status_code == 200, source.text
@@ -408,7 +412,7 @@ def test_ai_requires_verified_links_and_rechecks_saved_answers(client, tokens):
         "title": "石榴铅笔法练习（合成验收）", "course_id": course["id"], "term": term,
         "url": "https://example.invalid/check-pencil-source", "claim_group": "合成验收石榴铅笔",
         "source_type": "external_answer", "permission": "abstract_allowed",
-        "confirm_reviewed": True, "permission_basis": "仅供自动化验收的合成资料。",
+        "confirm_reviewed": True, **SYNTHETIC_PROOF, "permission_basis": "仅供自动化验收的合成资料。",
         "content_excerpt": "石榴铅笔法使用两种颜色区分证明步骤和结论。",
     })
     assert created.status_code == 200, created.text
@@ -493,7 +497,7 @@ def test_source_feedback_requires_a_matching_correction_record(client, tokens):
     def create_source(name):
         response = client.post("/api/sources", headers=admin, json={
             "title": f"反馈验收 {name}", "url": f"https://example.org/feedback-{name}",
-            "permission_basis": "合成验收资料的已核查许可。",
+            **SYNTHETIC_PROOF, "permission_basis": "合成验收资料的已核查许可。",
             "claim_group": "反馈验收", "permission": "abstract_allowed", "confirm_reviewed": True,
             "content_excerpt": "更新前的获准摘要。",
         })
@@ -505,7 +509,7 @@ def test_source_feedback_requires_a_matching_correction_record(client, tokens):
     def update_excerpt(source_id, excerpt):
         response = client.put(f"/api/sources/{source_id}/permission", headers=admin, json={
             "permission": "abstract_allowed", "reason": "重新核对并保存获准摘要",
-            "permission_basis": "合成验收资料的已核查许可。",
+            **SYNTHETIC_PROOF, "permission_basis": "合成验收资料的已核查许可。",
             "content_excerpt": excerpt, "confirm_reviewed": True,
         })
         assert response.status_code == 200, response.text

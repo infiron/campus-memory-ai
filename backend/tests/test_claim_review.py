@@ -3,6 +3,8 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest
 from sqlalchemy import create_engine, select, text
 
+from conftest import SYNTHETIC_PROOF
+
 from app import database, main
 from app.database import SessionLocal
 from app.models import EvidenceLink, Experience, SourceRecord
@@ -26,7 +28,7 @@ def create_source(client, admin, course, tag, review=None, **changes):
         "content_excerpt": f"合成材料 {tag}：用紫色索引标签核对证明，再分别整理不理解的步骤。",
         "permission": "abstract_allowed", "confirm_reviewed": True, "author_verified": True,
         "published_at": "2026-06-01", "has_concrete_scenario": True, "has_actionable_detail": True,
-        "permission_basis": "已核查合成摘要许可，用于本地验收。",
+        **SYNTHETIC_PROOF, "permission_basis": "已核查合成摘要许可，用于本地验收。",
     } | changes
     if review is not None:
         body["claim_review"] = review
@@ -159,7 +161,7 @@ def test_suggestions_and_claim_review_require_permission_scope_and_freshness(cli
     edit_content = client.put(f"/api/sources/{pending['id']}/permission", headers=admin, json={
         "permission": "abstract_allowed", "confirm_reviewed": True, "reason": "合成材料更正",
         "content_excerpt": "改正后的合成摘录，需重新独立核查。",
-        "permission_basis": "重新核实许可。",
+        **SYNTHETIC_PROOF, "permission_basis": "重新核实许可。",
     })
     assert edit_content.status_code == 200, edit_content.text
     assert detail(client, original)["score_a"] == 50

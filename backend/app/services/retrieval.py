@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from datetime import datetime, timezone
 import re
 from .embeddings import semantic_similarity_map
@@ -8,7 +9,10 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload
 from ..models import SourceRecord, Experience, Course
 from .scoring import ScoreRun, score_formula, score_source, get_score_config, source_occurrence_date
-from .source_policy import ALLOWED_RAG_PERMISSIONS, ai_evidence_filters, can_use_as_evidence, public_source_filters
+from .source_policy import (
+    ALLOWED_RAG_PERMISSIONS, ai_evidence_filters, can_use_as_evidence, public_source_filters,
+    source_content_unavailable_reason,
+)
 
 
 def tokenize(text: str) -> set[str]:
@@ -86,7 +90,10 @@ def source_dict(
     }
     if source.permission == "link_only":
         result["permission_note"] = "该来源仅允许展示链接；平台不展示/处理其正文，不参与内容评分或AI生成。"
-    if include_content and source.permission in ALLOWED_RAG_PERMISSIONS:
+    unavailable_reason = source_content_unavailable_reason(source)
+    if unavailable_reason:
+        result["content_unavailable_reason"] = unavailable_reason
+    if include_content and unavailable_reason is None:
         result["content_excerpt"] = source.content_excerpt or ""
         if source.experience and source.permission == "full_text_allowed":
             result["raw_text"] = source.experience.raw_text
@@ -240,6 +247,7 @@ def _citation_scope(source: SourceRecord, item: dict, term: str | None, historic
 async def retrieve_evidence(
     db: Session, question: str, course_id: int | None = None, term: str | None = None, limit: int = 6,
     *, official_only: bool = False, historical: bool = False, score_run: ScoreRun | None = None,
+    validate_candidates: Callable[[list[int]], set[int]] | None = None,
 ) -> list[dict]:
     candidates = _query_base(db, for_ai=True)
     course_school = _course_school(db, course_id)
@@ -260,6 +268,10 @@ async def retrieve_evidence(
         excerpt = evidence_excerpt({"content_excerpt": source.content_excerpt})
         if excerpt and not privacy_warnings(excerpt) and not privacy_warnings(source.term):
             eligible.append((source, excerpt))
+
+    if eligible and validate_candidates is not None:
+        current = validate_candidates([source.id for source, _ in eligible])
+        eligible = [(source, excerpt) for source, excerpt in eligible if source.id in current]
 
     # Embeddings can reorder supported passages, but cannot supply textual support on their own.
     inputs = [(source.id, excerpt) for source, excerpt in eligible[:80]]

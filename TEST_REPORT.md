@@ -1,5 +1,18 @@
 # 本地验证记录
 
+## V1.2 Phase 4.1 source disclosure and invalidation
+
+Verified on 2026-12-13 in an isolated export of the Phase 4.1 changes using synthetic SQLite data and mocked provider-boundary tests.
+
+| Check | Result |
+|---|---|
+| Full backend regression | **203 passed** with one existing Starlette/AnyIO deprecation warning. |
+| Registration and migrations | Tested bounded and cyclic repost references, concurrent registration retries, mismatched retry data, audit rollback, repeated schema upgrades and preservation of legacy authorization records. |
+| Source reactivation and visibility | Tested permissions and scoped detail, historical proof access, stale revisions, disabled courses, scope mismatch, restore concurrency and rollback. Exercised revocation before embedding, during generation and at final citation persistence. |
+| Chrome desktop and 390×844 emulation | Tested the legacy review queue, invalid registration and preserved form, lost-response replay, reviewer registry and feedback visibility, and manual link restoration. Registry had no page overflow at the tested width. |
+
+Production database behavior, real external permissions, live providers and real-device browser acceptance remain open.
+
 ## V1.2 Phase 3 lifecycle acceptance
 
 Verified on 2026-12-13 using a disposable export with synthetic SQLite data. Provider-boundary cases used mocks.
