@@ -91,6 +91,14 @@ Local results are in [TEST_REPORT.md](TEST_REPORT.md). NFR-06 and CR-03 remain o
 | FR-19-03/04, FR-20-03 and AT-41/42/48 | Contributor preflight finds normalized matches and offers an existing enabled course. Other applicants' references and inactive catalog details are withheld. Transactional validation still runs at submission and catalog changes. API and Chrome checks passed. | Verify broader catalog form and workflow acceptance. |
 | FR-19-08/10–12 and AT-44–46 | Reviewer and admin queues list all course candidates. Admin explicitly selects a matching active course when linking. Direct confirmation records verification and an exception reason atomically, with self-review and stale-write guards. | Verify broader browser review states and production database behavior. |
 
+## Phase 3 lifecycle acceptance
+
+| Requirements | Local evidence | Remaining scope |
+|---|---|---|
+| FR-17-01–09, AT-25–28 | Chrome verified owner progress states, details, unknown, empty and error handling, and returned experience resubmission preserving the original snapshot. API coverage includes ownership and concurrent withdrawal with one audit event and synchronized public filtering and answer history. | Formal deployment and broad device acceptance. |
+| FR-19-04–15, AT-41/43–47/52 | Return and reject at both stages, resubmission, private application materials, reviewer basis minimization, timestamps, linked-course status and restricted audit. Covered with API and Chrome plus the prior D-03 checks. | Proof retention and production database verification. |
+| FR-20-01–11, AT-48–52 | Catalog rename, filters, failure and empty results, stable course ID, visibility, public selectors and provider inputs. Re-enabling only restores still-eligible sources. Audit reason and before/after values checked locally. | Formal identity migration and deployment acceptance. |
+
 ## P0 功能需求
 
 | 需求 | 当前实现 | 验收/限制 |

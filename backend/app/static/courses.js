@@ -138,6 +138,7 @@ function mountCourseApplicationEntry(host) {
   button.onclick = () => panel.classList.contains("hidden") ? openCourseApplication(panel) : panel.scrollIntoView({block:"nearest"});
 }
 function courseProgress(item) {
+  if (!Object.hasOwn(courseStatuses, item.status)) return '<p class="small muted">暂时无法显示审批进度。</p>';
   const stages = ["提交申请","课程审核","确认启用"];
   const blocked = ["returned","rejected"].includes(item.status);
   const index = blocked ? (item.decision_stage === "confirm" ? 2 : 1)
@@ -147,16 +148,25 @@ function courseProgress(item) {
         i < index ? "green" : i === index ? "amber" : "gray")).join("")}</div>`;
 }
 function courseApplicationDetails(item, showEvidence = false) {
+  const times = [["提交", item.submitted_at], ["审核", item.reviewed_at], ["确认处理", item.decided_at]];
+  const timeline = times.filter(([, date]) => date).map(([label, date]) => {
+    const recorded = new Date(/(?:Z|[+-]\d{2}:\d{2})$/i.test(date) ? date : `${date}Z`);
+    const display = Number.isNaN(recorded.getTime()) ? "日期未注明" : recorded.toLocaleString("zh-CN", { hour12: false });
+    return `<span>${label} ${esc(display)}</span>`;
+  });
+  const evidence = `<p class="result-excerpt">${esc(item.evidence_note || "无文字说明")}${item.reason ? " · 申请说明 " + esc(item.reason) : ""}</p>
+    ${item.evidence_url ? `<a class="btn btn-ghost btn-inline" href="${esc(item.evidence_url)}" target="_blank" rel="noopener noreferrer">查看验证链接</a>` : ""}`;
+  const linked = item.linked_course;
   return `<div class="result-top"><div><h3 class="result-title">${esc(item.name || "未命名课程")}</h3>
     <div class="result-meta">${esc(item.application_code)} · ${esc(item.school || "学校未注明")} · ${esc(item.code || "编号未注明")} · ${prettyDate(item.updated_at)}</div>
     </div>${tag(courseStatuses[item.status] || "未知状态，请联系管理员", item.status === "approved" ? "green" : "gray")}</div>
     ${courseProgress(item)}
     <p class="small muted">${esc(item.department || "学院未注明")} · ${esc(item.default_term || "学期未注明")}</p>
-    ${showEvidence ? `<p class="result-excerpt">${esc(item.evidence_note || "无文字说明")}${item.reason ? " · 申请说明 " + esc(item.reason) : ""}</p>
-      ${item.evidence_url ? `<a class="btn btn-ghost btn-inline" href="${esc(item.evidence_url)}" target="_blank" rel="noopener noreferrer">查看验证链接</a>` : ""}` : ""}
-    ${item.verification ? `<p class="small muted">核实依据 ${esc(item.verification)} · ${prettyDate(item.reviewed_at)}</p>` : ""}
+    ${timeline.length ? `<p class="small muted">${timeline.join(" · ")}</p>` : ""}
+    ${showEvidence ? evidence : `<details><summary>我的验证材料</summary>${evidence}</details>`}
+    ${showEvidence && item.verification ? `<p class="small muted">核实依据 ${esc(item.verification)}</p>` : ""}
     ${item.decision_note ? `<p class="policy-callout">处理意见 ${esc(item.decision_note)}</p>` : ""}
-    ${item.course_id ? `<p>正式课程 #${item.course_id}</p>` : ""}`;
+    ${item.course_id ? `<p>正式课程 #${item.course_id}${linked ? ` · ${esc(linked.name)} · ${linked.active ? "已启用" : "已停用"}` : ""}</p>` : ""}`;
 }
 function mountMyCourseApplications(host) {
   const mayApply = mayApplyForCourse();
@@ -255,7 +265,12 @@ function mountCourseCatalog(host) {
       ${courseFormMessage}<div class="form-footer"><button class="btn btn-primary">${toggle ? "确认" + title : "确认保存"}</button></div></form>`;
     const form = editor.querySelector("form");
     bindCourseForm(form, async () => {
-      if (!confirm(toggle && item.active ? "停用后，关联资料暂时退出公开入口。确认停用？" : "请确认已核对课程资料和本次操作。")) return;
+      const prompt = toggle
+        ? item.active ? "停用后，关联资料暂时退出公开入口，历史记录会保留。确认停用？"
+          : "启用后，仍符合发布和许可条件的资料将恢复公开。确认启用？"
+        : item ? "更改显示名称会更新目录和来源显示。默认学期的变更保留已有记录的学期。确认保存？"
+          : "请确认所属学校、课程名称、编号及验证依据无误，再登记课程。";
+      if (!confirm(prompt)) return;
       const body = courseValues(form);
       if (item) body.version = item.version;
       if (toggle) body.active = !item.active;

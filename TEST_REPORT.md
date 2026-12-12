@@ -1,5 +1,20 @@
 # 本地验证记录
 
+## V1.2 Phase 3 lifecycle acceptance
+
+Verified on 2026-12-13 using a disposable export with synthetic SQLite data. Provider-boundary cases used mocks.
+
+| Check | Result |
+|---|---|
+| Full backend regression | **196 passed in 53.32 seconds**, including six added lifecycle cases. One existing Starlette/AnyIO deprecation warning. |
+| Course application states and privacy | Return and reject at both review stages, resubmission reset, rejected-state guards, timestamps, and private reviewer notes verified. Verified application materials stay outside embedding and model inputs. |
+| Catalog and audit | Verified stable course ID, edit/visibility audit fields, linked application status while disabled, exclusion from model inputs, private answer masking, and restoration of eligible sources. An expired link stayed out after reactivation. |
+| Experience withdrawal | Concurrent withdrawals produced one successful change, one conflict, and single review and operation records. Search, scoring, Q&A, source detail and saved-answer masking matched the new state. |
+| Chrome desktop | Verified all six application and experience lifecycle states plus the experience supplement state, simulated unknown/empty/error states, catalog filters and failed reads, rename/default term, selector refresh, applicant history, draft resubmission and original snapshot preservation. |
+| Thirty offline cases | **24 automatic matches, no differences, six cases awaiting human judgment** on the same synthetic evaluation set. |
+
+Local checks cover AT-25–28 and applicable AT-41–52 paths. Production database behavior, policy decisions on proof retention, and broad device/production acceptance remain open.
+
 ## V1.2 Phase 3 course matching and direct confirmation
 
 Verified on 2026-12-12 with synthetic SQLite data and offline AI configuration.

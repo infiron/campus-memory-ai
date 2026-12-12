@@ -15,6 +15,8 @@ Phase 2 implements D-02 options 1A and 2A. Model extraction is validated against
 
 The first Phase 3 slice enforces contributor-only course application writes and explicit boolean confirmation before experience review. Legacy owner history and fields omitted from a review submission remain available. Backend regression and targeted Chrome checks passed. D-03 options 1A and 2A are implemented. Read-only duplicate guidance, same-school identity checks and logged direct confirmation are verified locally. Broader catalog and experience lifecycle acceptance remains open.
 
+Phase 3 local lifecycle acceptance covers owner application and experience histories, catalog changes, private review evidence, provider exclusions and concurrent withdrawal. Broader device and production acceptance and the unresolved retention and identity migration rules are tracked separately. Phase 4 source management and governance is next in the roadmap.
+
 The checkout also contains course application and catalog management, persistent maintenance reviews, private answer history, and answer voting and knowledge-gap counts. Their remaining gaps are recorded in [REQUIREMENTS_TRACEABILITY.md](REQUIREMENTS_TRACEABILITY.md).
 
 Current verification is in [TEST_REPORT.md](TEST_REPORT.md). The original prototype results below are historical evidence.

@@ -1,10 +1,10 @@
 # Campus Memory AI development handover
 
-**Handover date** 2026-12-12, Asia/Shanghai\
-**Branch and working tree** `rey` at `a44dc52` with Phase 1B and Phase 2 committed. The Phase 3 application, confirmation and course identity changes are locally verified in the working tree.
-**Resume point** Phase 3 FR-04-03, FR-19-01 and D-03 course identity and direct-confirmation checks are locally verified. Continue the remaining lifecycle acceptance. See [section 6](#6-exact-continuation-point).
+**Handover date** 2026-12-13, Asia/Shanghai\
+**Branch and working tree** `rey` at `89e4ae1`. Role, confirmation and D-03 matching changes are committed. The verified lifecycle follow-up is in the working tree.
+**Resume point** Phase 3 local lifecycle acceptance is complete. Pause for review before Phase 4 source management and governance. See [section 6](#6-exact-continuation-point).
 
-[Completed work](#2-implementation-progress) · [Confirmed decisions](#4-confirmed-decisions) · [Phase 3 continuation](#6-exact-continuation-point) · [Verification](#8-actual-verification) · [Local setup](#9-repository-and-environment) · [Requirement matrix](#appendix-a-v12-requirement-level-traceability) · [Acceptance ledger](#appendix-b-acceptance-case-ledger)
+[Completed work](#2-implementation-progress) · [Confirmed decisions](#4-confirmed-decisions) · [Phase 4 continuation](#6-exact-continuation-point) · [Verification](#8-actual-verification) · [Local setup](#9-repository-and-environment) · [Requirement matrix](#appendix-a-v12-requirement-level-traceability) · [Acceptance ledger](#appendix-b-acceptance-case-ledger)
 
 ## 1. Project context
 
@@ -34,7 +34,7 @@ The V1.2 audit started at `4b773de`. It read the specification and audited the s
 | 1B live ranking and ties, `00f645a` | Shared grouped scoring for score table, sources and current Q&A. Compare displayed total, reviewed independent count, effective calendar day and S. Preserve ties, restrict badges to the qualifying leading position and give one badge per distinct qualifying origin. Explain withheld badges and groups below 60. Q&A also masks a badge when the answer has unresolved conflict. Refresh reflects live eligibility. FR-09-02/04/05/06/07/12, FR-08, §5, AT-08/13/31/32 and live slices of AT-37. | `main.py`, `services/{scoring,retrieval}.py`, `static/app.js`, `static/index.html`, new `test_credibility_ranking.py`. Existing tie tests verify their synthetic URLs before asserting the same expected behavior. No migration. |
 | 1B historical score and ranking replay, `a44dc52` | Exact rules, archived weights, confirmation and audited concurrent-safe activation. Minimal frozen evidence comparisons replay original totals, ties and badges. D-05 option A masks scores and answer on cited-source ineligibility. FR-09-01/07/08/10–12, FR-12-06, FR-13-01, FR-20-09, NFR-11 and local AT-08/32/36/37 slices. | `main.py`, `models.py`, `database.py`, `services/{scoring,score_replay,retrieval}.py`, `static/{app,answer_history}.js`, `static/index.html`, `test_score_replay.py`. Added nullable `answer_records.score_replay`. |
 | 2 extraction and evidence Q&A, `a44dc52` | D-02 options 1A/2A, full-sentence extraction validation, scope clarification, passage relevance before selection, separation of supplements, reviewed conflict handling, source information and protected replay. Local AT-02/04/06/07/12/22–24 slices. | `services/{ai,embeddings,retrieval,qa_scope,score_replay}.py`, `main.py`, `models.py`, `database.py`, `static/{app,answer_history}.js`, `test_phase2_evidence.py`, `scripts/run_ai_evaluation.py`. Added nullable `evidence_links.citation_use` and `scope_note`. |
-| 3 application and confirmation permissions, working tree | Contributor-only course application writes and explicit field confirmation before experience review. Owner history and saved fields are preserved. | `course_management.py`, `main.py`, `static/courses.js`, `static/index.html`, course and review regression tests. No migration. |
+| 3 application and confirmation permissions, `89e4ae1` | Contributor-only course application writes and explicit field confirmation before experience review. Owner history and saved fields are preserved. | `course_management.py`, `main.py`, `static/courses.js`, `static/index.html`, course and review regression tests. No migration. |
 
 Application paths in this table are relative to `backend/app/`. Test paths are relative to `backend/tests/`. The four baseline commits and the replay changes updated the README, traceability, implementation status and test report. Initial historical comparisons inside those documents describe the phase at the time, and later entries supersede earlier known gaps.
 
@@ -52,7 +52,7 @@ The following workflows were already in the checkout at the beginning of this V1
 ### Open now and known gaps
 
 - **Scoring acceptance** Phase 1B replay is locally verified. Older answers may lack replay inputs. Production database migration and the full acceptance matrix remain open.
-- **Remaining lifecycle scope** Broader catalog, application-state and experience lifecycle acceptance remain open. Identity, duplicate guidance, exceptional direct confirmation and the role/confirmation fixes are locally verified.
+- **Remaining lifecycle scope** The Phase 3 local lifecycle matrix passed. Formal deployment, broad device acceptance and unresolved proof retention and identity migration policies remain open.
 - **Tooling and maintenance** One existing Starlette/AnyIO deprecation warning. `git diff --check HEAD^ HEAD` reports an extra blank line at the end of `backend/tests/test_credibility_ranking.py:149`; it has no functional effect. Repository Python Playwright was unavailable in prior verification; targeted Chrome browser checks used installed Chrome and bundled Node Playwright. RDS migration, Docker image build, HTTPS and public deployment lack execution evidence here.
 
 ## 3. Traceability guide
@@ -114,9 +114,9 @@ These decisions were recorded in the initial audit register and existing impleme
 
 ## 6. Exact continuation point
 
-The first Phase 3 changes implement FR-04-03 and FR-19-01. A course application author needs the contributor role to create, edit, or submit. Previously readable applications stay in owner-only history. An experience owner must send `confirm: true` as a JSON boolean and authorize publication separately. Leaving fields out of the submission keeps the saved values. No schema changes were needed. The full local regression passed with 187 tests and Chrome verified both browser entry points.
+Phase 3 local lifecycle acceptance is complete. It includes contributor-only application writes and explicit experience confirmation, D-03 matching and exceptional direct confirmation, both course review stages, private owner history and internal reviewer verification, catalog visibility, experience owner progress and concurrent withdrawal. The updates require no database migration. The working tree holds the lifecycle follow-up on top of `89e4ae1`.
 
-The D-03 course identity and direct-confirmation slice is complete locally. The contributor preview classifies normalized code and missing-code name matches, offers enabled courses in both entry points, and withholds private application references. Review lists all candidates and the administrator selects the intended course when linking. Direct confirmation keeps the role, self-review, evidence, reason and transactional audit checks. No migration was needed. Next, complete the remaining course application and catalog acceptance, including status coverage and catalog edits and visibility, then verify the remaining experience lifecycle checks.
+Resume with **Phase 4 source management and governance** (FR-07/11–15). Start by mapping the current source verification, permission and restoration paths to their acceptance cases. Preserve the established authorization and history rules. Present the plan and consult on material open decisions before changing those flows. Proof retention and formal production acceptance stay open.
 
 ## 7. Roadmap and dependencies
 
@@ -125,7 +125,7 @@ The D-03 course identity and direct-confirmation slice is complete locally. The 
 | 1A and 1B live credibility | Completed and locally verified for occurrence dates, reviewed origins/scope, S/D and live ranking/ties. Review this history without reimplementing it. |
 | 1B historical score and ranking replay | **Implemented and locally verified.** D-05 option A applied. The project is paused for review before Phase 2. |
 | 2 AI extraction and evidence Q&A | **Implemented and locally verified.** D-02 options 1A and 2A applied. Offline automatic checks have no differences. Formal live-model acceptance and human citation-support evaluation remain. |
-| 3 Course and experience lifecycle | **In progress.** Application permissions, explicit field confirmation and D-03 identity/direct confirmation are verified locally. Complete remaining catalog and experience lifecycle acceptance. |
+| 3 Course and experience lifecycle | **Implemented and verified locally.** Role and confirmation gates, D-03 identity/direct confirmation and the course/experience lifecycle passed synthetic API and targeted Chrome acceptance. Formal deployment and broad device acceptance remain. |
 | 4 Source management and governance | FR-07/11–15. Verify source proof, revocation, restoration, deduplication and invalidation. Complete structured citation feedback, actual correction/withdrawal records, durable maintenance review, vote and knowledge-gap acceptance. Depends on approved permission and feedback rules and compatible history. |
 | 5 Permissions, shared UI and user experience | FR-10/16/18. Resolve guest and dashboard policies, verify activation/reset/roles/session rules, then complete error/loading/empty states, duplicate handling, navigation, keyboard and responsive behavior. |
 | 6 Full functional acceptance | Run applicable AT-01–52 for P0/P1/P2 and every workflow, permission, exception and relevant browser case. Record each outcome. |
@@ -135,7 +135,7 @@ The D-03 course identity and direct-confirmation slice is complete locally. The 
 
 | Verification | Observed result |
 |---|---|
-| Most recent full backend run | **190 passed in 50.32 seconds** on 2026-12-12 with synthetic SQLite data and providers disabled. One Starlette/AnyIO deprecation warning. |
+| Most recent full backend run | **196 passed in 53.32 seconds** on 2026-12-13 using a disposable export with synthetic SQLite data. One Starlette/AnyIO deprecation warning. |
 | Phase baselines | Initial audit 132 in 45.02 s; date group 144 in 45.78 s; claim/origin 151 in 46.04 s; S/D 157 in 60.93 s; original ranking verification 161 in 47.17 s. See [TEST_REPORT.md](TEST_REPORT.md). |
 | Browser evidence | Chrome verified clarification, input retention, supplemental citations and history, scoring guidance and the editable extraction fallback. Supplemental answers fit at 390 px emulation. Phase 1B archive, replay and D-05 browser flows passed after the Phase 2 changes. Full device and keyboard acceptance remain open. |
 | Live scoring probes | Fixed 2026-10-14 reference results with V1.0 weights. M1 87.5, M2 81.0, M3 unscored, M4 57.0. M1 alone 75.5 without the top badge. The current replay tests verify exact 404, original score/rank after changing weights and an uncited peer becoming ineligible, and synchronized live formula/version. |
@@ -147,7 +147,7 @@ Optional retained local evidence under `C:\Users\reyna\Documents\Codex\2026-12-0
 
 ## 9. Repository and environment
 
-- Local `rey` at `a44dc52` matched `origin/rey` on entry. The Phase 3 access and confirmation changes are in the working tree. Check `git status --short --branch` before continuing and preserve all changes. No push, merge or reset was performed.
+- Local `rey` at `89e4ae1` matches the local `origin/rey` tracking ref. The lifecycle follow-up is in the working tree. Check `git status --short --branch` before continuing and preserve all changes. No push, merge or reset was performed.
 - SQLite schema changes are additive through `backend/app/database.py::ensure_schema_compatibility` on startup. This chat’s three migration groups added the occurrence, reviewed source claim/quality and citation explanation fields listed above. Replay adds nullable `answer_records.score_replay`. Phase 2 adds nullable `evidence_links.citation_use` and `scope_note`. Old records retain their values. Test migrations in a disposable copy. Never delete/reset a user database without explicit permission.
 - `backend/requirements.txt` defines dependencies. The README supports Python 3.11+. Use the checkout's existing interpreter where available. Optional Node/Playwright or Python Playwright requires an installed browser. Project runtime configuration comes from environment and local `.env` files; use the examples and never print, copy into the handover, commit or share live secrets.
 - For a local demo, configure a disposable SQLite `DATABASE_URL`, `APP_ENV` for local development and `SEED_DEMO_DATA=true` when needed. Demonstration courses, experiences, M1–M4 and example links are synthetic. AI can run offline. `AI_BASE_URL`, `AI_API_KEY`, `AI_MODEL`, `AI_EMBEDDING_MODEL` and `AI_TIMEOUT_SECONDS` configure an approved provider. Production uses controlled admins, HTTPS, a strong secret, allowed origins and demo seeding disabled. The startup path bootstraps schema, so point it at an authorized database.
@@ -472,7 +472,7 @@ Use the subsections to jump to a feature group. Source paths without a repositor
 |---|---|---|---|---|---|---|
 | FR-20-01 | Admin catalog including disabled courses and linked counts | Admin search filters school, query, status with linked counts | course_management.py, models.py, database.py, main.py, services/source_policy.py, static/courses.js | catalog_deactivation, source inspection | Verify all filters, empty and error UI | IMPLEMENTED BUT NOT FULLY VERIFIED |
 | FR-20-02 | Direct admin registration with verified facts, reason and no self bypass | Evidence and reason required, current actor's in-flight duplicates rejected | course_management.py, models.py, database.py, main.py, services/source_policy.py, static/courses.js | catalog_concurrent_duplicate, direct_approval_requires | Verify explicit confirmation and self-application bypass attempt | IMPLEMENTED BUT NOT FULLY VERIFIED |
-| FR-20-03 | Normalize and enforce same-school code uniqueness and no-code review | Catalog lock and normalized duplicate check prevent application-level duplicates | course_management.py, models.py, database.py, main.py, services/source_policy.py, static/courses.js | catalog_concurrent_duplicate | Confirm no-code distinction and validate durable DB invariant/migration | REQUIRES USER DECISION |
+| FR-20-03 | Normalize and enforce same-school code uniqueness and no-code review | D-03 1A normalizes matches, blocks incomplete identity duplicates, and uses catalog write serialization. | course_management.py, static/courses.js | course management concurrency and matching tests, Chrome | Production database constraint and migration verification remain. | VERIFIED LOCALLY |
 | FR-20-04 | Edit display fields with stable IDs and explicit impact | Catalog edit versions preserve IDs and update SourceRecord display name | course_management.py, models.py, database.py, main.py, services/source_policy.py, static/courses.js | catalog_schema_upgrade, catalog_deactivation | Verify rename/default term change, active selectors and failed requests | IMPLEMENTED BUT NOT FULLY VERIFIED |
 | FR-20-05 | Protect course identity when prior relations exist | Linked school/code edits rejected, display names editable | course_management.py, models.py, database.py, main.py, services/source_policy.py, static/courses.js | source inspection, catalog tests | Define how actual identity differs from cosmetic rename, especially without code | REQUIRES USER DECISION |
 | FR-20-06 | Reasoned enable/disable preserving relationships | Admin toggle changes active flag, keeps data and logs reason | course_management.py, models.py, database.py, main.py, services/source_policy.py, static/courses.js | catalog_deactivation_preserves_history | Covered for API workflow | IMPLEMENTED AND VERIFIED |
@@ -575,10 +575,10 @@ These are recorded outcomes for the local scope covered by the tests and browser
 | AT-22 | Partial | Ambiguous name and inferred semester tested, all trimmed/length and reassignment edges need coverage. |
 | AT-23 | Local scenarios passed | Checked unrelated valid ID, invented IDs, supplements, conflict, absence, saved scores and write failure. Real citation support remains under evaluation. |
 | AT-24 | Local boundary tests passed | Captured eligible excerpts at embedding and model steps. Revocation between steps, cross-school and permission negatives passed. Live deployment remains open. |
-| AT-25 | Partial | Desktop smoke exercised draft/pending/published/withdrawn flow, all six display states were not asserted. |
-| AT-26 | Not run | Unknown status, empty owner history and request failure browser matrix not executed. |
-| AT-27 | Partial | Owner private drafts, date edits, immutable first snapshot, stale confirm and blocked post-submit writes have API coverage; full state browser checks remain. |
-| AT-28 | Partial | Phase 1A verified concurrent approval and late-write rollback on SQLite; Chrome exercised publication and withdrawal. Cover the remaining full review transitions. |
+| AT-25 | Verified local scenarios | Chrome verified the six experience states and the supplemental-evidence state, all three steps, displayed reasons and edit availability. |
+| AT-26 | Verified local scenarios | Chrome verified simulated unknown, empty and request-failure states plus retry and fresh entry. |
+| AT-27 | Verified local scenarios | API ownership and save-state coverage, plus Chrome returned draft revision/resubmission with stable original snapshot. |
+| AT-28 | Verified local scenarios | Concurrent withdrawal logged once, reason and role checks passed, source detail/search/QA/scoring and saved history reflected withdrawal. Prior Chrome publication/withdrawal evidence retained. |
 | AT-29 | Partial | Source registration, reviewed provenance, proof and S/D checks covered locally. Expand negative metadata, authorization and date cases. |
 | AT-30 | Partial | Permission changes and invalidation tested, with Chrome scoring refresh. Complete reinstatement cross-view matrix and any later cache behavior. |
 | AT-31 | Verified local scoring slice | Reviewed general advice versus term-specific fact and school/term boundaries covered by claim/ranking tests. Broader Q&A range acceptance remains. |
@@ -591,15 +591,15 @@ These are recorded outcomes for the local scope covered by the tests and browser
 | AT-38 | Partial | Truncation, thresholds, unknown dates and persistent manual review passed API tests, verify browser flow. |
 | AT-39 | Partial | Account/role/session/draft regression and desktop login passed, last-admin legacy case and full failure/expiry behavior remain. |
 | AT-40 | Externally blocked | No authenticated CodeArts, Huawei deployment, HTTPS, backup or real-provider evidence. |
-| AT-41 | Partial | Application API tested, complete missing-course entry and repeat-submit browser workflow. |
-| AT-42 | Partial | Concurrency and duplicate code checks pass, approve same-name/no-code policy and test live warnings. |
-| AT-43 | Partial | Owner history and normal statuses tested, six stages and unknown state need browser coverage. |
-| AT-44 | Partial | Normal verification/review backed by course tests, practice insufficient evidence and both rejection stages. |
-| AT-45 | Partial | Admin/direct exception and no self-approval covered in tests, verify complete role/action matrix. |
+| AT-41 | Verified local scenarios | Contributor application entry, read-only duplicate preview, permitted submit, invalid evidence rejection and repeat-submit guards exercised locally. |
+| AT-42 | Verified local scenarios | D-03 1A matching and privacy preview with same-name, normalized code, cross-school, in-flight and concurrent cases. |
+| AT-43 | Verified local scenarios | Chrome verified six statuses, three stages, simulated unknown, applicant evidence, linked-course visibility and edit availability. |
+| AT-44 | Verified local scenarios | Return/reject tested in both stages, with reason and resubmission reset. Verification advances pending approval without registering the course. |
+| AT-45 | Verified local scenarios | Admin normal and exceptional confirmation, reviewer denial, self-review and basis/reason checks verified. |
 | AT-46 | Verified locally | Injected approval failure and concurrent retry preserved atomicity and produced one course in SQLite. |
-| AT-47 | Partial | Application privacy regression passed, verify full audit privacy and integration with outbound model data. |
-| AT-48 | Partial | Catalog admin operations, migration and concurrent duplicate checks have API evidence, complete UI/access cases. |
-| AT-49 | Partial | Stable ID and role-safe backend behavior inspected, test display edits and actual identity cases. |
-| AT-50 | Partial | Disable regression confirms current public filtering and history behavior, check every browser control and outbound model input. |
-| AT-51 | Partial | API restore confirms eligible sources restore and withdrawn sources stay out, selector refresh/no-results needs browser. |
-| AT-52 | Partial | API audit evidence exists for selected actions, complete application and course log sequence still pending. |
+| AT-47 | Verified local scenarios | Verified owner isolation, protected verification notes and audit, and application evidence excluded from mocked outbound inputs. |
+| AT-48 | Verified local scenarios | API role, identity and concurrency regressions plus catalog Chrome filter, empty and failed-read checks. |
+| AT-49 | Verified local scenarios | Chrome changed display name and default term; API kept ID/relations and blocked unauthorised identity changes under current rules. |
+| AT-50 | Verified local scenarios | API tested writes, visibility, history, count and model input gates. Chrome verified selector refresh and preserved applicant history. |
+| AT-51 | Verified local scenarios | Chrome verified reactivation and empty state; API verified only eligible sources re-enter model and public paths. |
+| AT-52 | Verified local scenarios | Audit evidence verified for course create/edit/toggle and application submit/review/return/reject/approve. Admin filters and private log denial checked. |

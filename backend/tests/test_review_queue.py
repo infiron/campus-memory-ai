@@ -653,3 +653,53 @@ def test_review_submission_requires_explicit_boolean_confirmation_and_keeps_save
     assert denied.status_code == 422
     assert client.get(path, headers=owner).json()["status"] == "returned"
     assert client.post(f"{path}/confirm", headers=owner, json=valid).status_code == 200
+
+
+def test_concurrent_withdrawal_updates_public_views_and_audit_once(client, tokens, courses):
+    owner, reviewer, admin = (tokens(role) for role in ("contributor_demo", "reviewer_demo", "admin_demo"))
+    course_id = courses[0]
+    created = client.post("/api/experiences", headers=owner, json={
+        "course_id": course_id, "term": TERM, "experience_date": "2026-10-15",
+        "raw_text": "用湖蓝方块编号记录推导步骤，并逐条核对遗漏的前提。",
+    })
+    assert created.status_code == 200, created.text
+    experience_id = created.json()["experience"]["id"]
+    path = f"/api/experiences/{experience_id}"
+    assert client.post(f"{path}/confirm", headers=owner,
+                       json={"confirm": True, "publication_authorized": True}).status_code == 200
+    review = f"{path}/review"
+    published = client.post(review, headers=reviewer, json={"action": "approve", "claim_group": "湖蓝方块编号"})
+    assert published.status_code == 200, published.text
+    source_id = published.json()["experience"]["source_id"]
+    question = {"question": "如何使用湖蓝方块编号？", "course_id": course_id, "term": TERM}
+    answer = client.post("/api/qa", headers=owner, json=question).json()
+    assert any(item["id"] == source_id for item in answer["citations"])
+    assert client.post(review, headers=reviewer, json={"action": "unpublish", "reason": " "}).status_code == 422
+    body = {"action": "unpublish", "reason": "合成资料已撤回核实。"}
+    assert client.post(review, headers=owner, json=body).status_code == 403
+    ready = Barrier(2)
+
+    def withdraw(actor):
+        ready.wait(timeout=5)
+        return client.post(review, headers=actor, json=body)
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        responses = [executor.submit(withdraw, actor) for actor in (reviewer, admin)]
+        assert sorted(response.result(timeout=10).status_code for response in responses) == [200, 409]
+
+    assert client.get(f"/api/sources/{source_id}").status_code == 404
+    assert not client.get("/api/search", params={"course_id": course_id}).json()["results"]
+    assert not client.get("/api/credibility", params={"course_id": course_id}).json()["results"]
+    assert not client.post("/api/qa", json=question).json()["citations"]
+    history = client.get(f"/api/answers/{answer['answer_id']}", headers=owner).json()
+    assert history["evidence_unavailable"] and history["citations"] == []
+    private = client.get(path, headers=owner).json()
+    assert private["status"] == "withdrawn" and private["review_reason"] == body["reason"]
+    with SessionLocal() as db:
+        review_rows = db.scalars(select(ReviewLog).where(ReviewLog.experience_id == experience_id,
+                                                        ReviewLog.action == "unpublish")).all()
+        logs = db.scalars(select(OperationLog).where(OperationLog.target_type == "experience",
+                                                    OperationLog.target_id == str(experience_id),
+                                                    OperationLog.action == "experience.unpublish")).all()
+        assert len(review_rows) == len(logs) == 1
+        assert review_rows[0].reason == logs[0].details["reason"] == body["reason"]

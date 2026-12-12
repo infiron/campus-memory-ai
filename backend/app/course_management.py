@@ -136,14 +136,15 @@ def audit(db, actor, action, target, target_id, **details):
                         result="success", details=details))
 
 
-def application_view(row):
+def application_view(row, *, include_review_basis: bool = False):
     return {
         "id": row.id, "application_code": f"CA-{row.id:04d}", "applicant_id": row.applicant_id,
         "school": row.school, "name": row.name, "code": row.code, "department": row.department,
         "default_term": row.default_term, "evidence_note": row.evidence_note, "evidence_url": row.evidence_url,
         "reason": row.reason, "status": row.status, "version": row.version,
-        "course_id": row.course_id, "reviewer_id": row.reviewer_id, "reviewed_at": row.reviewed_at,
-        "verification": row.verification, "decided_by": row.decided_by, "decided_at": row.decided_at,
+        "course_id": row.course_id, "reviewer_id": row.reviewer_id if include_review_basis else None,
+        "reviewed_at": row.reviewed_at, "verification": row.verification if include_review_basis else "",
+        "decided_by": row.decided_by if include_review_basis else None, "decided_at": row.decided_at,
         "decision_note": row.decision_note, "decision_stage": row.decision_stage,
         "submitted_at": row.submitted_at, "created_at": row.created_at, "updated_at": row.updated_at,
     }
@@ -187,9 +188,12 @@ def create_application(body: CourseFields, db: Session = Depends(get_db), user: 
 
 @router.get("/course-applications/mine")
 def list_mine(db: Session = Depends(get_db), user: User = Depends(application_history_role)):
-    rows = db.scalars(select(CourseApplication).where(CourseApplication.applicant_id == user.id)
-                      .order_by(CourseApplication.updated_at.desc(), CourseApplication.id.desc()))
-    return {"results": [application_view(row) for row in rows]}
+    query = (select(CourseApplication, Course).outerjoin(Course, Course.id == CourseApplication.course_id)
+             .where(CourseApplication.applicant_id == user.id)
+             .order_by(CourseApplication.updated_at.desc(), CourseApplication.id.desc()))
+    return {"results": [application_view(row) | {"linked_course": {
+        "id": course.id, "name": course.name, "active": course.active,
+    } if course is not None else None} for row, course in db.execute(query)]}
 
 
 @router.get("/course-applications/queue")
@@ -202,7 +206,9 @@ def list_queue(stage: Literal["pending_review", "pending_admin"] = "pending_revi
     results = []
     for row in rows:
         candidates = matching_summaries(db, row)
-        results.append(application_view(row) | {"candidate": candidates[0] if candidates else None, "candidates": candidates})
+        results.append(application_view(row, include_review_basis=True) | {
+            "candidate": candidates[0] if candidates else None, "candidates": candidates,
+        })
     return {"results": results}
 
 
@@ -317,7 +323,8 @@ def decide(application_id: int, body: Decision, db: Session = Depends(get_db), u
             if existing:
                 raise HTTPException(409, f"已存在相同范围的课程 #{existing.id}，请核实并关联，或先恢复停用课程")
             course = create_course_row(db, row)
-            audit(db, user, "course.create", "course", course.id, application_id=row.id, new=catalog_view(course))
+            audit(db, user, "course.create", "course", course.id, application_id=row.id,
+                  new=catalog_view(course), reason=reason or "根据已记录的课程核实依据确认")
         row.status, row.course_id = "approved", course.id
         row.decided_by, row.decided_at = user.id, now
     row.decision_note, row.decision_stage = reason, stage
@@ -326,7 +333,7 @@ def decide(application_id: int, body: Decision, db: Session = Depends(get_db), u
     audit(db, user, f"course_application.{action}", "course_application", row.id,
           before=before, after=row.status, reason=reason, verification=verification, course_id=row.course_id)
     db.commit()
-    return application_view(row)
+    return application_view(row, include_review_basis=True)
 
 
 def catalog_rows(db: Session, school: str, query: str, status: str):

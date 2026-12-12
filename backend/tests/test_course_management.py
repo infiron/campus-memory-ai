@@ -1,10 +1,16 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from dataclasses import replace
+from datetime import datetime, timezone
+import json
+
+import pytest
 
 from sqlalchemy import select
 
 from app.database import SessionLocal
 from app.models import User
+from app.services import ai, retrieval
 
 
 @contextmanager
@@ -178,6 +184,15 @@ def test_catalog_deactivation_preserves_history_and_restores_only_eligible_conte
     assert any(row["id"] == source_id for row in client.get("/api/search", params={"course_id":id_}).json()["results"])
     filtered = client.get("/api/admin/courses", headers=admin, params={"q":"VIS-001","school":details["school"]}).json()
     assert [row["id"] for row in filtered["results"]] == [id_]
+    course_logs = client.get("/api/admin/logs", headers=admin,
+                             params={"target_type": "course", "target_id": id_}).json()["operation_logs"]
+    events = list(reversed(course_logs))
+    assert [entry["action"] for entry in events] == ["course.create", "course.edit", "course.visibility", "course.visibility"]
+    assert all(entry["actor_id"] and entry["created_at"] and entry["result"] == "success" for entry in events)
+    assert events[1]["details"]["previous"]["name"] == details["name"]
+    assert events[1]["details"]["new"]["name"] == "合成目录新显示名"
+    assert [(event["details"]["previous"], event["details"]["new"], event["details"]["reason"])
+            for event in events[2:]] == [(True, False, "课程目录复核"), (False, True, "已核查，恢复目录")]
 
 
 def test_catalog_concurrent_duplicate_registration(client, tokens):
@@ -347,3 +362,154 @@ def test_admin_links_selected_existing_course_with_verification_and_audit(client
     assert len(decisions) == 1
     assert decisions[0]["details"] == {"before": "pending_review", "after": "approved", "reason": reason,
                                        "verification": verification, "course_id": second["id"]}
+
+
+@pytest.mark.parametrize("stage, action", [("review", "return"), ("review", "reject"),
+                                           ("confirm", "return"), ("confirm", "reject")])
+def test_course_application_transition_privacy_and_audit(client, tokens, stage, action):
+    owner, reader, reviewer, admin = (tokens(role) for role in
+                                    ("contributor_demo", "reader_demo", "reviewer_demo", "admin_demo"))
+    fields = course_fields(name=f"合成状态转换 {stage} {action}", code=f"STATE-{stage}-{action}")
+    draft = application(client, owner, fields)
+    pending = submit(client, owner, draft)
+    assert pending.status_code == 200, pending.text
+    item = pending.json()
+    private_basis = "审核内部记录：已核对课程大纲中的归属章节。"
+    if stage == "confirm":
+        verified = decide(client, reviewer, item, "verify", verification=private_basis)
+        assert verified.status_code == 200, verified.text
+        item = verified.json()
+        assert item["status"] == "pending_admin" and item["verification"] == private_basis
+        assert client.get("/api/course-applications/queue?stage=pending_admin", headers=reviewer).status_code == 403
+        administrative = client.get("/api/course-applications/queue?stage=pending_admin", headers=admin).json()["results"]
+        assert next(row for row in administrative if row["id"] == item["id"])["verification"] == private_basis
+    actor = admin if stage == "confirm" else reviewer
+
+    assert decide(client, actor, item, action, reason=" ").status_code == 422
+    explanation = "验证材料需要记录清楚的课程范围。"
+    response = decide(client, actor, item, action, reason=explanation)
+    assert response.status_code == 200, response.text
+    outcome = response.json()
+    status = "returned" if action == "return" else "rejected"
+    assert outcome["status"] == status and outcome["decision_stage"] == stage
+    assert outcome["version"] == item["version"] + 1
+    assert not any(row["id"] == item["id"] for row in client.get(
+        "/api/course-applications/queue", headers=actor, params={"stage": item["status"]},
+    ).json()["results"])
+
+    rows = client.get("/api/course-applications/mine", headers=owner).json()["results"]
+    history = next(row for row in rows if row["id"] == item["id"])
+    assert history["status"] == status and history["decision_note"] == explanation
+    assert history["submitted_at"] and history["reviewed_at"]
+    assert bool(history["decided_at"]) == (stage == "confirm")
+    assert history["evidence_note"] == fields["evidence_note"] and history["linked_course"] is None
+    assert history["verification"] == "" and history["reviewer_id"] is None and history["decided_by"] is None
+    assert client.get("/api/course-applications/mine", headers=reader).status_code == 403
+
+    changed = client.patch(f"/api/course-applications/{item['id']}", headers=owner,
+                           json=fields | {"version": outcome["version"], "evidence_note": "补充新的合成验证依据。"})
+    if action == "return":
+        assert changed.status_code == 200, changed.text
+        resent = submit(client, owner, changed.json())
+        assert resent.status_code == 200, resent.text
+        assert resent.json()["status"] == "pending_review" and resent.json()["decision_note"] == ""
+        assert resent.json()["reviewed_at"] is None and resent.json()["decided_at"] is None
+    else:
+        assert changed.status_code == 409
+        assert submit(client, owner, outcome).status_code == 409
+
+    filters = {"target_type": "course_application", "target_id": item["id"]}
+    log_response = client.get("/api/admin/logs", headers=admin, params=filters)
+    transitions = [entry for entry in log_response.json()["operation_logs"] if entry["action"] == f"course_application.{action}"]
+    assert len(transitions) == 1
+    details = transitions[0]["details"]
+    assert (details["before"], details["after"], details["reason"]) == (item["status"], status, explanation)
+    assert client.get("/api/admin/logs", headers=owner, params=filters).status_code == 403
+
+
+def test_visibility_filters_provider_inputs_and_preserves_linked_application(client, tokens, monkeypatch):
+    owner, reviewer, admin = (tokens(role) for role in ("contributor_demo", "reviewer_demo", "admin_demo"))
+    identity = course_fields(name="合成目录模型边界", school="合成模型校区", code="VIS-MODEL")
+    restricted_marker = "COURSE_APPLICATION_PRIVATE_EVIDENCE"
+    identity["evidence_note"] += restricted_marker
+    pending = submit(client, owner, application(client, owner, identity)).json()
+    verified = decide(client, reviewer, pending, "verify", verification="已核对合成课程目录和依据。").json()
+    approved = decide(client, admin, verified, "approve")
+    assert approved.status_code == 200, approved.text
+    app_id, course_id = approved.json()["id"], approved.json()["course_id"]
+    catalog = client.get("/api/admin/courses", headers=admin, params={"q": identity["code"]}).json()["results"][0]
+    catalog_path = f"/api/admin/courses/{course_id}"
+    created_logs = client.get("/api/admin/logs", headers=admin, params={"target_type": "course", "target_id": course_id}).json()["operation_logs"]
+    assert any(event["action"] == "course.create" and event["details"]["application_id"] == app_id
+               and event["details"]["reason"] for event in created_logs)
+
+    def add_source(tag, excerpt):
+        created = client.post("/api/sources", headers=admin, json={
+            "course_id": course_id, "title": f"合成目录资料 {tag}", "term": "2026春",
+            "source_type": "external_answer", "url": f"https://example.org/visibility-model/{tag}",
+            "claim_group": "编号绳结验证法", "content_excerpt": excerpt,
+            "published_at": datetime.now(timezone.utc).date().isoformat(), "permission": "abstract_allowed",
+            "permission_basis": "合成数据验收授权", "confirm_reviewed": True,
+        })
+        assert created.status_code == 200, created.text
+        source = created.json()["source"]
+        verified_link = client.put(f"/api/sources/{source['id']}/link-status", headers=admin,
+                                   json={"link_status": "verified", "reason": "合成资料已核查"})
+        assert verified_link.status_code == 200, verified_link.text
+        return source
+
+    current = add_source("active", "用双色编号绳结验证法梳理操作顺序并记录实际差异。")
+    retired = add_source("retired", "用单色编号绳结验证法记录临时步骤，适用于旧场景。")
+    revoked = client.put(f"/api/sources/{retired['id']}/link-status", headers=admin,
+                         json={"link_status": "invalid", "reason": "已失效的合成资料"})
+    assert revoked.status_code == 200, revoked.text
+
+    embedding_sets, model_sets = [], []
+
+    async def take_embeddings(question, material):
+        assert all(restricted_marker not in excerpt for _, excerpt in material)
+        embedding_sets.append({source_id for source_id, _ in material})
+        return {}
+
+    async def model(messages, **kwargs):
+        assert all(restricted_marker not in message["content"] for message in messages)
+        material = json.loads(messages[-1]["content"].split("资料（JSON）：", 1)[1])
+        codes = {row["source_code"] for row in material}
+        model_sets.append(codes)
+        return json.dumps({"source_codes": [current["source_code"]] if current["source_code"] in codes else []})
+
+    monkeypatch.setattr(retrieval, "semantic_similarity_map", take_embeddings)
+    monkeypatch.setattr(ai, "_chat", model)
+    monkeypatch.setattr(ai, "settings", replace(ai.settings, ai_base_url="https://example.invalid",
+                                                 ai_api_key="test", ai_model="test"))
+    question = "如何使用编号绳结验证法？"
+    payload = {"question": question, "course_id": course_id, "term": "2026春"}
+    initial = client.post("/api/qa", headers=owner, json=payload).json()
+    assert initial["model_mode"] == "configured-model"
+    assert [item["id"] for item in initial["citations"]] == [current["id"]]
+    assert embedding_sets[-1] == {current["id"]} and model_sets[-1] == {current["source_code"]}
+
+    disabled = client.patch(catalog_path + "/visibility", headers=admin, json={
+        "active": False, "reason": "合成停用验收", "version": catalog["version"],
+    }).json()
+    assert disabled["active"] is False
+    assert client.post("/api/qa", headers=owner, json=payload).status_code == 404
+    fallback = client.post("/api/qa", headers=owner, json={"question": question}).json()
+    assert fallback["citations"] == []
+    assert all(not {current["id"], retired["id"]}.intersection(ids) for ids in embedding_sets[1:])
+    assert model_sets == [{current["source_code"]}]
+    history = client.get(f"/api/answers/{initial['answer_id']}", headers=owner).json()
+    assert history["evidence_unavailable"] and history["citations"] == []
+    applications = client.get("/api/course-applications/mine", headers=owner).json()["results"]
+    preserved = next(item for item in applications if item["id"] == app_id)
+    assert preserved["status"] == "approved"
+    assert preserved["linked_course"] == {"id": course_id, "name": identity["name"], "active": False}
+
+    restored = client.patch(catalog_path + "/visibility", headers=admin, json={
+        "active": True, "reason": "合成恢复验收", "version": disabled["version"],
+    }).json()
+    assert restored["active"] is True
+    eligible = client.post("/api/qa", headers=owner, json=payload).json()
+    assert [item["id"] for item in eligible["citations"]] == [current["id"]]
+    assert embedding_sets[-1] == {current["id"]} and model_sets[-1] == {current["source_code"]}
+    assert client.get(f"/api/sources/{retired['id']}").status_code == 404
