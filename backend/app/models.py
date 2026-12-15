@@ -79,6 +79,7 @@ class Experience(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     course_id: Mapped[int] = mapped_column(ForeignKey("courses.id"), index=True)
     submitter_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    ai_review_revision: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     term: Mapped[str] = mapped_column(String(80), index=True)
     experience_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     raw_text: Mapped[str] = mapped_column(Text)
@@ -103,6 +104,46 @@ class Experience(Base):
     course: Mapped[Course] = relationship(back_populates="experiences")
     submitter: Mapped[User] = relationship(back_populates="experiences")
     source: Mapped["SourceRecord | None"] = relationship(back_populates="experience", uselist=False)
+
+class AIReviewJob(Base):
+    __tablename__ = "ai_review_jobs"
+    __table_args__ = (
+        UniqueConstraint("experience_id", "revision", "policy_version"),
+        Index("ix_ai_review_jobs_available", "policy_version", "state", "available_at"),
+        Index("ix_ai_review_jobs_lease", "policy_version", "state", "lease_until"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    experience_id: Mapped[int] = mapped_column(ForeignKey("experiences.id"))
+    revision: Mapped[int] = mapped_column(Integer)
+    submission_version: Mapped[str] = mapped_column(String(64))
+    policy_version: Mapped[str] = mapped_column(String(40))
+    state: Mapped[str] = mapped_column(String(20), default="queued")
+    reason: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    available_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    lease_token: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    lease_until: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    report: Mapped["AIReviewReport | None"] = relationship()
+
+
+class AIReviewReport(Base):
+    __tablename__ = "ai_review_reports"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    job_id: Mapped[int] = mapped_column(ForeignKey("ai_review_jobs.id"), unique=True)
+    assessment: Mapped[str] = mapped_column(String(30))
+    reason: Mapped[str] = mapped_column(String(40))
+    severity: Mapped[str] = mapped_column(String(20))
+    recommendation: Mapped[str] = mapped_column(String(40))
+    model_version: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    snapshot: Mapped[list[dict]] = mapped_column(JSON)
+    findings: Mapped[list[dict]] = mapped_column(JSON)
+    claim_payload: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
 
 class SourceRecord(Base):
     __tablename__ = "source_records"

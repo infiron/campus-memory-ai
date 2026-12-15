@@ -86,6 +86,18 @@ AI_EMBEDDING_MODEL=
 - API 密钥只从环境变量读取，不应写入源码、日志、README 或公开截图。
 - 模型输出仍需校验与人工审核，不允许覆盖提交原文。
 
+## Synthetic AI review pilot
+
+The AI-1 and AI-2 worker runs on an explicitly enabled development or test database containing synthetic fixtures. Set `AI_REVIEW_SHADOW=true` and `SEED_DEMO_DATA=true` for both the web app and the worker. Point both processes at the same disposable `DATABASE_URL`. Start the web app first so startup creates or upgrades the review schema. Then run the worker from `backend` using the same Python environment.
+
+```powershell
+python -m app.ai_review_worker
+```
+
+The worker uses one in-process mock provider and makes zero model or embedding requests. Only fixtures with a trusted database `demo_data` marker enter the pilot. The normal submission API cannot set that marker. The local integration tests provision labeled drafts and exercise confirmation through the public application entry point. Use `python -m app.ai_review_worker --enroll EXPERIENCE_ID` to enroll an existing synthetic fixture that is pending review, confirmed and has publication authorization. Use `--once` to process at most one due job, or run continuously to reclaim expired leases and retry transient failures.
+
+The owner can check progress under 我的记录. Review staff can open the report in 审核工作台. New jobs use AI-2 and show original-text claims, applicable scope and separate evidence groups. The worker can also finish queued AI-1 jobs under their original policy. Publishing still uses the existing reviewer workflow. The pilot is disabled by default. See [competition requirements](COMPETITION_AI_REQUIREMENTS.md) and [local verification](TEST_REPORT.md).
+
 ## AI 问答的适用范围
 
 课程事实的适用范围不明确时，在当前表单选择学校、课程或学期后继续。已核查的一般建议可以作为范围明确的复习参考，不能证明特定学期的安排。低于 60 分、无法核实适用范围或用于考察旧资料是否仍有效的内容出现在「补充参考」。仅有补充资料时，页面显示「证据不足」并说明限制。已审核的冲突来源按适用范围并列查看。

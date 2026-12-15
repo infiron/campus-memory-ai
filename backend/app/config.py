@@ -31,6 +31,7 @@ class Settings:
     ai_api_key: str = os.getenv("AI_API_KEY", "")
     ai_model: str = os.getenv("AI_MODEL", "")
     ai_embedding_model: str = os.getenv("AI_EMBEDDING_MODEL", "")
+    ai_review_shadow: bool = os.getenv("AI_REVIEW_SHADOW", "false").lower() in {"1", "true", "yes", "on"}
     ai_timeout_seconds: float = float(os.getenv("AI_TIMEOUT_SECONDS", "20"))
     cors_origins: str = os.getenv("CORS_ORIGINS", "http://localhost:8000,http://127.0.0.1:8000")
     seed_demo_data: bool = os.getenv("SEED_DEMO_DATA", "false" if os.getenv("APP_ENV", "development").lower() == "production" else "true").lower() in {"1", "true", "yes", "on"}

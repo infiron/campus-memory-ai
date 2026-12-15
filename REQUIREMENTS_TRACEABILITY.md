@@ -110,6 +110,23 @@ Verified on 2026-12-13 with synthetic SQLite data and targeted headless Chrome c
 | FR-07-06–09, FR-12-04, AT-10/11/30 | External grants save structured authorization and audit references. Link restoration and permission reactivation recheck applicable scope, publication and current revision. Replaced authorization evidence remains available through an admin-only history lookup. | API tested archived proof, invalid and disabled scopes, stale edits, concurrent restoration and audit rollback. Chrome verified link invalidation and reviewed restoration. Permission for real materials requires human verification. |
 | FR-12-05/06, AT-13/37 | Current eligibility feeds live scoring and D-05 history. Q&A checks sources before provider calls and coordinates the final citation write with source and catalog changes. | API regression covers recalculation, historical scores and masking, and revocation before embedding, during generation and at the final write boundary. Live-provider and production-database acceptance remain open. |
 
+## Competition AI-1 shadow review
+
+| V1.2 linkage | AI-1 increment | Acceptance |
+|---|---|---|
+| FR-02–05, FR-17 | Confirmed synthetic submissions and valid supplemental replies enqueue a revision-bound review. Owner progress is private. Manual review continues to control publication. | Atomic enrollment and rollback, concurrent confirmation, stale revision, supplemental reply replay, private owner progress and manual approval verified locally. |
+| FR-07, FR-12, FR-20-08/09 | Review uses current AI source filters, same school and stable course ID, synthetic provenance and versioned evidence references. Reports reconstruct permitted excerpts only after a fresh eligibility check. | Provider-boundary tests cover unauthorized, cross-scope and revoked evidence. Chrome verified a previously displayed report becomes unavailable after evidence revocation and refresh. |
+| FR-10, FR-13 | Private staff report, owner progress, versioned job and audit trail. A bounded persistent worker recovers leases after interruption. | Reviewer and owner access, denied access for other readers, worker restart simulation, malformed and unsupported provider responses, retry exhaustion, and result rollback verified locally. |
+| FR-09, FR-11, FR-15, FR-19/20 | Scoring, feedback governance and course approval continue under V1.2. | AI-1 has no write path into these decisions. Proposed amendments are tracked in [the competition addendum](COMPETITION_AI_REQUIREMENTS.md). |
+
+## Competition AI-2 structured claims and authorized evidence
+
+| V1.2 linkage | AI-2 increment | Acceptance |
+|---|---|---|
+| FR-02–05, FR-17 | Add original-text claim spans and trusted school/course scope to the private report. Preserve quoted qualifications, separate factual and subjective language, and surface ambiguous terms. | Verified against synthetic mixed submissions, invalid spans, canonical aliases, legacy labels and mismatched explicit terms. The four-field submission and manual review workflows continue. |
+| FR-07, FR-08, FR-12, FR-20-08/09 | Retrieve bounded groups per claim after authorization and scope checks. Keep historical passages and evidence with unknown terms separate. Store only source references and versioned offsets. | Tests cover earlier/current/unverified/later distinctions, approved advice, cross-school/course isolation, unauthorized and unverified external sources, mocked optional reranking and evidence revocation. |
+| FR-10, FR-13 | Reuse the owner progress and reviewer report boundaries, audit records and policy-versioned worker. | Tested AI-1 compatibility and migration; see the [test report](TEST_REPORT.md) for the Chrome checks. |
+
 ## P0 功能需求
 
 | 需求 | 当前实现 | 验收/限制 |

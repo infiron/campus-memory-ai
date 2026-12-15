@@ -1,8 +1,8 @@
 # Campus Memory AI development handover
 
-**Handover date** 2026-12-13, Asia/Shanghai\
-**Branch and working tree** `rey` at `89e4ae1`. Role, confirmation and D-03 matching changes are committed. The verified lifecycle follow-up is in the working tree.
-**Resume point** Phase 3 local lifecycle acceptance is complete. Pause for review before Phase 4 source management and governance. See [section 6](#6-exact-continuation-point).
+**Handover date** 2026-12-16, Asia/Shanghai\
+**Branch and working tree** `rey`, with AI-1 and AI-2 changes on the Phase 4.1 baseline `8727709`.\
+**Resume point** AI-2 structured claims and authorized candidate retrieval have passed local acceptance. Pause for approval before AI-3. See [section 6](#6-exact-continuation-point).
 
 [Completed work](#2-implementation-progress) · [Confirmed decisions](#4-confirmed-decisions) · [Phase 4 continuation](#6-exact-continuation-point) · [Verification](#8-actual-verification) · [Local setup](#9-repository-and-environment) · [Requirement matrix](#appendix-a-v12-requirement-level-traceability) · [Acceptance ledger](#appendix-b-acceptance-case-ledger)
 
@@ -37,6 +37,9 @@ The V1.2 audit started at `4b773de`. It read the specification and audited the s
 | 3 application and confirmation permissions, `89e4ae1` | Contributor-only course application writes and explicit field confirmation before experience review. Owner history and saved fields are preserved. | `course_management.py`, `main.py`, `static/courses.js`, `static/index.html`, course and review regression tests. No migration. |
 
 Application paths in this table are relative to `backend/app/`. Test paths are relative to `backend/tests/`. The four baseline commits and the replay changes updated the README, traceability, implementation status and test report. Initial historical comparisons inside those documents describe the phase at the time, and later entries supersede earlier known gaps.
+
+- **Phase 4.1** completed structured source proof, revocation, scoped disclosure, restoration and Q&A invalidation checks.
+- **Competition AI-1** adds a database worker and revision-bound private reports. The owner approved a synthetic-only pilot with a local mock on 2026-12-16. See [the competition addendum](COMPETITION_AI_REQUIREMENTS.md) for acceptance and open amendments.
 
 ### Existing work carried forward from the audit baseline
 
@@ -114,9 +117,9 @@ These decisions were recorded in the initial audit register and existing impleme
 
 ## 6. Exact continuation point
 
-Phase 3 local lifecycle acceptance is complete. It includes contributor-only application writes and explicit experience confirmation, D-03 matching and exceptional direct confirmation, both course review stages, private owner history and internal reviewer verification, catalog visibility, experience owner progress and concurrent withdrawal. The updates require no database migration. The working tree holds the lifecycle follow-up on top of `89e4ae1`.
+AI-1 runs on a clean synthetic database with an opt-in app setting and a separate worker. The review job stores an execution state independent of the V1.2 experience decision. For pilot setup, see [README](README.md#synthetic-ai-review-pilot). For the local results, see [TEST_REPORT.md](TEST_REPORT.md).
 
-Resume with **Phase 4 source management and governance** (FR-07/11–15). Start by mapping the current source verification, permission and restoration paths to their acceptance cases. Preserve the established authorization and history rules. Present the plan and consult on material open decisions before changing those flows. Proof retention and formal production acceptance stay open.
+AI-2 uses canonical terms for factual comparison and a separate reviewer group for authorized passages with unverified terms. The worker completes older AI-1 jobs under their original policy version. After approval, resume with **AI-3 evidence-driven semantic verification** and define the tests for conflict, term or offering change, duplicate candidates and evidence sufficiency before implementing judgments. Structured citation-feedback storage remains a prerequisite for AI-7.
 
 ## 7. Roadmap and dependencies
 
@@ -126,7 +129,9 @@ Resume with **Phase 4 source management and governance** (FR-07/11–15). Start 
 | 1B historical score and ranking replay | **Implemented and locally verified.** D-05 option A applied. The project is paused for review before Phase 2. |
 | 2 AI extraction and evidence Q&A | **Implemented and locally verified.** D-02 options 1A and 2A applied. Offline automatic checks have no differences. Formal live-model acceptance and human citation-support evaluation remain. |
 | 3 Course and experience lifecycle | **Implemented and verified locally.** Role and confirmation gates, D-03 identity/direct confirmation and the course/experience lifecycle passed synthetic API and targeted Chrome acceptance. Formal deployment and broad device acceptance remain. |
-| 4 Source management and governance | FR-07/11–15. Verify source proof, revocation, restoration, deduplication and invalidation. Complete structured citation feedback, actual correction/withdrawal records, durable maintenance review, vote and knowledge-gap acceptance. Depends on approved permission and feedback rules and compatible history. |
+| 4 Source management and governance | Phase 4.1 verified locally. Structured citation context and remaining feedback and maintenance policy are tracked for later phases. |
+| Competition AI-1 | Persistent shadow worker and private reports verified locally with synthetic SQLite and a mock provider. |
+| Competition AI-2 | Structured original-text claims and scoped candidate retrieval verified locally. Mocked embeddings exercise optional reranking. See the addendum for later phases and approvals. |
 | 5 Permissions, shared UI and user experience | FR-10/16/18. Resolve guest and dashboard policies, verify activation/reset/roles/session rules, then complete error/loading/empty states, duplicate handling, navigation, keyboard and responsive behavior. |
 | 6 Full functional acceptance | Run applicable AT-01–52 for P0/P1/P2 and every workflow, permission, exception and relevant browser case. Record each outcome. |
 | 7 Non-functional and delivery | NFR-01–11, CR-01–08. Complete local performance, security, maintainability, portability and browser evidence. Obtain approved data/provider and two human reviewers for actual AI quality. Validate real deployment, cloud resources, license, backups/restore, official CodeArts records and HTTPS separately. |

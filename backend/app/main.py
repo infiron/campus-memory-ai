@@ -31,6 +31,7 @@ from .security import (
 from .seed import seed_database
 from .services.account_setup import DEMO_USERNAMES, clear_setup_token, issue_setup_token, valid_password_link
 from .services.ai import extract_experience, answer_from_evidence, citation_excerpt, rule_based_extract
+from .services.ai_review import enqueue_confirmed, read_review
 from .services.claim_review import (
     ClaimMatches, ClaimReviewInput, ClaimReviewUpdate, claim_review_record, review_suggestions, score_eligibility_reason,
 )
@@ -366,6 +367,7 @@ def _experience_dict(exp: Experience, include_raw: bool = True) -> dict:
         "advice": exp.advice, "status": exp.status, "confirmed": exp.confirmed,
         "ai_mode": exp.ai_mode, "ai_processed_at": _iso(exp.ai_processed_at),
         "review_reason": exp.review_reason, "demo_data": exp.demo_data, "submitted_at": _iso(exp.submitted_at),
+        "ai_review_revision": exp.ai_review_revision,
         "publication_authorized_at": _iso(exp.publication_authorized_at),
         "created_at": _iso(exp.created_at), "updated_at": _iso(exp.updated_at),
         "submitter_id": exp.submitter_id, "submitter_name": exp.submitter.display_name if exp.submitter else "",
@@ -678,6 +680,17 @@ def create_app() -> FastAPI:
             raise HTTPException(status_code=403, detail="只能查看自己的未发布记录")
         return _experience_dict(exp)
 
+    @app.get("/api/experiences/{experience_id}/ai-review")
+    def get_experience_ai_review(
+        experience_id: Annotated[int, ApiPath(ge=1, le=2**63 - 1)], response: Response,
+        db: Session = Depends(get_db), user: User = Depends(get_current_user),
+    ):
+        exp = db.get(Experience, experience_id)
+        if exp is None or (exp.submitter_id != user.id and not has_role(user, "reviewer", "admin")):
+            raise HTTPException(status_code=404, detail="经验记录不存在或不可访问")
+        response.headers["Cache-Control"] = "private, no-store"
+        return read_review(db, exp, include_report=exp.submitter_id != user.id)
+
     @app.post("/api/experiences/{experience_id}/revise")
     def start_experience_revision(experience_id: int, db: Session = Depends(get_db),
                                   user: User = Depends(require_roles("contributor"))):
@@ -803,6 +816,7 @@ def create_app() -> FastAPI:
             "publication_statement_version": 1,
             "publication_authorized_at": _iso(exp.publication_authorized_at),
         })
+        enqueue_confirmed(db, exp, user.id)
         db.commit(); db.refresh(exp)
         return {"experience": _experience_dict(exp), "message": "已送交人工审核；在审核通过前不会公开。"}
 
@@ -834,6 +848,7 @@ def create_app() -> FastAPI:
             exp.review_reason = ""
             exp.submitted_at = exp.updated_at = now
             _record_operation(db, user.id, "experience.reply_evidence", "experience", exp.id, details={"request_id": request_id})
+            enqueue_confirmed(db, exp, user.id)
             db.commit()
             request["reply"] = {"description": body.description, "submitted_at": _iso(now)}
         revision_history = _experience_revision_history(db, [exp.id])

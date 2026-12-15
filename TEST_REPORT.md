@@ -1,5 +1,34 @@
 # 本地验证记录
 
+## Competition AI-2 structured claims and authorized evidence
+
+Verified on 2026-12-16 with isolated synthetic SQLite databases and in-process mocks.
+
+| Check | Result |
+|---|---|
+| Backend regression | **231 passed**, including 12 new AI-2 cases. One existing Starlette/AnyIO deprecation warning. |
+| Claims and scope | Verified exact spans, mixed claim types, conjunctions, preserved negation and qualifiers, canonical and unresolved terms, and invalid extractor output. |
+| Evidence | Verified lexical ranking caps by claim and scope, authorized excerpts, school and course isolation, earlier versus later term, separate unknown-term context, permission proof checks, mock reranking, lexical fallback, and revocation during retrieval and on report read. |
+| Backward compatibility | Verified AI-1 jobs complete under their original policy and old reports stay readable after repeated additive migration. |
+| Chrome desktop and 390×844 emulation | Verified contributor confirmation and status, staff-only claim reports, distinct same-term, historical and term-unverified groups, later-term exclusion, retry after a failed status request, report masking after revocation, and the unresolved-scope display. A separate worker process produced the reports. |
+| Frontend syntax | The updated JavaScript passed node --check. |
+
+AI-2 tests cover candidate retrieval and report boundaries. Semantic support and contradiction assessment, live-model quality, production database behavior, physical device testing and Huawei Cloud acceptance remain pending.
+
+## Competition AI-1 shadow review
+
+Verified on 2026-12-16 with isolated synthetic SQLite databases and an in-process mock provider.
+
+| Check | Result |
+|---|---|
+| Backend regression | **219 passed**, including 16 AI-1 cases. One existing Starlette/AnyIO deprecation warning. |
+| Worker and persistence | Verified atomic enrollment and rollback, duplicate confirmation and claims, expired-lease recovery, stale submission revisions, supplemental reply replay, and bounded failures. |
+| Provider and evidence boundaries | Verified malformed output, invented evidence IDs, unsupported text spans, timeout, privacy blocks, cross-school/course and permission exclusions, and revocation before dispatch, during processing and after saving. |
+| Chrome desktop and 390×844 emulation | Contributor confirmation and queued/completed/failed progress, reviewer-only report, recovery from a failed status request, evidence revocation and report masking, and the ordinary manual publication action. The completed report was produced by a separate worker process. |
+| Frontend syntax | Ran `node --check` on the three modified JavaScript modules. |
+
+The pilot made no live provider calls. The prior 30-question offline baseline was reproduced at 24 automatic matches, zero differences, and six cases for human judgment. Formal review precision, live-model quality, real-device behavior, MySQL and Huawei Cloud acceptance remain pending.
+
 ## V1.2 Phase 4.1 source disclosure and invalidation
 
 Verified on 2026-12-13 in an isolated export of the Phase 4.1 changes using synthetic SQLite data and mocked provider-boundary tests.

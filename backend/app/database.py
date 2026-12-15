@@ -35,6 +35,11 @@ def ensure_schema_compatibility() -> None:
             connection.execute(text(
                 "CREATE UNIQUE INDEX IF NOT EXISTS ix_users_setup_token_digest ON users (setup_token_digest)"
             ))
+    if "ai_review_reports" in tables:
+        review_columns = {column["name"] for column in inspect(engine).get_columns("ai_review_reports")}
+        if "claim_payload" not in review_columns:
+            with engine.begin() as connection:
+                connection.execute(text("ALTER TABLE ai_review_reports ADD COLUMN claim_payload JSON"))
     if "source_records" in tables:
         columns = {column["name"] for column in inspect(engine).get_columns("source_records")}
         with engine.begin() as connection:
@@ -87,6 +92,8 @@ def ensure_schema_compatibility() -> None:
     if "experiences" in tables:
         experience_columns = {column["name"] for column in inspect(engine).get_columns("experiences")}
         with engine.begin() as connection:
+            if "ai_review_revision" not in experience_columns:
+                connection.execute(text("ALTER TABLE experiences ADD COLUMN ai_review_revision INTEGER NOT NULL DEFAULT 0"))
             if "original_raw_text" not in experience_columns:
                 connection.execute(text("ALTER TABLE experiences ADD COLUMN original_raw_text TEXT NOT NULL DEFAULT ''"))
             if "author_visibility" not in experience_columns:

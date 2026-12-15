@@ -239,3 +239,126 @@ function bindExperienceDraftWorkflow(host, experience) {
     });
   });
 }
+
+
+const aiReviewStates = {
+  not_enrolled: "此版本未参加 AI 核查",
+  queued: "待 AI 核查",
+  running: "AI 核查中",
+  completed: "AI 核查已完成",
+  failed: "核查暂未完成",
+  superseded: "核查结果已失效",
+};
+
+const aiReviewReasons = {
+  privacy: "原文或确认字段可能含有个人信息，请检查后修订。",
+  missing_details: "确认字段缺少可用细节。",
+  insufficient: "没有发现可展示的原文对照片段，证据不足。",
+  text_overlap: "发现相同的文字片段，供人工核对适用范围。",
+  claims_ready: "已拆分原文主张并列出候选证据，供人工核对。",
+  no_eligible_evidence: "已拆分原文主张，当前没有符合范围和用途的候选证据。",
+  no_claims: "本次没有抽取到可展示的主张。",
+  provider_timeout: "核查服务超时。",
+  provider_error: "核查服务暂不可用。",
+  invalid_output: "核查结果未通过格式或证据校验。",
+  lease_expired: "上次核查中断。",
+  submission_changed: "提交内容或状态已变更。",
+  evidence_changed: "引用证据的版本或使用资格已变更。",
+};
+
+function renderAIReviewControl(exp) {
+  if (!exp.ai_review_revision) return "";
+  return `<section class="policy-callout" aria-label="AI 核查进度">
+    <button class="btn btn-ghost btn-inline" type="button" data-ai-review="${exp.id}">查看 AI 核查进度</button>
+    <div data-ai-review-panel aria-live="polite"></div>
+  </section>`;
+}
+
+
+const aiReviewClaimCategoryLabels = {
+  assessment_method: "考核方式", grade_weight: "成绩占比",
+  assignment_requirement: "作业要求", lab_requirement: "实验要求", teaching_content: "教学内容",
+  learning_difficulty: "学习难点", study_advice: "复习建议", other: "其他",
+};
+
+const aiReviewClaimScopeLabels = {
+  term_specific: "限定学期", general_advice: "一般建议", personal: "个人感受", unresolved: "范围待确认",
+};
+
+const aiReviewClaimKindLabels = {fact: "可核查事实", subjective: "主观体验", advice: "学习建议", uncertain: "有待确认"};
+
+const aiReviewEvidenceGroupLabels = {
+  same_term: "同学期候选", historical: "历史学期参考",
+  term_unverified: "学期未核实", general_advice: "已核查的通用建议",
+};
+
+function renderStructuredClaim(claim) {
+  const scope = claim.scope;
+  const reportedTerms = scope.reported_terms.join("、");
+  const details = [
+    aiReviewClaimScopeLabels[scope.type],
+    scope.term ? "提交学期 " + scope.term : "",
+    reportedTerms ? "原文提及 " + reportedTerms : "",
+    scope.reason === "term_mismatch" ? "原文学期与提交范围需核对" : "",
+    scope.reason === "term_unverified" ? "缺少可比较的标准学期" : "",
+    scope.offering === "restriction_unverified" ? "原文限于特定班次或授课范围，待确认" : "",
+  ].filter(Boolean).join(" · ");
+  const evidence = Object.entries(aiReviewEvidenceGroupLabels).map(([bucket, label]) => {
+    const passages = claim.evidence.filter(item => item.bucket === bucket);
+    if (!passages.length) return "";
+    return `<p><strong>${label}</strong></p><ul>${passages.map(item => `<li>
+      来源 #${esc(item.source_id)}${item.term ? " · " + esc(item.term) : ""}
+      ${item.offering_restricted ? " · 授课范围待确认" : ""}
+      <blockquote>${esc(item.quote)}</blockquote>
+      ${item.context !== item.quote ? `<details><summary>查看证据上下文</summary><p>${esc(item.context)}</p></details>` : ""}
+    </li>`).join("")}</ul>`;
+  }).join("");
+  const status = claim.retrieval_status === "no_eligible_evidence" ? "当前无符合条件的候选证据。"
+    : claim.retrieval_status === "not_compared" ? "此主张未进入事实比对。" : "";
+  return `<li><strong>${esc(aiReviewClaimCategoryLabels[claim.category])} · ${esc(aiReviewClaimKindLabels[claim.kind])}</strong>
+    <blockquote>${esc(claim.quote)}</blockquote>
+    <p>${esc(details)}</p>
+    ${claim.context ? `<details><summary>查看提交原文上下文</summary><p>${esc(claim.context)}</p></details>` : ""}
+    ${status ? `<p>${esc(status)}</p>` : `<h5>候选证据</h5>${evidence}`}
+  </li>`;
+}
+
+function renderStructuredClaimReview(review) {
+  return `<h4>原文主张与适用范围</h4>
+    ${review.truncated ? "<p>部分原文超出本次抽取范围。</p>" : ""}
+    ${review.claims.length ? `<ol>${review.claims.map(renderStructuredClaim).join("")}</ol>` : "<p>当前没有可展示的结构化主张。</p>"}`;
+}
+
+
+function renderAIReviewStatus(result) {
+  const heading = esc(aiReviewStates[result.state] || "核查状态暂不可用");
+  const note = aiReviewReasons[result.reason];
+  const summary = `<p><strong>${heading}</strong>${note ? ` · ${esc(note)}` : ""}</p>`;
+  if (!result.report) return summary;
+  const scopeLabels = {same_term: "同学期", historical: "历史学期", general_advice: "通用建议", unknown: "学期未知"};
+  const findings = result.report.findings.map(finding => `<li>来源 #${esc(finding.source_id)} · ${esc(scopeLabels[finding.scope] || "范围待确认")}<br>提交原文：${esc(finding.submission_quote)}<br>证据：${esc(finding.evidence_quote)}</li>`).join("");
+  const content = result.report.claim_review ? renderStructuredClaimReview(result.report.claim_review)
+    : findings ? `<ul>${findings}</ul>` : "";
+  return `${summary}<details open><summary>AI 核查报告</summary><p>合成演示核查 · 修订 ${esc(result.revision)} · ${esc(result.policy_version)}</p>${content}</details>`;
+}
+
+function bindAIReviewControls(root) {
+  const token = state.token;
+  root.querySelectorAll("[data-ai-review]").forEach(button => {
+    const panel = button.parentElement.querySelector("[data-ai-review-panel]");
+    button.addEventListener("click", async () => {
+      button.disabled = true;
+      panel.textContent = "正在读取 AI 核查进度…";
+      try {
+        const result = await api("/experiences/" + button.dataset.aiReview + "/ai-review");
+        if (!panel.isConnected || state.token !== token) return;
+        panel.innerHTML = renderAIReviewStatus(result);
+        button.textContent = "刷新 AI 核查进度";
+      } catch {
+        if (panel.isConnected && state.token === token) panel.textContent = "暂时无法读取核查进度，请重试。";
+      } finally {
+        button.disabled = false;
+      }
+    });
+  });
+}
