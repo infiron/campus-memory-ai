@@ -11,7 +11,13 @@ Verified with disposable SQLite databases and synthetic course content on 2026-1
 | Chrome | Headless Google Chrome at 1280×900 and 390×844 passed mixed publication, the contributor's own claim labels and public links, selective revocation and reviewer handoff, and a targeted evidence request with contributor reply. |
 | Live GLM-4.7-Flash | Incomplete. The first provider run stopped after one extraction request because the exact-span coverage guard held the submission. A later attempt failed during provider invocation. The final run returned HTTP 429 on call one and queued a bounded retry. No factual or quality calls completed and no publication was attempted. |
 
-The smoke command below makes at most three requests for one disposable synthetic job and exits without draining queued retries. Mock-backed regression covers the finished multi-stage workflow. Similarity and privacy checks remain bounded heuristics and broader cloud acceptance is pending.
+### Acceptance follow-up
+
+The first live response was discarded with its disposable database. The original output could not be recovered for diagnosis. Replaying the exact smoke submission locally with four exact claim spans passed coverage. Three controlled variants reproduced the hold by omitting `建议`, omitting the embedded exam claim, or folding that claim into the advice. These results establish the behavior of the coverage guard. The precise defect in the first model response remains unconfirmed.
+
+The focused AI-4.2 suite passed all 25 cases, including the four coverage replays. Three live attempts during this follow-up stopped on the initial extraction call with HTTP 429. The diagnostic run and the cooldown retry both returned code `1305`, which [BigModel documents as model overload](https://docs.bigmodel.cn/cn/faq/api-code). Neither diagnostic response provided a numeric retry delay. The worker queued its bounded retry and the smoke command exited. Live acceptance remains open because the provider returned no extraction to verify.
+
+The smoke command below makes at most three requests for one disposable synthetic job and exits without draining queued retries. It prints the provider's numeric error code and any numeric retry delay when available. Mock-backed regression covers the multi-stage workflow. Similarity and privacy checks remain bounded heuristics.
 
 ```powershell
 .\backend\.venv\Scripts\python.exe -B scripts/run_ai42_glm_smoke.py

@@ -39,7 +39,20 @@ def run(database_path: Path) -> None:
         try:
             return await chat(*args, **kwargs)
         except HTTPStatusError as error:
-            print(f"GLM returned HTTP {error.response.status_code} on request {requests}.")
+            response = error.response
+            try:
+                body = response.json()
+            except ValueError:
+                body = None
+            details = body.get("error") if isinstance(body, dict) else None
+            code = str(details.get("code", "")) if isinstance(details, dict) else ""
+            retry_after = response.headers.get("Retry-After", "")
+            diagnostics = [f"HTTP {response.status_code}", f"request {requests}"]
+            if code.isascii() and code.isdecimal() and len(code) <= 8:
+                diagnostics.append(f"provider code {code}")
+            if retry_after.isascii() and retry_after.isdecimal() and len(retry_after) <= 8:
+                diagnostics.append(f"Retry-After {retry_after} seconds")
+            print("GLM " + ", ".join(diagnostics) + ".", flush=True)
             raise
 
     ai_review_mixed._chat = capped_chat

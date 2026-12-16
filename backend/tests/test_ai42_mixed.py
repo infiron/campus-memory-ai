@@ -304,3 +304,38 @@ def test_extraction_failure_exhausts_bounded_retries(mixed):
     review = report(mixed, exp_id)
     assert review["verification"]["reason"] == "verification_timeout"
     assert review["decision"]["reason"] == "verification_unavailable"
+
+
+
+@pytest.mark.parametrize(("failure", "expected_gap"), [
+    (None, None),
+    ("advice_marker", "建议"),
+    ("embedded_fact", "期末考试采用闭卷笔试"),
+    ("combined_advice", "建议先按题型整理错题，因为期末考试采用闭卷笔试"),
+])
+def test_live_smoke_fixture_exact_coverage(failure, expected_gap):
+    advice = "建议先按题型整理错题"
+    opinion = "我觉得复习理论部分很吃力"
+    text = f"{advice}，因为{EXAM}。{opinion}。{GRADE}。"
+    claims = [
+        {"segment_id": 1, "quote": advice, "kind": "advice", "category": "study_advice"},
+        {"segment_id": 1, "quote": EXAM, "kind": "fact", "category": "assessment_method"},
+        {"segment_id": 2, "quote": opinion, "kind": "subjective", "category": "learning_difficulty"},
+        {"segment_id": 3, "quote": GRADE, "kind": "fact", "category": "grade_weight"},
+    ]
+    if failure == "advice_marker":
+        claims[0]["quote"] = advice.removeprefix("建议")
+    if failure == "combined_advice":
+        claims[0]["quote"] = f"{advice}，因为{EXAM}"
+    if failure in {"embedded_fact", "combined_advice"}:
+        claims.pop(1)
+
+    report = ai_review_mixed.validate_extraction(
+        {"claims": claims}, text, school="合成学校", course_id=1, term="2026春",
+    )
+    coverage = report["coverage"]
+    assert coverage["complete"] is (expected_gap is None)
+    if expected_gap is None:
+        assert [text[slice(*row["span"])] for row in report["claims"]] == [advice, EXAM, opinion, GRADE]
+    else:
+        assert any(expected_gap in text[slice(*span)] for span in coverage["unresolved_spans"])
