@@ -256,6 +256,8 @@ const aiReviewReasons = {
   insufficient: "没有发现可展示的原文对照片段，证据不足。",
   text_overlap: "发现相同的文字片段，供人工核对适用范围。",
   claims_ready: "已拆分原文主张并列出候选证据，供人工核对。",
+  verification_finished: "已生成证据核验结果，供人工核对。",
+  verification_unavailable: "核验暂不可用，仍可查看候选证据。",
   no_eligible_evidence: "已拆分原文主张，当前没有符合范围和用途的候选证据。",
   no_claims: "本次没有抽取到可展示的主张。",
   provider_timeout: "核查服务超时。",
@@ -292,6 +294,38 @@ const aiReviewEvidenceGroupLabels = {
   term_unverified: "学期未核实", general_advice: "已核查的通用建议",
 };
 
+const aiVerificationLabels = {
+  independent_support: "已独立佐证",
+  single_source_support: "有单一来源支持",
+  source_support: "有来源支持 · 独立性待核实",
+  conflict: "证据冲突",
+  possible_conflict: "可能冲突 · 授课范围待确认",
+  contradicted: "有证据与主张相反",
+  insufficient: "证据不足",
+  not_compared: "未进入事实核验",
+};
+
+const aiVerificationReasons = {
+  scope_unresolved: "主张类型或适用范围不足以进行事实核验。",
+  review_budget: "本次核验只覆盖了部分候选证据。",
+  partial_evidence: "候选证据只涉及主张的一部分。",
+  no_comparable_evidence: "当前缺少能直接比对的候选证据。",
+};
+
+function renderClaimVerification(result) {
+  if (!result) return "";
+  const stanceLabels = {supports: "支持", contradicts: "相反", partially_addresses: "部分涉及"};
+  const citations = result.judgments.filter(item => item.quote).map(item =>
+    `<li>${esc(stanceLabels[item.stance])} · 来源 #${esc(item.source_id)} · ${esc(aiReviewEvidenceGroupLabels[item.bucket])}
+      <blockquote>${esc(item.quote)}</blockquote></li>`
+  ).join("");
+  const reason = aiVerificationReasons[result.reason];
+  return `<h5>证据核验</h5><p><strong>${esc(aiVerificationLabels[result.verdict])}</strong></p>
+    ${reason ? `<p>${esc(reason)}</p>` : ""}
+    ${result.historical_difference ? "<p>历史学期存在差异，供比较。</p>" : ""}
+    ${citations ? `<ul>${citations}</ul>` : ""}`;
+}
+
 function renderStructuredClaim(claim) {
   const scope = claim.scope;
   const reportedTerms = scope.reported_terms.join("、");
@@ -319,6 +353,7 @@ function renderStructuredClaim(claim) {
     <blockquote>${esc(claim.quote)}</blockquote>
     <p>${esc(details)}</p>
     ${claim.context ? `<details><summary>查看提交原文上下文</summary><p>${esc(claim.context)}</p></details>` : ""}
+    ${renderClaimVerification(claim.verification)}
     ${status ? `<p>${esc(status)}</p>` : `<h5>候选证据</h5>${evidence}`}
   </li>`;
 }

@@ -1,5 +1,19 @@
 # 本地验证记录
 
+## AI-3 shadow evidence verification
+
+Verified on 2026-12-16 with synthetic SQLite fixtures.
+
+| Check | Result |
+|---|---|
+| Backend regression | 256 passed, including 16 AI-3 cases. Three opt-in live Ollama cases skipped. The existing Starlette/AnyIO deprecation warning remains. |
+| Offline Q&A regression | 30 synthetic cases reproduced 24 automatic matches, zero differences, and six cases for human judgment. |
+| Evidence and safeguards | Mocked cases cover direct contradiction, competing evidence, unresolved offering scope, historical difference, insufficient evidence, provenance grouping, malformed citations, bounded retries and revocation. |
+| Live GLM-4.7-Flash | The explicitly authorized external run completed one synthetic job in one provider request. Exact citations passed validation. The closed-book claim was contradicted by the open-book passage, and the 60% grade weighting had single-source support. |
+| Chrome | Desktop and 390×844 checks covered owner progress, reviewer-only verdicts and citations, conflict, single-source support, insufficient evidence, historical differences, unresolved offering scope, unavailable verification with retained candidates, and report masking after revocation. |
+
+The synthetic smoke test establishes connectivity and the two cited outcomes. The independently annotated evaluation remains planned.
+
 ## AI-2 live Ollama embedding integration
 
 Verified on Windows using synthetic Chinese text, `bge-m3:latest` and the local `/api/embed` endpoint. The full suite ran with `RUN_OLLAMA_LIVE_TESTS=1`.

@@ -1,6 +1,6 @@
 # 跨学期课程经验可信评估与 AI 溯源问答平台
 
-## Competition requirements addendum v0.3
+## Competition requirements addendum v0.4
 
 V1.2 (2026-12-07) is the functional baseline. This addendum records the competition requirements and the approvals that affect the current implementation. The project remains focused on university course experience, term applicability, credibility and evidence-based Q&A.
 
@@ -13,6 +13,7 @@ V1.2 (2026-12-07) is the functional baseline. This addendum records the competit
 | AI-2 factual term matching | Option A. Match canonical terms after unambiguous normalization. Keep unmapped labels and conflicting original-text terms unresolved. |
 | AI-2 evidence with an unknown term | Option A. Show a separately labeled, bounded reviewer group for relevant authorized passages with an unverified term. Keep it out of same-term factual comparison. |
 | AI-2 local provider rollout | Option A for both decisions. Enable Ollama only in the synthetic shadow worker and keep passage vectors in bounded worker memory. GLM-4.7-Flash remains the intended cloud LLM. |
+| AI-3 rollout and evidence policy | Option A for all three decisions. Use mocked regression and a capped live GLM check with synthetic data. Display single-source support and reserve independent corroboration for at least two verified origins. Mark discrepancies with unresolved offering scope as possible conflicts. |
 
 ## AI-1 acceptance
 
@@ -40,21 +41,20 @@ AI-2 returns candidate passages with scope labels. Independent evidence assessme
 
 Ollama sends batches to `/api/embed` with UTF-8 Chinese text. The adapter validates the response count, 1,024 dimensions for BGE-M3, and finite nonzero vectors. Reranking stays inside each authorized lexical evidence group. The worker reuses vectors while the source version and Ollama model digest are current and falls back to lexical ordering on provider failure.
 
-## AI-3 verification plan
+## AI-3 evidence verification
 
-- Build labeled Chinese claim and evidence pairs for support, contradiction, insufficient evidence, historical changes, and offering differences. Include negation and numeric differences among top-ranked near neighbors.
-- Use AI-2's current authorized passages, scope labels, and versioned references as input. Define a structured GLM result that cites exact evidence and supports an explicit insufficient-evidence outcome.
-- Assess the semantic verdict against human labels. Review per-class results, citation support, and scope errors before approving a live GLM evaluation. Include revoked and changed-source cases in the verification suite.
+The opted-in synthetic worker sends GLM only grounded claims and eligible excerpts. Each judgment names a supplied passage and cites its original text. The backend applies term, offering, and source-independence rules. It distinguishes contradiction, conflicting evidence, possible conflict, single-source support, independent corroboration, insufficient evidence, and unavailable verification. Historical differences and unverified terms remain contextual evidence. A report cites at most 18 evaluated passages and carries the verification version. Timeouts, rate limits and invalid output follow bounded retries, then show the authorization-checked AI-2 candidates.
+
+The capped live smoke test checked one direct contradiction and one single-source support result. The competition evaluation will measure verdict quality and citation support with double annotation. The smoke test covers integration and the two synthetic outcomes.
 
 ## Proposed changes for later phases
 
 | Phase | Proposal and affected V1.2 requirements |
 |---|---|
-| AI-3 | Evaluate AI-2 candidates for factual contradiction, term or offering changes, evidence sufficiency, duplication and possible shared origin (FR-05/07/08/15). |
 | AI-4 | Amend FR-04/05/16/17 for deterministic publication and supplementation. Resolve cold-start handling, automatic publication thresholds, same-term conflicts and exception authority before enabling state changes. |
 | AI-5 | Introduce evidence-backed candidate inputs for FR-09 while preserving the approved formula, rule versions, verified-origin requirements and historical replay. |
 | AI-6 | Amend routine course approval under FR-19/20 after trusted course verification and insufficient-evidence paths are validated. |
 | AI-7 | Complete structured citation feedback first. Add feedback revalidation, governed correction and maintenance under FR-11–15. Preserve existing authorization and historical-answer masking. |
 | AI-8 | Amend role dependencies in FR-05/10/16/17/19 after the automated workflows pass acceptance. Preserve restricted administration and appeals. |
 
-The competition evaluation remains planned. Use at least 60 submissions with independent double annotation, comparing rules, direct model review and evidence-driven review. Measure precision, recall, F1, erroneous approvals, supplementation and failure handling. Keep the 30-question Q&A comparison and human citation-support measurement separate. AI-1 and AI-2 evidence covers synthetic local tests and Chrome. The Ollama integration is verified locally. Live GLM review quality, device acceptance, production database behavior and Huawei Cloud acceptance remain pending.
+The competition evaluation remains planned. Use at least 60 submissions with independent double annotation, comparing rules, direct model review and evidence-driven review. Measure precision, recall, F1, erroneous approvals, supplementation and failure handling. Keep the 30-question Q&A comparison and human citation-support measurement separate. AI-1 and AI-2 evidence covers synthetic local tests and Chrome. The Ollama integration is verified locally. Broader GLM review quality, device acceptance, production database behavior and Huawei Cloud acceptance remain pending.

@@ -30,7 +30,7 @@ def rule_based_extract(raw_text: str) -> dict[str, str]:
     return out
 
 
-async def _chat(messages: list[dict[str, str]], temperature: float = 0.1) -> str:
+async def _chat(messages: list[dict[str, str]], temperature: float = 0.1, *, max_tokens: int | None = None) -> str:
     if not settings.llm_enabled:
         raise RuntimeError("未配置外部模型服务，使用规则回退")
     url = settings.ai_base_url
@@ -41,8 +41,10 @@ async def _chat(messages: list[dict[str, str]], temperature: float = 0.1) -> str
         payload.update(
             thinking={"type": "disabled"},
             do_sample=temperature > 0,
-            max_tokens=1500,
+            max_tokens=max_tokens or 1500,
         )
+    elif max_tokens is not None:
+        payload["max_tokens"] = max_tokens
     async with httpx.AsyncClient(timeout=settings.ai_timeout_seconds) as client:
         response = await client.post(
             url,

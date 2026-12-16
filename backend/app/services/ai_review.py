@@ -9,6 +9,7 @@ import json
 import re
 from uuid import uuid4
 
+from httpx import HTTPStatusError
 from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session, joinedload
 
@@ -22,6 +23,10 @@ from .ai_review_retrieval import (
     ClaimEmbedder, ClaimGroups, ClaimPassage, Embedder, RESULTS_PER_GROUP, adapt_embedder, rerank, shortlist,
 )
 from .ai_review_schema import ReviewOutput
+from .ai_review_verification import (
+    GLM_MODEL, VERIFICATION_TIMEOUT, VERIFIER_VERSION, VerificationProvider, assess, build_input, glm_verifier,
+    validate_output,
+)
 from .claim_review import comparison_text, known_term, source_scope
 from .input_policy import privacy_warnings
 from .ollama_embeddings import OllamaEmbeddings
@@ -32,10 +37,13 @@ from .source_policy import ai_evidence_filters
 LEGACY_POLICY_VERSION = "shadow-v1"
 STRUCTURED_POLICY_VERSION = "shadow-v2"
 POLICY_VERSION = STRUCTURED_POLICY_VERSION
-SUPPORTED_POLICIES = (LEGACY_POLICY_VERSION, STRUCTURED_POLICY_VERSION)
+VERIFICATION_POLICY_VERSION = "shadow-v3"
+CLAIM_POLICIES = (STRUCTURED_POLICY_VERSION, VERIFICATION_POLICY_VERSION)
+SUPPORTED_POLICIES = (LEGACY_POLICY_VERSION, *CLAIM_POLICIES)
 MODEL_VERSION = "local-mock-v1"
 MAX_ATTEMPTS = 3
 LEASE_SECONDS = 30
+VERIFICATION_LEASE_SECONDS = 60
 PROVIDER_TIMEOUT_SECONDS = 5
 SOURCE_LIMIT = 6
 SCAN_LIMIT = 100
@@ -100,7 +108,9 @@ def enqueue_confirmed(db: Session, exp: Experience, actor_id: int | None) -> Non
         return
     exp.ai_review_revision += 1
     job = AIReviewJob(experience_id=exp.id, revision=exp.ai_review_revision,
-                      submission_version=_submission_version(exp), policy_version=POLICY_VERSION)
+                      submission_version=_submission_version(exp), policy_version=(
+                          VERIFICATION_POLICY_VERSION if settings.ai_review_verify_glm else POLICY_VERSION
+                      ))
     db.add(job)
     db.flush()
     _audit(db, job, "queued", actor_id)
@@ -155,7 +165,8 @@ def _claim() -> Lease | None:
         job.reason = None
         job.attempts += 1
         job.lease_token = uuid4().hex
-        job.lease_until = utcnow() + timedelta(seconds=LEASE_SECONDS)
+        seconds = VERIFICATION_LEASE_SECONDS if job.policy_version == VERIFICATION_POLICY_VERSION else LEASE_SECONDS
+        job.lease_until = utcnow() + timedelta(seconds=seconds)
         _audit(db, job, "started")
         return Lease(job.id, job.lease_token, job.policy_version)
 
@@ -219,7 +230,7 @@ def _snapshot(request: ReviewInput | None) -> list[dict]:
 
 def _evidence_version(db: Session, source: SourceRecord, policy: str) -> str | None:
     version = _source_version(source)
-    if policy == STRUCTURED_POLICY_VERSION and source.url:
+    if policy in CLAIM_POLICIES and source.url:
         proof = current_permission_evidence(db, source)
         return _digest(version, proof.id) if proof else None
     return version
@@ -245,7 +256,7 @@ def _prepare(lease: Lease) -> tuple[str, ReviewInput | None]:
         fields = [getattr(exp, field) for field in FIELDS]
         if any(privacy_warnings(value) for value in (exp.raw_text, exp.term, *fields)):
             return "privacy", None
-        if job.policy_version == STRUCTURED_POLICY_VERSION:
+        if job.policy_version in CLAIM_POLICIES:
             return "ready", ReviewInput(exp.raw_text, ())
         if not any(value.strip() not in {"", UNKNOWN} for value in fields):
             return "missing_details", None
@@ -330,6 +341,18 @@ def _finish(
         if len(current) != len(snapshot):
             _transition(db, job, "superseded", "evidence_changed")
             return
+        if outcome == "verification_retry":
+            failure = claim_payload["verification"]["reason"]
+            if job.attempts < MAX_ATTEMPTS:
+                delay = max(2 ** job.attempts, claim_payload["verification"].pop("retry_delay", 0))
+                job.available_at = utcnow() + timedelta(seconds=delay)
+                _transition(db, job, "queued", failure)
+                return
+            claim_payload["verification"].pop("retry_delay", None)
+            outcome = "verification_unavailable"
+        elif outcome == "verification_finished":
+            verification = claim_payload["verification"]
+            assess(claim_payload["claims"], verification.pop("judgments"), verification.pop("omitted"), current)
         for finding in findings:
             source = current[finding["source_id"]]
             finding["evidence_span"] = _span(source.content_excerpt, finding.pop("evidence_quote"))
@@ -339,6 +362,8 @@ def _finish(
             "insufficient": ("insufficient", "undetermined", "request_evidence"),
             "text_overlap": ("observed", "undetermined", "continue_manual_review"),
             "claims_ready": ("candidates_retrieved", "undetermined", "continue_manual_review"),
+            "verification_finished": ("evidence_reviewed", "undetermined", "continue_manual_review"),
+            "verification_unavailable": ("candidates_retrieved", "undetermined", "continue_manual_review"),
             "no_eligible_evidence": ("insufficient", "undetermined", "continue_manual_review"),
             "no_claims": ("insufficient", "undetermined", "continue_manual_review"),
         }[outcome]
@@ -435,7 +460,7 @@ async def _run_structured(
         state = _dispatch_state(lease, replace(request, candidates=compared))
         if state != "ready":
             return state, request, None
-    selected = {}
+    selected = []
     for claim in payload["claims"]:
         candidates = [item for group in groups.get(claim["id"], {}).values()
                       for item in group[:RESULTS_PER_GROUP]]
@@ -444,20 +469,77 @@ async def _run_structured(
             claim["retrieval_status"] = "candidates_found" if candidates else "no_eligible_evidence"
         else:
             claim["retrieval_status"] = "not_compared"
-        for item in candidates:
-            selected[item.source_id] = item
+        selected.extend(candidates)
 
     payload["retrieval_version"] = "claim-hybrid-v1" if used_embeddings else "claim-lexical-v1"
     if used_embeddings and embedder is None and local_embeddings is not None:
         payload["embedding"] = {"provider": "ollama", "model": embedding_provider.model,
                                 "digest": local_embeddings.model_digest, "dimensions": embedding_provider.dimensions}
     outcome = "no_claims" if not payload["claims"] else "claims_ready" if selected else "no_eligible_evidence"
-    return outcome, replace(request, candidates=tuple(selected.values())), payload
+    return outcome, replace(request, candidates=tuple(selected)), payload
+
+
+def _build_verification_input(lease: Lease, request: ReviewInput, payload: dict):
+    with SessionLocal() as db:
+        job = _leased_job(db, lease)
+        if job is None:
+            return "submission_changed", None
+        exp = db.get(Experience, job.experience_id)
+        if not _matches_submission(job, exp) or exp.status != "pending_review":
+            return "submission_changed", None
+        snapshot = _snapshot(request)
+        sources = _current_sources(db, exp, snapshot, job.policy_version)
+        if len(sources) != len(snapshot):
+            return "evidence_changed", None
+        return "ready", build_input(payload["claims"], request.text, request.candidates, sources)
+
+
+async def _verify(
+    lease: Lease, request: ReviewInput, payload: dict, verifier: VerificationProvider | None,
+) -> str:
+    state, bundle = _build_verification_input(lease, request, payload)
+    if state != "ready":
+        return state
+    verification = {"version": VERIFIER_VERSION, "model": None}
+    payload["verification"] = verification
+    if not bundle.passages:
+        verification.update(state="completed", judgments={}, omitted=[])
+        return "verification_finished"
+    if verifier is None:
+        verification.update(state="unavailable", reason="verification_disabled")
+        return "verification_unavailable"
+    verification["model"] = GLM_MODEL if verifier is glm_verifier else "mock"
+    try:
+        result = await asyncio.wait_for(verifier(bundle.request), timeout=VERIFICATION_TIMEOUT)
+    except TimeoutError:
+        verification.update(state="unavailable", reason="verification_timeout")
+        return "verification_retry"
+    except HTTPStatusError as exc:
+        limited = exc.response.status_code == 429
+        delay = exc.response.headers.get("Retry-After", "")
+        if limited and delay.isdecimal() and len(delay) <= 3:
+            verification["retry_delay"] = min(int(delay), 60)
+        verification.update(state="unavailable", reason="verification_rate_limited" if limited else "verification_error")
+        return "verification_retry"
+    except ValueError:
+        verification.update(state="unavailable", reason="verification_invalid_output")
+        return "verification_retry"
+    except Exception:
+        verification.update(state="unavailable", reason="verification_error")
+        return "verification_retry"
+    try:
+        judgments = validate_output(result, bundle)
+    except ValueError:
+        verification.update(state="unavailable", reason="verification_invalid_output")
+        return "verification_retry"
+    verification.update(state="completed", judgments=judgments, omitted=list(bundle.omitted))
+    return "verification_finished"
 
 
 async def process_one(
     provider: Provider = mock_provider, *, claim_provider: ClaimProvider = mock_claim_provider,
     embedder: Embedder | None = None, embedding_provider: OllamaEmbeddings | None = None,
+    verifier: VerificationProvider | None = None,
 ) -> bool:
     if not pilot_enabled():
         return False
@@ -470,7 +552,7 @@ async def process_one(
     if request is not None:
         outcome = _dispatch_state(lease, request)
         if outcome == "ready":
-            if lease.policy_version == STRUCTURED_POLICY_VERSION:
+            if lease.policy_version in CLAIM_POLICIES:
                 outcome, request, claim_payload = await _run_structured(
                     lease, request, claim_provider, embedder, embedding_provider,
                 )
@@ -478,6 +560,8 @@ async def process_one(
                 outcome, findings = await _run_provider(provider, request)
             else:
                 outcome = "insufficient"
+    if lease.policy_version == VERIFICATION_POLICY_VERSION and claim_payload is not None:
+        outcome = await _verify(lease, request, claim_payload, verifier)
     _finish(lease, outcome, request, findings, claim_payload)
     return True
 
@@ -536,5 +620,12 @@ def _read_claims(payload: dict, text: str, sources: dict[int, SourceRecord]) -> 
              "offering_restricted": link["offering_restricted"]}
             for link in saved["evidence"]
         ]
+        if "verification" in saved:
+            verification = saved["verification"]
+            claim["verification"] = {**verification, "judgments": [
+                {**row, "quote": sources[row["source_id"]].content_excerpt[slice(*row["span"])]
+                 if row["span"] else None}
+                for row in verification["judgments"]
+            ]}
         claims.append(claim)
     return {**payload, "claims": claims}

@@ -134,6 +134,13 @@ Verified on 2026-12-13 with synthetic SQLite data and targeted headless Chrome c
 | FR-05, FR-07, FR-08, FR-12 | BGE-M3 reranks eligible synthetic passages within each lexical scope group. Source checks guard both cached and fresh vectors. | Live localhost and mocked tests cover Chinese batch embeddings, same-source reuse across claims, source revocation and the lexical fallback. |
 | NFR-10 | Worker embeddings and cloud LLM configuration are independent. | Native Windows pilot uses Ollama with no chat credentials. Deployment can configure a private embedding endpoint. |
 
+## Competition AI-3 evidence verification
+
+| V1.2 linkage | AI-3 increment | Acceptance |
+|---|---|---|
+| FR-05, FR-08 | Evidence judgments with exact excerpts; backend derives comparable contradiction, conflict, uncertain offering, support and insufficient evidence. | Mocked scope, citation and failure cases. One live synthetic GLM job produced a direct contradiction and single-source support. |
+| FR-07, FR-10, FR-12, FR-13 | Review remains private and version checks protect dispatch, persistence and display. Source permission proof and revision checks apply to AI-3. | Reviewer-only findings, masked revoked evidence, retries that preserve valid AI-2 passages, and compatibility with older jobs. |
+
 ## P0 功能需求
 
 | 需求 | 当前实现 | 验收/限制 |

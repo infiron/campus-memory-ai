@@ -77,7 +77,7 @@ LLM_TIMEOUT_SECONDS=20
 
 ## Synthetic AI review pilot
 
-The AI-1 and AI-2 worker runs on an explicitly enabled development or test database containing synthetic fixtures. Set `AI_REVIEW_SHADOW=true` and `SEED_DEMO_DATA=true` for both the web app and the worker. Point both processes at the same disposable `DATABASE_URL`. Start the web app first so startup creates or upgrades the review schema. Then run the worker from `backend` using the same Python environment.
+The AI review worker runs on an explicitly enabled development or test database containing synthetic fixtures. Set `AI_REVIEW_SHADOW=true` and `SEED_DEMO_DATA=true` for both the web app and the worker. Point both processes at the same disposable `DATABASE_URL`. Start the web app first so startup creates or upgrades the review schema. Then run the worker from `backend` using the same Python environment.
 
 ```powershell
 python -m app.ai_review_worker
@@ -85,7 +85,7 @@ python -m app.ai_review_worker
 
 The worker uses an in-process mock for claim extraction. Enable Ollama explicitly to rerank AI-2 evidence with local embeddings. The default is lexical retrieval. Only fixtures with a trusted database `demo_data` marker enter the pilot. The normal submission API cannot set that marker. The local integration tests provision labeled drafts and exercise confirmation through the public application entry point. Use `python -m app.ai_review_worker --enroll EXPERIENCE_ID` to enroll an existing synthetic fixture that is pending review, confirmed and has publication authorization. Use `--once` to process at most one due job, or run continuously to reclaim expired leases and retry transient failures.
 
-The owner can check progress under 我的记录. Review staff can open the report in 审核工作台. New jobs use AI-2 and show original-text claims, applicable scope and separate evidence groups. The worker can also finish queued AI-1 jobs under their original policy. Publishing still uses the existing reviewer workflow. The pilot is disabled by default. See [competition requirements](COMPETITION_AI_REQUIREMENTS.md) and [local verification](TEST_REPORT.md).
+The owner can check progress under 我的记录. Review staff can open the report in 审核工作台. New jobs use AI-2 and show original-text claims, applicable scope and separate evidence groups. The worker can also finish queued jobs under their original policy. Enabling GLM sends newly enrolled synthetic jobs through AI-3. Publishing still uses the existing reviewer workflow. The pilot is disabled by default. See [competition requirements](COMPETITION_AI_REQUIREMENTS.md) and [local verification](TEST_REPORT.md).
 
 ### Enable local Ollama reranking
 
@@ -109,6 +109,16 @@ $env:RUN_OLLAMA_LIVE_TESTS = "1"
 ```
 
 For a future container or Huawei Cloud deployment, configure the endpoint from the worker's network. Use a privately reachable embedding service and configure the cloud chat endpoint separately.
+
+### Enable GLM evidence verification for synthetic review
+
+Set `AI_REVIEW_VERIFY_GLM=true` for the app and worker along with the synthetic pilot settings above. Configure the worker with your local BigModel API credentials and `LLM_MODEL=glm-4.7-flash`. New synthetic submissions are evaluated against authorized passages. Reviewers see the citations and verdict, including conflicting evidence, unresolved offering scope, insufficient evidence, or verification unavailable. Human reviewers continue to make publication decisions.
+
+With the BigModel credentials in your local environment or ignored `backend/.env`, this opt-in command exercises one synthetic job with at most one request to GLM. It uses a disposable SQLite database.
+
+```powershell
+.\backend\.venv\Scripts\python.exe -B scripts/run_ai3_glm_smoke.py
+```
 
 ## AI 问答的适用范围
 
