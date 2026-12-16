@@ -56,6 +56,16 @@ Each automatic publication records the source versions and permission proofs beh
 
 Real-data rollout remains a separate approval after the double-annotated competition evaluation.
 
+## AI-4.2 multi-claim synthetic review
+
+Five Option A decisions govern the pilot. GLM-4.7-Flash proposes exact Chinese spans and separates embedded factual premises. The backend enforces whole-text coverage and sends unresolved extractions to review. Explicitly personal experience is checked for relevance and risk. Advice also needs a clear, actionable step. A credible repost or a potential shared origin that would drop a claim below the approved threshold requires manual review. The worker leaves provenance records to authorized staff.
+
+Every fact needs at least two current, reviewed independent origins within the applicable semester and offering. Historical differences remain context. Contradictions, uncertain scope, privacy risks and unavailable verification keep the complete original pending. A supported submission publishes as a whole, and qualifying advice-only and subjective-only submissions are eligible. When comparable material exists and factual support is short, one consolidated request per cycle identifies the affected claims. Cold starts go to staff.
+
+The synthetic worker accepts up to 2,400 characters and 24 claims. It checkpoints up to four factual batches of 18 passages each and a final content and similarity check. Authorizations and the submission version are checked at dispatch and persistence. Claim-level publication dependencies retain exact spans, scope, source versions, origin groups, permission proofs and policy version. Losing the threshold on any fact suspends public access to the whole experience. Owners see their own quotes, claim outcomes and permitted public evidence links. The reviewer report includes the underlying authorized passages.
+
+Automatic execution remains opt-in for trusted synthetic fixtures. The capped GLM check did not complete. Broader extraction, risk and similarity quality requires independent annotation before real-data rollout.
+
 ## Proposed changes for later phases
 
 | Phase | Proposal and affected V1.2 requirements |

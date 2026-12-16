@@ -9,16 +9,17 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from .config import settings
 from .services.ai_review import enroll_fixture, pilot_enabled, process_one
-from .services.ai_review_verification import VerificationProvider, glm_configured, glm_verifier
+from .services.ai_review_mixed import glm_mixed_extractor, glm_mixed_quality
+from .services.ai_review_verification import glm_configured, glm_verifier
 from .services.ollama_embeddings import OllamaEmbeddings
 
 logger = logging.getLogger(__name__)
 
 
-async def run(provider: OllamaEmbeddings | None = None, verifier: VerificationProvider | None = None) -> None:
+async def run(provider: OllamaEmbeddings | None = None, **providers) -> None:
     while True:
         try:
-            if await process_one(embedding_provider=provider, verifier=verifier):
+            if await process_one(embedding_provider=provider, **providers):
                 continue
         except SQLAlchemyError:
             # A claimed job remains recoverable through its lease if its transaction fails.
@@ -32,8 +33,11 @@ async def run_worker(once: bool) -> None:
     if settings.embedding_provider not in {"none", "ollama"}:
         raise ValueError("EMBEDDING_PROVIDER must be none or ollama")
     verifier = glm_verifier if settings.ai_review_verify_glm and glm_configured() else None
+    providers = {"verifier": verifier}
+    if verifier:
+        providers.update(mixed_extractor=glm_mixed_extractor, mixed_quality=glm_mixed_quality)
     if settings.embedding_provider == "none":
-        await (process_one(verifier=verifier) if once else run(verifier=verifier))
+        await (process_one(**providers) if once else run(**providers))
         return
 
     if not 0 < settings.embedding_timeout_seconds <= 15:
@@ -41,7 +45,7 @@ async def run_worker(once: bool) -> None:
     async with httpx.AsyncClient(timeout=settings.embedding_timeout_seconds, trust_env=False) as client:
         provider = OllamaEmbeddings(client, settings.embedding_endpoint, settings.embedding_model,
                                    settings.embedding_dimensions)
-        await (process_one(embedding_provider=provider, verifier=verifier) if once else run(provider, verifier))
+        await (process_one(embedding_provider=provider, **providers) if once else run(provider, **providers))
 
 
 def main() -> None:

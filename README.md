@@ -128,6 +128,20 @@ Automatic publication requires one in-scope factual claim covering the full subm
 
 The publication records its supporting source versions and permission proofs. If fewer than two qualifying origins remain, the experience leaves public search, scoring and AI evidence immediately and returns to the review queue. Staff reopen public use through manual review.
 
+### AI-4.2 multi-claim synthetic pilot
+
+Set `AI_REVIEW_MIXED=true` on the seeded development or test app and worker alongside `AI_REVIEW_SHADOW=true` and `AI_REVIEW_VERIFY_GLM=true`. With the mixed flag off, new jobs use the existing single-claim policy. The default action mode records recommendations. Explicit `AI_REVIEW_ACTION_MODE=synthetic` enables eligible publications and targeted evidence requests for trusted synthetic fixtures with current publication authorization. GLM-4.7-Flash and optional Ollama BGE-M3 retain separate configuration and lexical fallback.
+
+The mixed worker preserves the full original. Each factual claim needs two verified independent origins for its scope. Explicit personal experiences and actionable advice can qualify after content checks. A contradiction, credible duplicate, material shared-origin concern or incomplete check holds the whole submission for reviewers. The contributor sees original excerpts, specific evidence requests and links to currently public sources. Reviewers can inspect authorized passages.
+
+Seeded database startup adds four tables for checkpoints and claim-level publication dependencies. Existing job policies and publication records remain readable. The worker limits each submission to 24 claims and four factual batches of up to 18 passages each, with a final content and similarity check. Job progress resumes after a failed batch. Source permission or version changes trigger claim-level revalidation and can suspend the whole publication.
+
+The opt-in GLM check uses one disposable synthetic case and permits up to three cloud calls. It uses the existing local GLM configuration. See [TEST_REPORT.md](TEST_REPORT.md) for the latest outcome.
+
+```powershell
+.\backend\.venv\Scripts\python.exe -B scripts/run_ai42_glm_smoke.py
+```
+
 ## AI 问答的适用范围
 
 课程事实的适用范围不明确时，在当前表单选择学校、课程或学期后继续。已核查的一般建议可以作为范围明确的复习参考，不能证明特定学期的安排。低于 60 分、无法核实适用范围或用于考察旧资料是否仍有效的内容出现在「补充参考」。仅有补充资料时，页面显示「证据不足」并说明限制。已审核的冲突来源按适用范围并列查看。

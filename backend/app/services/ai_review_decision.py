@@ -8,9 +8,11 @@ from sqlalchemy.orm import Session
 
 from ..course_management import lock_catalog
 from ..models import AIAutomatedEvidenceRequest, AIPublication, AIPublicationEvidence, AIReviewJob, AIReviewReport, Experience
+from ..models import AIPublicationClaim, AIPublicationClaimEvidence, AIPublicationManifest
 from ..models import OperationLog, ReviewLog, SourceRecord, utcnow
 from .ai import FIELDS
 from .ai_review_claims import canonical_term
+from .ai_review_mixed import privacy_risk
 from .automatic_publication import MINIMUM_INDEPENDENT_ORIGINS, invalid_automatic_publication
 from .automatic_publication import open_automatic_publication
 from .claim_review import independent_groups, score_eligibility_reason
@@ -19,6 +21,7 @@ from .permission_records import current_permission_evidence
 from .publication import experience_metadata, make_internal_source
 
 POLICY_VERSION = "synthetic-decision-v1"
+MIXED_DECISION_POLICY = "synthetic-mixed-decision-v1"
 SUSPENSION_REASON = "支持自动发布的证据已变更，经验已暂停公开并转人工复核。"
 
 EVIDENCE_TERMS = {
@@ -35,11 +38,19 @@ class Witness:
 
 
 @dataclass(frozen=True)
+class ClaimSupport:
+    claim: dict
+    witnesses: tuple[Witness, ...]
+
+
+@dataclass(frozen=True)
 class Decision:
     action: str
     reason: str
     request_text: str = ""
     witnesses: tuple[Witness, ...] = ()
+    claim_support: tuple[ClaimSupport, ...] = ()
+    requested_ids: tuple[int, ...] = ()
 
 
 def review_cycle(db: Session, experience_id: int) -> int:
@@ -78,10 +89,13 @@ def decide(db: Session, exp: Experience, payload: dict | None, sources: dict[int
     if (not exp.demo_data or not exp.confirmed or exp.publication_authorized_at is None
             or not exp.course.active or exp.source):
         return Decision("hold", "publication_precondition")
-    if any(privacy_warnings(value) for value in [exp.raw_text, exp.term, *(getattr(exp, field) for field in FIELDS)]):
+    check_risk = privacy_risk if payload and payload.get("schema_version") == 2 else privacy_warnings
+    if any(check_risk(value) for value in [exp.raw_text, exp.term, *(getattr(exp, field) for field in FIELDS)]):
         return Decision("hold", "privacy")
     if not payload or payload.get("verification", {}).get("state") != "completed":
         return Decision("hold", "verification_unavailable")
+    if payload.get("schema_version") == 2:
+        return _decide_mixed(db, exp, payload, sources)
     claims = payload["claims"]
     if any(claim.get("verification", {}).get("verdict") in {"contradicted", "conflict", "possible_conflict"}
            for claim in claims):
@@ -118,20 +132,99 @@ def decide(db: Session, exp: Experience, payload: dict | None, sources: dict[int
                     f"请提供可核查且获准使用的{term}学期{topic}依据，并注明来源和适用范围。")
 
 
-def _log(db: Session, exp: Experience, action: str, reason: str, **detail) -> None:
+
+def _possible_origins(witnesses: tuple[Witness, ...], pairs: list[list[int]]) -> int:
+    roots = {item.source.id: item.origin_id for item in witnesses}
+
+    def root(origin):
+        while roots_by_origin[origin] != origin:
+            origin = roots_by_origin[origin]
+        return origin
+
+    roots_by_origin = {origin: origin for origin in roots.values()}
+    for left, right in pairs:
+        if left in roots and right in roots:
+            roots_by_origin[root(roots[left])] = root(roots[right])
+    return len({root(origin) for origin in roots.values()})
+
+
+def _decide_mixed(db: Session, exp: Experience, payload: dict, sources: dict[int, SourceRecord]) -> Decision:
+    claims = payload["claims"]
+    if payload["truncated"] or not payload["coverage"]["complete"] or not claims:
+        return Decision("hold", "review_coverage")
+    risk = payload["quality"]
+    if risk["risk"]:
+        return Decision("hold", "content_risk")
+    if risk["reposts"]:
+        return Decision("hold", "duplicate_risk")
+
+    term = canonical_term(exp.term)
+    support = []
+    missing = []
+    # Scan every claim before asking for supplementation. Any unresolved conflict or risk takes priority.
+    for claim in claims:
+        if claim["kind"] in {"subjective", "advice"}:
+            check = risk["checks"].get(str(claim["id"]))
+            if not check or check["risk"] or check["embedded_fact"]:
+                return Decision("hold", "content_risk")
+            if not check["relevant"] or (claim["kind"] == "advice" and not check["actionable"]):
+                return Decision("hold", "nonfactual_revision")
+            scope = claim["scope"]
+            if scope["reason"] == "term_mismatch":
+                return Decision("hold", "scope_unresolved")
+            continue
+        scope = claim["scope"]
+        if (claim["kind"] != "fact" or not term or scope["type"] != "term_specific"
+                or scope["term"] != term or scope["offering"] != "unspecified"):
+            return Decision("hold", "scope_unresolved")
+        verified = claim["verification"]
+        if verified["verdict"] in {"contradicted", "conflict", "possible_conflict"}:
+            return Decision("hold", "evidence_conflict")
+        if verified["reason"] == "review_budget":
+            return Decision("hold", "review_coverage")
+        witnesses = _supporting_witnesses(db, exp, claim, sources)
+        if (verified["verdict"] == "independent_support"
+                and len({item.origin_id for item in witnesses}) >= MINIMUM_INDEPENDENT_ORIGINS):
+            if _possible_origins(witnesses, risk["shared_origins"]) < MINIMUM_INDEPENDENT_ORIGINS:
+                return Decision("hold", "duplicate_risk")
+            support.append(ClaimSupport(claim, witnesses))
+        else:
+            missing.append(claim)
+    if not missing:
+        return Decision("publish", "mixed_verified", claim_support=tuple(support))
+    if not any(claim["evidence"] for claim in claims if claim["kind"] == "fact"):
+        return Decision("hold", "no_reviewed_context")
+    if db.scalar(select(AIAutomatedEvidenceRequest.id).where(
+        AIAutomatedEvidenceRequest.experience_id == exp.id,
+        AIAutomatedEvidenceRequest.cycle == review_cycle(db, exp.id),
+    )):
+        return Decision("hold", "automatic_request_used")
+    items = "；".join(
+        f"主张 {claim['id']}（{term} {EVIDENCE_TERMS.get(claim['category'], '课程事实')}）"
+        for claim in missing
+    )
+    return Decision("request_evidence", "insufficient_independent_evidence",
+                    f"请提供获准使用且可核查的依据，并注明来源和适用范围：{items}。",
+                    requested_ids=tuple(claim["id"] for claim in missing))
+
+def _log(db: Session, exp: Experience, action: str, reason: str, *, policy: str = POLICY_VERSION, **detail) -> None:
     db.add(OperationLog(actor_id=None, target_type="experience", target_id=str(exp.id),
-                        action=f"ai4.{action}", details={"reason": reason, "policy": POLICY_VERSION,
+                        action=f"ai4.{action}", details={"reason": reason, "policy": policy,
                                                        "revision": exp.ai_review_revision, **detail}))
 
 
 def apply_decision(db: Session, exp: Experience, report: AIReviewReport, decision: Decision, mode: str) -> None:
     executed = mode == "synthetic" and decision.action != "hold"
-    decision_payload = {"policy": POLICY_VERSION, "action": decision.action, "reason": decision.reason,
+    mixed = (report.claim_payload or {}).get("schema_version") == 2
+    policy = MIXED_DECISION_POLICY if mixed else POLICY_VERSION
+    decision_payload = {"policy": policy, "action": decision.action, "reason": decision.reason,
                         "executed": executed, "mode": mode}
+    if decision.requested_ids:
+        decision_payload["requested_claim_ids"] = list(decision.requested_ids)
     if report.claim_payload is not None:
         report.claim_payload = {**report.claim_payload, "decision": decision_payload}
     _log(db, exp, decision.action if executed else "recommendation", decision.reason, report_id=report.id,
-         recommended_action=decision.action)
+         recommended_action=decision.action, policy=policy)
     if not executed:
         return
     if decision.action == "request_evidence":
@@ -149,10 +242,27 @@ def apply_decision(db: Session, exp: Experience, report: AIReviewReport, decisio
                                 course_version=exp.course.version)
     db.add(publication)
     db.flush()
-    db.add_all(AIPublicationEvidence(
-        publication_id=publication.id, source_id=item.source.id, origin_id=item.origin_id,
-        source_updated_at=item.source.updated_at, proof_id=item.proof_id,
-    ) for item in decision.witnesses)
+    if mixed:
+        db.add(AIPublicationManifest(publication_id=publication.id, factual_claim_count=len(decision.claim_support),
+                                    policy_version=policy))
+        db.flush()
+        fingerprints = {row["source_id"]: row["version"] for row in report.snapshot}
+        for item in decision.claim_support:
+            row = AIPublicationClaim(publication_id=publication.id, claim_id=item.claim["id"],
+                                     span_start=item.claim["span"][0], span_end=item.claim["span"][1],
+                                     scope=item.claim["scope"])
+            db.add(row)
+            db.flush()
+            db.add_all(AIPublicationClaimEvidence(
+                claim_row_id=row.id, source_id=witness.source.id, origin_id=witness.origin_id,
+                source_updated_at=witness.source.updated_at, proof_id=witness.proof_id,
+                source_fingerprint=fingerprints[witness.source.id],
+            ) for witness in item.witnesses)
+    else:
+        db.add_all(AIPublicationEvidence(
+            publication_id=publication.id, source_id=item.source.id, origin_id=item.origin_id,
+            source_updated_at=item.source.updated_at, proof_id=item.proof_id,
+        ) for item in decision.witnesses)
     exp.status = "published"
     exp.published_metadata = experience_metadata(exp)
     exp.review_reason = ""

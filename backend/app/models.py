@@ -181,6 +181,45 @@ class AIPublicationEvidence(Base):
     proof_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
 
+class AIReviewCheckpoint(Base):
+    __tablename__ = "ai_review_checkpoints"
+
+    job_id: Mapped[int] = mapped_column(ForeignKey("ai_review_jobs.id"), primary_key=True)
+    plan: Mapped[dict] = mapped_column(JSON)
+    completed: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
+class AIPublicationManifest(Base):
+    __tablename__ = "ai_publication_manifests"
+
+    publication_id: Mapped[int] = mapped_column(ForeignKey("ai_publications.id"), primary_key=True)
+    factual_claim_count: Mapped[int] = mapped_column(Integer)
+    policy_version: Mapped[str] = mapped_column(String(64))
+
+
+class AIPublicationClaim(Base):
+    __tablename__ = "ai_publication_claims"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    publication_id: Mapped[int] = mapped_column(ForeignKey("ai_publication_manifests.publication_id"), index=True)
+    claim_id: Mapped[int] = mapped_column(Integer)
+    span_start: Mapped[int] = mapped_column(Integer)
+    span_end: Mapped[int] = mapped_column(Integer)
+    scope: Mapped[dict] = mapped_column(JSON)
+    __table_args__ = (UniqueConstraint("publication_id", "claim_id"),)
+
+
+class AIPublicationClaimEvidence(Base):
+    __tablename__ = "ai_publication_claim_evidence"
+
+    claim_row_id: Mapped[int] = mapped_column(ForeignKey("ai_publication_claims.id"), primary_key=True)
+    source_id: Mapped[int] = mapped_column(ForeignKey("source_records.id"), primary_key=True, index=True)
+    origin_id: Mapped[int] = mapped_column(Integer)
+    source_updated_at: Mapped[datetime] = mapped_column(DateTime)
+    source_fingerprint: Mapped[str] = mapped_column(String(64))
+    proof_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+
 class SourceRecord(Base):
     __tablename__ = "source_records"
     __table_args__ = (Index("uq_sources_creator_registration_request", "created_by", "registration_request_id", unique=True),)

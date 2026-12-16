@@ -326,6 +326,10 @@ function renderClaimVerification(result) {
     ${citations ? `<ul>${citations}</ul>` : ""}`;
 }
 
+const aiQualityStatusLabels = {
+  passed: "内容检查通过", revision: "需复核此段内容", pending: "内容检查待完成",
+};
+
 function renderStructuredClaim(claim) {
   const scope = claim.scope;
   const reportedTerms = scope.reported_terms.join("、");
@@ -353,12 +357,17 @@ function renderStructuredClaim(claim) {
     <blockquote>${esc(claim.quote)}</blockquote>
     <p>${esc(details)}</p>
     ${claim.context ? `<details><summary>查看提交原文上下文</summary><p>${esc(claim.context)}</p></details>` : ""}
-    ${renderClaimVerification(claim.verification)}
-    ${status ? `<p>${esc(status)}</p>` : `<h5>候选证据</h5>${evidence}`}
+    ${claim.quality_status ? `<p>${esc(aiQualityStatusLabels[claim.quality_status])}</p>`
+      : `${renderClaimVerification(claim.verification)}
+      ${status ? `<p>${esc(status)}</p>` : `<h5>候选证据</h5>${evidence}`}`}
   </li>`;
 }
 
 const aiDecisionReasons = {
+  mixed_verified: "事实主张、个人体验及学习建议已通过各自检查。",
+  content_risk: "内容风险或未拆分的事实需要复核。",
+  duplicate_risk: "可能存在搬用或同源证据，需要人工核查。",
+  nonfactual_revision: "请核对课程相关性或补充具体可执行的建议。",
   publication_precondition: "当前经验不满足自动发布的前置条件。",
   privacy: "请人工核查可能的个人信息。",
   verification_unavailable: "核验暂不可用，转人工复核。",
@@ -385,14 +394,40 @@ function renderAIDecision(decision) {
 function renderStructuredClaimReview(review) {
   return `${renderAIDecision(review.decision)}<h4>原文主张与适用范围</h4>
     ${review.truncated ? "<p>部分原文超出本次抽取范围。</p>" : ""}
+    ${renderUnresolvedQuotes(review)}
     ${review.claims.length ? `<ol>${review.claims.map(renderStructuredClaim).join("")}</ol>` : "<p>当前没有可展示的结构化主张。</p>"}`;
 }
 
+
+function renderUnresolvedQuotes(review) {
+  const quotes = review.unresolved_quotes || [];
+  return quotes.length ? `<p>以下原文片段需要进一步确认。</p><ul>
+    ${quotes.map(quote => `<li><blockquote>${esc(quote)}</blockquote></li>`).join("")}</ul>` : "";
+}
+
+function renderContributorReview(review) {
+  const claims = review.claims.map(claim => {
+    const status = aiQualityStatusLabels[claim.quality_status] || aiVerificationLabels[claim.verdict] || "待核查";
+    const reason = aiVerificationReasons[claim.reason];
+    const links = claim.public_sources.map(source => {
+      const label = source.stance === "supports" ? "支持来源" : "相反来源";
+      return `<li><a href="/api/sources/${esc(source.id)}">${label} #${esc(source.id)}</a></li>`;
+    }).join("");
+    return `<li><strong>主张 ${esc(claim.id)} · ${esc(aiReviewClaimKindLabels[claim.kind])}</strong>
+      <blockquote>${esc(claim.quote)}</blockquote><p>${esc(status)}</p>
+      ${reason ? `<p>${esc(reason)}</p>` : ""}
+      ${claim.supplement_requested ? "<p>请为此主张补充获准使用的依据。</p>" : ""}
+      ${links ? `<ul>${links}</ul>` : ""}</li>`;
+  }).join("");
+  return `<details open><summary>我的主张核查结果</summary>${renderAIDecision(review.decision)}
+    ${renderUnresolvedQuotes(review)}${claims ? `<ol>${claims}</ol>` : "<p>当前没有可展示的主张。</p>"}</details>`;
+}
 
 function renderAIReviewStatus(result) {
   const heading = esc(aiReviewStates[result.state] || "核查状态暂不可用");
   const note = aiReviewReasons[result.reason];
   const summary = `<p><strong>${heading}</strong>${note ? ` · ${esc(note)}` : ""}</p>`;
+  if (result.contributor_review) return summary + renderContributorReview(result.contributor_review);
   if (!result.report) return summary;
   const scopeLabels = {same_term: "同学期", historical: "历史学期", general_advice: "通用建议", unknown: "学期未知"};
   const findings = result.report.findings.map(finding => `<li>来源 #${esc(finding.source_id)} · ${esc(scopeLabels[finding.scope] || "范围待确认")}<br>提交原文：${esc(finding.submission_quote)}<br>证据：${esc(finding.evidence_quote)}</li>`).join("");

@@ -2,7 +2,7 @@
 
 **Handover date** 2026-12-16, Asia/Shanghai\
 **Branch and working tree** `rey`, with AI-1 and AI-2 changes on the Phase 4.1 baseline `8727709`.\
-**Resume point** AI-4 decision policy has passed synthetic acceptance. Pause before AI-5 or any real-data automation rollout. See [section 6](#6-exact-continuation-point).
+**Resume point** AI-4.2 mixed review is implemented for the synthetic pilot. Its live GLM acceptance remains open. Pause before AI-5 or any real-data automation rollout. See [section 6](#6-exact-continuation-point).
 
 [Completed work](#2-implementation-progress) · [Confirmed decisions](#4-confirmed-decisions) · [Phase 4 continuation](#6-exact-continuation-point) · [Verification](#8-actual-verification) · [Local setup](#9-repository-and-environment) · [Requirement matrix](#appendix-a-v12-requirement-level-traceability) · [Acceptance ledger](#appendix-b-acceptance-case-ledger)
 
@@ -121,6 +121,10 @@ AI-1 runs on a clean synthetic database with an opt-in app setting and a separat
 
 AI-2 uses canonical terms for factual comparison and a separate reviewer group for authorized passages with unverified terms. The worker can use BGE-M3 through Ollama, with a bounded in-memory cache and lexical fallback. GLM-4.7-Flash remains separately configurable as the intended cloud LLM. The worker completes older AI-1 jobs under their original policy version. AI-3 adds versioned, citation-checked GLM judgments. AI-4 adds recommendation mode and an explicit synthetic-only execution mode, with two-origin publication, one automatic evidence request per cycle and manual exception handling. Review the evaluation gates before real-data rollout or AI-5. Structured citation-feedback storage remains a prerequisite for AI-7.
 
+AI-4.2 is opt-in through `AI_REVIEW_MIXED` when GLM verification and the shadow worker are enabled. Review `ai_review_mixed.py` for extraction, coverage and provider schemas. The existing job worker handles bounded batch checkpoints and the decision/automatic publication modules enforce independent support per fact. Startup creates four additive tables. Use a current disposable database export for testing and restart the app before the worker so the tables exist. Legacy single-claim reports and publication records keep their prior policy path.
+
+The mixed pilot holds unavailable or incomplete verification. The local mock regression and Chrome flows exercise synthetic execution. The live smoke check remains incomplete after an extraction coverage hold and a final HTTP 429. Run the capped smoke in [TEST_REPORT.md](TEST_REPORT.md) when quota is available, and review extraction coverage and quality before deciding acceptance. AI-5 awaits explicit review.
+
 ## 7. Roadmap and dependencies
 
 | Phase | State and next work |
@@ -134,6 +138,7 @@ AI-2 uses canonical terms for factual comparison and a separate reviewer group f
 | Competition AI-2 | Structured original-text claims and scoped candidate retrieval verified locally. Mocked and live BGE-M3 runs cover optional reranking and lexical fallback. See the addendum for later phases and approvals. |
 | Competition AI-3 | Reviewer-only verified evidence, scope-aware conflict labels and unavailable-verifier fallback covered by regression, Chrome, and a capped synthetic GLM smoke test. |
 | Competition AI-4 | Recommendation mode and opt-in synthetic actions verified. Staff retain cold starts and exceptions. Dependency checks suspend public records when supporting evidence drops below the threshold. |
+| Competition AI-4.2 | Synthetic mixed worker, contributor view and claim-specific dependency checks implemented. Live GLM confirmation remains pending. |
 | 5 Permissions, shared UI and user experience | FR-10/16/18. Resolve guest and dashboard policies, verify activation/reset/roles/session rules, then complete error/loading/empty states, duplicate handling, navigation, keyboard and responsive behavior. |
 | 6 Full functional acceptance | Run applicable AT-01–52 for P0/P1/P2 and every workflow, permission, exception and relevant browser case. Record each outcome. |
 | 7 Non-functional and delivery | NFR-01–11, CR-01–08. Complete local performance, security, maintainability, portability and browser evidence. Obtain approved data/provider and two human reviewers for actual AI quality. Validate real deployment, cloud resources, license, backups/restore, official CodeArts records and HTTPS separately. |

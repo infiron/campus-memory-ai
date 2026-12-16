@@ -141,6 +141,16 @@ Verified on 2026-12-13 with synthetic SQLite data and targeted headless Chrome c
 | FR-05, FR-08 | Evidence judgments with exact excerpts; backend derives comparable contradiction, conflict, uncertain offering, support and insufficient evidence. | Mocked scope, citation and failure cases. One live synthetic GLM job produced a direct contradiction and single-source support. |
 | FR-07, FR-10, FR-12, FR-13 | Review remains private and version checks protect dispatch, persistence and display. Source permission proof and revision checks apply to AI-3. | Reviewer-only findings, masked revoked evidence, retries that preserve valid AI-2 passages, and compatibility with older jobs. |
 
+## Competition AI-4.2 multi-claim review
+
+| V1.2 linkage | AI-4.2 increment | Acceptance |
+|---|---|---|
+| FR-04/05 | Cover the complete original with exact spans, classify facts, personal experience and advice, and split embedded premises. | Regression exercises mixed and non-factual submissions, missing spans, embedded facts and preservation of original text. |
+| FR-05/06 | Apply two reviewed independent origins per fact, publish the whole original, target one supplement request per cycle and hold unresolved conflicts or content risks. | Regression exercises case-specific evidence, offering and historical differences, shared-origin and duplicate risks, unavailable verification, batch retries and human review races. Chrome verifies contributor and reviewer handoff. |
+| FR-06/08/11 | Persist per-claim versions and authorization proof, and suspend the complete publication when one fact loses support. | The API and Chrome exercise selective revocation and public masking. Regression covers stale evidence, rollback and legacy publication records. |
+| FR-10/16/18 | Show contributor spans and public evidence links with private reviewer detail behind existing roles. | Contributor API and desktop/mobile-width Chrome verify own quotes and absence of evidence excerpts. |
+| NFR-05/07 | Keep external extraction and verification opt-in and bounded, with checkpoints, retry fencing and an authorized synthetic corpus. | Mocked acceptance passes. Live GLM acceptance remains open after incomplete output and rate limiting. |
+
 ## Competition AI-4 decision policy
 
 | V1.2 linkage | AI-4 increment | Acceptance |

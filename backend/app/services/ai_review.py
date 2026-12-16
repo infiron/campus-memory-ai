@@ -7,6 +7,7 @@ from datetime import timedelta
 from hashlib import sha256
 import json
 import re
+import unicodedata
 from uuid import uuid4
 
 from httpx import HTTPStatusError
@@ -16,13 +17,17 @@ from sqlalchemy.orm import Session, joinedload
 from ..config import settings
 from ..course_management import lock_catalog
 from ..database import SessionLocal
-from ..models import AIReviewJob, AIReviewReport, Experience, OperationLog, SourceRecord, utcnow
+from ..models import AIReviewCheckpoint, AIReviewJob, AIReviewReport, Experience, OperationLog, SourceRecord, utcnow
 from .ai import FIELDS, UNKNOWN
 from .ai_review_claims import EXTRACTOR_VERSION, mock_claim_provider, validate_claims
 from .ai_review_retrieval import (
     ClaimEmbedder, ClaimGroups, ClaimPassage, Embedder, RESULTS_PER_GROUP, adapt_embedder, rerank, shortlist,
 )
 from .ai_review_schema import ReviewOutput
+from .ai_review_mixed import (
+    DUPLICATE_SHORTLIST, MAX_CLAIMS, MAX_DUPLICATE_CANDIDATES, MAX_TEXT, MIXED_POLICY, MIXED_VERSION,
+    Provider as MixedProvider, factual_batches, privacy_risk, segments, validate_extraction, validate_quality,
+)
 from .ai_review_decision import apply_decision, decide, reconcile_publications
 from .ai_review_verification import (
     GLM_MODEL, VERIFICATION_TIMEOUT, VERIFIER_VERSION, VerificationProvider, assess, build_input, glm_verifier,
@@ -33,13 +38,13 @@ from .input_policy import privacy_warnings
 from .ollama_embeddings import OllamaEmbeddings
 from .permission_records import current_permission_evidence
 from .retrieval import tokenize
-from .source_policy import ai_evidence_filters
+from .source_policy import ai_evidence_filters, public_source_filters
 
 LEGACY_POLICY_VERSION = "shadow-v1"
 STRUCTURED_POLICY_VERSION = "shadow-v2"
 POLICY_VERSION = STRUCTURED_POLICY_VERSION
 VERIFICATION_POLICY_VERSION = "shadow-v3"
-CLAIM_POLICIES = (STRUCTURED_POLICY_VERSION, VERIFICATION_POLICY_VERSION)
+CLAIM_POLICIES = (STRUCTURED_POLICY_VERSION, VERIFICATION_POLICY_VERSION, MIXED_POLICY)
 SUPPORTED_POLICIES = (LEGACY_POLICY_VERSION, *CLAIM_POLICIES)
 MODEL_VERSION = "local-mock-v1"
 MAX_ATTEMPTS = 3
@@ -110,7 +115,8 @@ def enqueue_confirmed(db: Session, exp: Experience, actor_id: int | None) -> Non
     exp.ai_review_revision += 1
     job = AIReviewJob(experience_id=exp.id, revision=exp.ai_review_revision,
                       submission_version=_submission_version(exp), policy_version=(
-                          VERIFICATION_POLICY_VERSION if settings.ai_review_verify_glm else POLICY_VERSION
+                          (MIXED_POLICY if settings.ai_review_mixed else VERIFICATION_POLICY_VERSION)
+                          if settings.ai_review_verify_glm else POLICY_VERSION
                       ))
     db.add(job)
     db.flush()
@@ -166,7 +172,9 @@ def _claim() -> Lease | None:
         job.reason = None
         job.attempts += 1
         job.lease_token = uuid4().hex
-        seconds = VERIFICATION_LEASE_SECONDS if job.policy_version == VERIFICATION_POLICY_VERSION else LEASE_SECONDS
+        seconds = {MIXED_POLICY: 180, VERIFICATION_POLICY_VERSION: VERIFICATION_LEASE_SECONDS}.get(
+            job.policy_version, LEASE_SECONDS,
+        )
         job.lease_until = utcnow() + timedelta(seconds=seconds)
         _audit(db, job, "started")
         return Lease(job.id, job.lease_token, job.policy_version)
@@ -230,6 +238,8 @@ def _snapshot(request: ReviewInput | None) -> list[dict]:
 
 
 def _evidence_version(db: Session, source: SourceRecord, policy: str) -> str | None:
+    if policy == MIXED_POLICY and (privacy_risk(source.content_excerpt) or privacy_risk(source.term)):
+        return None
     version = _source_version(source)
     if policy in CLAIM_POLICIES and source.url:
         proof = current_permission_evidence(db, source)
@@ -255,7 +265,8 @@ def _prepare(lease: Lease) -> tuple[str, ReviewInput | None]:
         if not _matches_submission(job, exp) or exp.status != "pending_review":
             return "submission_changed", None
         fields = [getattr(exp, field) for field in FIELDS]
-        if any(privacy_warnings(value) for value in (exp.raw_text, exp.term, *fields)):
+        check_privacy = privacy_risk if job.policy_version == MIXED_POLICY else privacy_warnings
+        if any(check_privacy(value) for value in (exp.raw_text, exp.term, *fields)):
             return "privacy", None
         if job.policy_version in CLAIM_POLICIES:
             return "ready", ReviewInput(exp.raw_text, ())
@@ -368,17 +379,20 @@ def _finish(
             "no_eligible_evidence": ("insufficient", "undetermined", "continue_manual_review"),
             "no_claims": ("insufficient", "undetermined", "continue_manual_review"),
         }[outcome]
-        model_version = EXTRACTOR_VERSION if claim_payload is not None else None
+        model_version = claim_payload.get('extractor_version', EXTRACTOR_VERSION) if claim_payload else None
         if job.policy_version == LEGACY_POLICY_VERSION and snapshot:
             model_version = MODEL_VERSION
         report = AIReviewReport(job_id=job.id, assessment=assessment, reason=outcome, severity=severity,
                                 recommendation=recommendation, model_version=model_version, claim_payload=claim_payload,
                                 snapshot=snapshot, findings=findings)
         db.add(report)
-        if job.policy_version == VERIFICATION_POLICY_VERSION:
+        if job.policy_version in {VERIFICATION_POLICY_VERSION, MIXED_POLICY}:
             db.flush()
             decision = decide(db, exp, claim_payload, current)
             apply_decision(db, exp, report, decision, settings.ai_review_action_mode)
+        checkpoint = db.get(AIReviewCheckpoint, job.id) if job.policy_version == MIXED_POLICY else None
+        if checkpoint:
+            db.delete(checkpoint)
         _transition(db, job, "completed", outcome)
 
 
@@ -405,8 +419,13 @@ def _claim_candidates(lease: Lease, request: ReviewInput, output: object) -> tup
         exp = db.get(Experience, job.experience_id)
         if not _matches_submission(job, exp) or exp.status != "pending_review":
             return None
-        payload = validate_claims(output, request.text, school=exp.course.school,
-                                  course_id=exp.course_id, submission_term=exp.term)
+        if job.policy_version == MIXED_POLICY:
+            payload = validate_extraction(output, request.text, school=exp.course.school,
+                                          course_id=exp.course_id, term=exp.term)
+            payload["course_name"] = exp.course.name
+        else:
+            payload = validate_claims(output, request.text, school=exp.course.school,
+                                      course_id=exp.course_id, submission_term=exp.term)
         sources = db.scalars(_source_rows(db, exp).order_by(SourceRecord.id).execution_options(yield_per=64))
         groups = shortlist(request.text, payload["claims"], sources,
                            lambda source: _evidence_version(db, source, job.policy_version))
@@ -431,20 +450,36 @@ async def _rerank_claim_groups(
     return "ready", ranked, used_embeddings
 
 
+def _unavailable_mixed(failure: dict, *, truncated: bool = False) -> dict:
+    return {"schema_version": 2, "claims": [], "truncated": truncated, "extractor_version": MIXED_VERSION,
+            "verification": {"state": "unavailable", **failure}}
+
+
 async def _run_structured(
     lease: Lease, request: ReviewInput, provider: ClaimProvider, embedder: Embedder | None,
-    embedding_provider: OllamaEmbeddings | None,
+    embedding_provider: OllamaEmbeddings | None, mixed_extractor: MixedProvider | None = None,
 ) -> tuple[str, ReviewInput, dict | None]:
-    try:
-        output = await asyncio.wait_for(provider(request.text), timeout=PROVIDER_TIMEOUT_SECONDS)
-    except TimeoutError:
-        return "provider_timeout", request, None
-    except Exception:
-        return "provider_error", request, None
-    try:
-        prepared = _claim_candidates(lease, request, output)
-    except ValueError:
-        return "invalid_output", request, None
+    mixed = lease.policy_version == MIXED_POLICY
+    if mixed:
+        items = [{"id": row["id"], "text": row["text"]} for row in segments(request.text)]
+        if mixed_extractor is None or len(request.text) > MAX_TEXT or len(items) > MAX_CLAIMS:
+            reason = "verification_disabled" if mixed_extractor is None else "extraction_budget"
+            return "verification_unavailable", request, _unavailable_mixed({"reason": reason}, truncated=True)
+        prepared, failure = await _mixed_call(mixed_extractor, {"segments": items},
+                                              lambda value: _claim_candidates(lease, request, value))
+        if failure:
+            return "verification_retry", request, _unavailable_mixed(failure)
+    else:
+        try:
+            output = await asyncio.wait_for(provider(request.text), timeout=PROVIDER_TIMEOUT_SECONDS)
+        except TimeoutError:
+            return "provider_timeout", request, None
+        except Exception:
+            return "provider_error", request, None
+        try:
+            prepared = _claim_candidates(lease, request, output)
+        except ValueError:
+            return "invalid_output", request, None
     if prepared is None:
         return "submission_changed", request, None
     payload, groups = prepared
@@ -477,6 +512,19 @@ async def _run_structured(
             claim["retrieval_status"] = "not_compared"
         selected.extend(candidates)
 
+    if mixed:
+        status, duplicates = _duplicate_candidates(lease, request)
+        if status != "ready":
+            return status, request, None
+        if claim_embedder is not None and duplicates:
+            status = _dispatch_state(lease, replace(request, candidates=tuple(duplicates)))
+            if status != "ready":
+                return status, request, None
+            try:
+                duplicates, _ = await asyncio.wait_for(rerank(request.text, duplicates, claim_embedder), timeout=3)
+            except TimeoutError:
+                pass
+        selected.extend(duplicates[:MAX_DUPLICATE_CANDIDATES])
     payload["retrieval_version"] = "claim-hybrid-v1" if used_embeddings else "claim-lexical-v1"
     if used_embeddings and embedder is None and local_embeddings is not None:
         payload["embedding"] = {"provider": "ollama", "model": embedding_provider.model,
@@ -542,10 +590,187 @@ async def _verify(
     return "verification_finished"
 
 
+def _duplicate_candidates(lease: Lease, request: ReviewInput):
+    with SessionLocal() as db:
+        job = _leased_job(db, lease)
+        exp = db.get(Experience, job.experience_id) if job else None
+        if not job or not _matches_submission(job, exp) or exp.status != "pending_review":
+            return "submission_changed", []
+        words = tokenize(request.text)
+        ranked = []
+        for source in db.scalars(_source_rows(db, exp).order_by(SourceRecord.id).limit(200)):
+            excerpt = (source.content_excerpt or "")[:450].strip()
+            if not excerpt or privacy_risk(source.content_excerpt):
+                continue
+            overlap = len(words & tokenize(excerpt))
+            version = _evidence_version(db, source, job.policy_version)
+            if overlap and version:
+                start = source.content_excerpt.index(excerpt)
+                end = start + len(excerpt)
+                ranked.append(ClaimPassage(source.id, version, "duplicate_check", excerpt, start, end,
+                                           source.term, (start, end), False, overlap / len(words)))
+        ranked.sort(key=lambda item: (-item.lexical, item.source_id))
+        return "ready", ranked[:DUPLICATE_SHORTLIST]
+
+
+def _load_checkpoint(lease: Lease, request: ReviewInput):
+    with SessionLocal() as db:
+        checkpoint = db.get(AIReviewCheckpoint, lease.job_id)
+        if checkpoint is None:
+            return "ready", None
+        job = _leased_job(db, lease)
+        exp = db.get(Experience, job.experience_id) if job else None
+        if not job or not _matches_submission(job, exp) or exp.status != "pending_review":
+            return "submission_changed", None
+        plan = checkpoint.plan
+        sources = _current_sources(db, exp, plan["snapshot"], job.policy_version)
+        if len(sources) != len(plan["snapshot"]):
+            return "evidence_changed", None
+        versions = {entry["source_id"]: entry["version"] for entry in plan["snapshot"]}
+        candidates = tuple(
+            ClaimPassage(row["source_id"], versions[row["source_id"]], row["bucket"],
+                         sources[row["source_id"]].content_excerpt[slice(*row["span"])], *row["span"],
+                         row["term"], tuple(row["context_span"]), row["offering_restricted"], 0)
+            for row in plan["candidates"]
+        )
+        return "ready", (replace(request, candidates=candidates), plan["payload"])
+
+
+def _checkpoint(lease: Lease, request: ReviewInput, payload: dict, *, result=None):
+    """Fence progress with the same lease, submission and permission checks used for publication."""
+    with SessionLocal.begin() as db:
+        lock_catalog(db)
+        job = _leased_job(db, lease)
+        exp = db.get(Experience, job.experience_id) if job else None
+        if not job or not _matches_submission(job, exp) or exp.status != "pending_review":
+            return "submission_changed", {}, {}
+        snapshot = _snapshot(request)
+        sources = _current_sources(db, exp, snapshot, job.policy_version)
+        if len(sources) != len(snapshot):
+            return "evidence_changed", {}, {}
+        checkpoint = db.get(AIReviewCheckpoint, job.id)
+        if checkpoint is None:
+            checkpoint = AIReviewCheckpoint(job_id=job.id, plan={
+                "snapshot": snapshot, "payload": payload,
+                "candidates": [item.reference() for item in request.candidates],
+            }, completed={})
+            db.add(checkpoint)
+        if result is not None:
+            key, value = result
+            checkpoint.completed = {**checkpoint.completed, key: value}
+            # A later batch gets its own retry allowance. A crash without progress consumes an attempt.
+            job.attempts = 1
+        return "ready", sources, checkpoint.completed
+
+
+async def _mixed_call(provider, value, validator):
+    try:
+        output = await asyncio.wait_for(provider(value), timeout=VERIFICATION_TIMEOUT)
+        return validator(output), {}
+    except TimeoutError:
+        failure = {"reason": "verification_timeout"}
+    except HTTPStatusError as error:
+        response = error.response
+        failure = {"reason": "verification_rate_limited" if response.status_code == 429 else "verification_error"}
+        delay = response.headers.get("Retry-After", "")
+        if response.status_code == 429 and delay.isdecimal() and len(delay) <= 3:
+            failure["retry_delay"] = min(int(delay), 60)
+    except ValueError:
+        failure = {"reason": "verification_invalid_output"}
+    except Exception:
+        failure = {"reason": "verification_error"}
+    return None, failure
+
+
+def _quality_request(payload: dict, request: ReviewInput):
+    duplicate_candidates = [item for item in request.candidates if item.scope == "duplicate_check"]
+    # Include the highest-ranked direct supporting candidates so a two-origin decision can be challenged.
+    seen = {item.source_id for item in duplicate_candidates}
+    for item in request.candidates:
+        if item.scope == "same_term" and item.source_id not in seen and len(duplicate_candidates) < 12:
+            duplicate_candidates.append(item)
+            seen.add(item.source_id)
+    candidates = {f"d{index}": item.source_id for index, item in enumerate(duplicate_candidates, 1)}
+    value = {"course": payload["course_name"], "claims": [
+        {"claim_id": claim["id"], "kind": claim["kind"], "text": request.text[slice(*claim["span"])]}
+        for claim in payload["claims"]
+    ], "check_claim_ids": [claim["id"] for claim in payload["claims"] if claim["kind"] in {"advice", "subjective"}],
+        "similarity_candidates": [
+            {"evidence_id": key, "text": item.passage} for key, item in zip(candidates, duplicate_candidates, strict=True)
+        ]}
+    return value, candidates
+
+
+def _comparison_chars(text: str) -> str:
+    return "".join(char for char in unicodedata.normalize("NFKC", text).casefold() if char.isalnum())
+
+
+async def _verify_mixed(
+    lease: Lease, request: ReviewInput, payload: dict, verifier: VerificationProvider | None,
+    quality: MixedProvider | None,
+) -> str:
+    verification = {"version": MIXED_VERSION, "state": "unavailable"}
+    if not payload["coverage"]["complete"]:
+        payload["verification"] = {**verification, "reason": "extraction_coverage"}
+        return "verification_unavailable"
+    status, sources, done = _checkpoint(lease, request, payload)
+    if status != "ready":
+        return status
+    batches = factual_batches(payload["claims"], request.text, request.candidates, sources)
+    if batches is None:
+        payload["verification"] = {**verification, "reason": "verification_budget"}
+        return "verification_unavailable"
+    if (batches and verifier is None) or quality is None:
+        payload["verification"] = {**verification, "reason": "verification_disabled"}
+        return "verification_unavailable"
+    for index, bundle in enumerate(batches, 1):
+        key = f"batch_{index}"
+        if key in done:
+            continue
+        status = _dispatch_state(lease, request)
+        if status != "ready":
+            return status
+        result, failure = await _mixed_call(verifier, bundle.request, lambda output: validate_output(output, bundle))
+        if failure:
+            payload["verification"] = {**verification, **failure}
+            return "verification_retry"
+        status, _, done = _checkpoint(lease, request, payload, result=(key, result))
+        if status != "ready":
+            return status
+    quality_key = "quality"
+    if quality_key not in done:
+        status = _dispatch_state(lease, request)
+        if status != "ready":
+            return status
+        value, candidates = _quality_request(payload, request)
+        result, failure = await _mixed_call(
+            quality, value, lambda output: validate_quality(output, payload["claims"], candidates),
+        )
+        if failure:
+            payload["verification"] = {**verification, **failure}
+            return "verification_retry"
+        submission = _comparison_chars(request.text)
+        if len(submission) >= 24:
+            result["reposts"].extend([item.source_id] for item in request.candidates
+                                    if item.scope == "duplicate_check"
+                                    and submission in _comparison_chars(item.passage))
+        status, _, done = _checkpoint(lease, request, payload, result=(quality_key, result))
+        if status != "ready":
+            return status
+    judgments = {int(key): rows for index in range(1, len(batches) + 1)
+                 for key, rows in done[f"batch_{index}"].items()}
+    payload["quality"] = done[quality_key]
+    payload["verification"] = {"version": MIXED_VERSION, "state": "completed", "batches": len(batches),
+                               "model": GLM_MODEL if verifier is glm_verifier else "mock",
+                               "judgments": judgments, "omitted": []}
+    return "verification_finished"
+
+
 async def process_one(
     provider: Provider = mock_provider, *, claim_provider: ClaimProvider = mock_claim_provider,
     embedder: Embedder | None = None, embedding_provider: OllamaEmbeddings | None = None,
-    verifier: VerificationProvider | None = None,
+    verifier: VerificationProvider | None = None, mixed_extractor: MixedProvider | None = None,
+    mixed_quality: MixedProvider | None = None,
 ) -> bool:
     if not pilot_enabled():
         return False
@@ -559,7 +784,18 @@ async def process_one(
     if request is not None:
         outcome = _dispatch_state(lease, request)
         if outcome == "ready":
-            if lease.policy_version in CLAIM_POLICIES:
+            if lease.policy_version == MIXED_POLICY:
+                resume, prepared = _load_checkpoint(lease, request)
+                if resume != "ready":
+                    outcome = resume
+                elif prepared is not None:
+                    request, claim_payload = prepared
+                    outcome = "claims_ready"
+                else:
+                    outcome, request, claim_payload = await _run_structured(
+                        lease, request, claim_provider, embedder, embedding_provider, mixed_extractor,
+                    )
+            elif lease.policy_version in CLAIM_POLICIES:
                 outcome, request, claim_payload = await _run_structured(
                     lease, request, claim_provider, embedder, embedding_provider,
                 )
@@ -569,6 +805,11 @@ async def process_one(
                 outcome = "insufficient"
     if lease.policy_version == VERIFICATION_POLICY_VERSION and claim_payload is not None:
         outcome = await _verify(lease, request, claim_payload, verifier)
+    elif lease.policy_version == MIXED_POLICY:
+        if claim_payload is not None and outcome in {"claims_ready", "no_eligible_evidence", "no_claims"}:
+            outcome = await _verify_mixed(lease, request, claim_payload, verifier, mixed_quality)
+        elif outcome == "privacy":
+            claim_payload = _unavailable_mixed({"reason": "privacy"})
     _finish(lease, outcome, request, findings, claim_payload)
     return True
 
@@ -592,6 +833,9 @@ def read_review(db: Session, exp: Experience, *, include_report: bool) -> dict:
         if len(evidence) != len(report.snapshot):
             state, reason = "superseded", "evidence_changed"
     result = {"state": state, "reason": reason if state == "superseded" else None, "revision": job.revision}
+    if (not include_report and state == "completed" and report is not None
+            and job.policy_version == MIXED_POLICY and report.claim_payload is not None):
+        result["contributor_review"] = _contributor_claims(db, report.claim_payload, exp.raw_text)
     if include_report:
         result.update(job_id=job.id, attempts=job.attempts, reason=reason, policy_version=job.policy_version)
         if state == "completed" and report is not None:
@@ -613,6 +857,52 @@ def read_review(db: Session, exp: Experience, *, include_report: bool) -> dict:
     return result
 
 
+def _unresolved_quotes(payload: dict, text: str) -> list[str]:
+    return [text[slice(*span)] for span in payload.get("coverage", {}).get("unresolved_spans", [])]
+
+
+def _contributor_claims(db: Session, payload: dict, text: str) -> dict:
+    claims = []
+    relevant = {row["source_id"] for claim in payload["claims"]
+                for row in claim.get("verification", {}).get("judgments", [])
+                if row["stance"] in {"supports", "contradicts"}}
+    public_ids = set(db.scalars(select(SourceRecord.id).where(
+        SourceRecord.id.in_(relevant), *public_source_filters(),
+    ))) if relevant else set()
+    decision = payload.get("decision", {})
+    result = {
+        "decision": {key: decision[key] for key in ("action", "reason", "executed") if key in decision},
+        "claims": claims, "unresolved_quotes": _unresolved_quotes(payload, text),
+        "truncated": payload["truncated"],
+    }
+    for saved in payload["claims"]:
+        links = {(row["source_id"], row["stance"])
+                 for row in saved.get("verification", {}).get("judgments", [])
+                 if row["source_id"] in public_ids and row["stance"] in {"supports", "contradicts"}}
+        verification = saved.get("verification", {})
+        claims.append({
+            "id": saved["id"], "kind": saved["kind"], "category": saved["category"],
+            "quote": text[slice(*saved["span"])],
+            "verdict": verification.get("verdict") if saved["kind"] == "fact" else None,
+            "reason": verification.get("reason") if saved["kind"] == "fact" else None,
+            "quality_status": _quality_status(payload, saved),
+            "supplement_requested": saved["id"] in decision.get("requested_claim_ids", []),
+            "public_sources": [{"id": key, "stance": stance} for key, stance in sorted(links)],
+        })
+    return result
+
+
+def _quality_status(payload: dict, claim: dict) -> str | None:
+    if payload.get("schema_version") != 2 or claim["kind"] not in {"subjective", "advice"}:
+        return None
+    check = payload.get("quality", {}).get("checks", {}).get(str(claim["id"]))
+    if not check:
+        return "pending"
+    if check["risk"] or check["embedded_fact"] or not check["relevant"]:
+        return "revision"
+    return "revision" if claim["kind"] == "advice" and not check["actionable"] else "passed"
+
+
 def _read_claims(payload: dict, text: str, sources: dict[int, SourceRecord]) -> dict:
     claims = []
     for saved in payload["claims"]:
@@ -627,6 +917,7 @@ def _read_claims(payload: dict, text: str, sources: dict[int, SourceRecord]) -> 
              "offering_restricted": link["offering_restricted"]}
             for link in saved["evidence"]
         ]
+        claim["quality_status"] = _quality_status(payload, saved)
         if "verification" in saved:
             verification = saved["verification"]
             claim["verification"] = {**verification, "judgments": [
@@ -635,4 +926,4 @@ def _read_claims(payload: dict, text: str, sources: dict[int, SourceRecord]) -> 
                 for row in verification["judgments"]
             ]}
         claims.append(claim)
-    return {**payload, "claims": claims}
+    return {**payload, "claims": claims, "unresolved_quotes": _unresolved_quotes(payload, text)}

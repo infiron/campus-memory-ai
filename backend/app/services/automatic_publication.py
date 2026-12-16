@@ -1,8 +1,11 @@
 """Live eligibility for the evidence behind a synthetic automatic publication."""
 
-from sqlalchemy import distinct, func, or_, select
+from sqlalchemy import and_, distinct, func, or_, select
 
-from ..models import AIPublication, AIPublicationEvidence, Course, Experience, SourcePermissionEvidence, SourceRecord
+from ..models import (
+    AIPublication, AIPublicationClaim, AIPublicationClaimEvidence, AIPublicationEvidence,
+    AIPublicationManifest, Course, Experience, SourcePermissionEvidence, SourceRecord,
+)
 
 MINIMUM_INDEPENDENT_ORIGINS = 2
 
@@ -13,8 +16,7 @@ def open_automatic_publication(experience_id):
     )
 
 
-def _current_origins():
-    dependency = AIPublicationEvidence.__table__
+def _current_origins(dependency, relationship, *correlated):
     source = SourceRecord.__table__.alias("publication_witness")
     proof = SourcePermissionEvidence.__table__.alias("publication_proof")
     experience = Experience.__table__.alias("publication_witness_experience")
@@ -31,7 +33,7 @@ def _current_origins():
     return select(func.count(distinct(dependency.c.origin_id))).select_from(
         dependency.join(source, dependency.c.source_id == source.c.id),
     ).where(
-        dependency.c.publication_id == AIPublication.id,
+        relationship,
         source.c.updated_at == dependency.c.source_updated_at,
         source.c.course_id == AIPublication.course_id,
         source.c.status == "active", source.c.demo_data.is_(True),
@@ -40,7 +42,7 @@ def _current_origins():
         source.c.major_course_change.is_(False),
         or_(source.c.experience_id.is_(None), witness_is_published),
         or_(source.c.url == "", proof_exists & (source.c.link_status == "verified")),
-    ).correlate(AIPublication).scalar_subquery()
+    ).correlate(AIPublication, *correlated).scalar_subquery()
 
 
 def invalid_automatic_publication():
@@ -48,8 +50,28 @@ def invalid_automatic_publication():
         Course.id == AIPublication.course_id, Course.active.is_(True),
         Course.version == AIPublication.course_version,
     ).correlate(AIPublication).exists()
-    return or_(AIPublication.suspended_at.is_not(None), ~course_is_current,
-               _current_origins() < MINIMUM_INDEPENDENT_ORIGINS)
+    legacy = AIPublicationEvidence.__table__
+    evidence = AIPublicationClaimEvidence.__table__
+    manifest_exists = select(1).where(AIPublicationManifest.publication_id == AIPublication.id).correlate(
+        AIPublication,
+    ).exists()
+    claim_count = select(func.count(AIPublicationClaim.id)).where(
+        AIPublicationClaim.publication_id == AIPublication.id,
+    ).correlate(AIPublication).scalar_subquery()
+    manifest_mismatch = select(1).where(
+        AIPublicationManifest.publication_id == AIPublication.id,
+        AIPublicationManifest.factual_claim_count != claim_count,
+    ).correlate(AIPublication).exists()
+    missing_support = select(1).where(
+        AIPublicationClaim.publication_id == AIPublication.id,
+        _current_origins(evidence, evidence.c.claim_row_id == AIPublicationClaim.id, AIPublicationClaim)
+        < MINIMUM_INDEPENDENT_ORIGINS,
+    ).correlate(AIPublication).exists()
+    legacy_shortfall = and_(~manifest_exists,
+                            _current_origins(legacy, legacy.c.publication_id == AIPublication.id)
+                            < MINIMUM_INDEPENDENT_ORIGINS)
+    return or_(AIPublication.suspended_at.is_not(None), ~course_is_current, legacy_shortfall,
+               manifest_mismatch, missing_support)
 
 
 def automatic_publication_blocked(experience_id):

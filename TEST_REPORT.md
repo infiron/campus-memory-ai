@@ -1,5 +1,22 @@
 # 本地验证记录
 
+## AI-4.2 mixed-claim synthetic pilot
+
+Verified with disposable SQLite databases and synthetic course content on 2026-12-16.
+
+| Check | Result |
+|---|---|
+| Backend regression | 288 passed, including 21 AI-4.2 cases. Three opt-in Ollama tests skipped. Existing Starlette/AnyIO deprecation warning. |
+| API and database | The suite covers independent support per claim, advice and personal experience, embedded premises, targeted supplementation, conflicts and historical context, shared origins, incomplete coverage, bounded batches, timeouts, reviewer races, evidence revocation and atomic rollback. Existing AI-4 publication tests still run. |
+| Chrome | Headless Google Chrome at 1280×900 and 390×844 passed mixed publication, the contributor's own claim labels and public links, selective revocation and reviewer handoff, and a targeted evidence request with contributor reply. |
+| Live GLM-4.7-Flash | Incomplete. The first provider run stopped after one extraction request because the exact-span coverage guard held the submission. A later attempt failed during provider invocation. The final run returned HTTP 429 on call one and queued a bounded retry. No factual or quality calls completed and no publication was attempted. |
+
+The smoke command below makes at most three requests for one disposable synthetic job and exits without draining queued retries. Mock-backed regression covers the finished multi-stage workflow. Similarity and privacy checks remain bounded heuristics and broader cloud acceptance is pending.
+
+```powershell
+.\backend\.venv\Scripts\python.exe -B scripts/run_ai42_glm_smoke.py
+```
+
 ## AI-4 synthetic decision policy
 
 Verified on 2026-12-16 with isolated, seeded SQLite databases and mocked claim judgments.
