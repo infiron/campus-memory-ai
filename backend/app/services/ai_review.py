@@ -23,6 +23,7 @@ from .ai_review_retrieval import (
     ClaimEmbedder, ClaimGroups, ClaimPassage, Embedder, RESULTS_PER_GROUP, adapt_embedder, rerank, shortlist,
 )
 from .ai_review_schema import ReviewOutput
+from .ai_review_decision import apply_decision, decide, reconcile_publications
 from .ai_review_verification import (
     GLM_MODEL, VERIFICATION_TIMEOUT, VERIFIER_VERSION, VerificationProvider, assess, build_input, glm_verifier,
     validate_output,
@@ -370,9 +371,14 @@ def _finish(
         model_version = EXTRACTOR_VERSION if claim_payload is not None else None
         if job.policy_version == LEGACY_POLICY_VERSION and snapshot:
             model_version = MODEL_VERSION
-        db.add(AIReviewReport(job_id=job.id, assessment=assessment, reason=outcome, severity=severity,
-                              recommendation=recommendation, model_version=model_version, claim_payload=claim_payload,
-                              snapshot=snapshot, findings=findings))
+        report = AIReviewReport(job_id=job.id, assessment=assessment, reason=outcome, severity=severity,
+                                recommendation=recommendation, model_version=model_version, claim_payload=claim_payload,
+                                snapshot=snapshot, findings=findings)
+        db.add(report)
+        if job.policy_version == VERIFICATION_POLICY_VERSION:
+            db.flush()
+            decision = decide(db, exp, claim_payload, current)
+            apply_decision(db, exp, report, decision, settings.ai_review_action_mode)
         _transition(db, job, "completed", outcome)
 
 
@@ -543,6 +549,7 @@ async def process_one(
 ) -> bool:
     if not pilot_enabled():
         return False
+    reconcile_publications(SessionLocal)
     lease = _claim()
     if lease is None:
         return False

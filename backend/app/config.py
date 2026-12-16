@@ -40,6 +40,7 @@ class Settings:
     embedding_model: str = os.getenv("EMBEDDING_MODEL", "bge-m3:latest")
     embedding_dimensions: int = int(os.getenv("EMBEDDING_DIMENSIONS", "1024"))
     embedding_timeout_seconds: float = float(os.getenv("EMBEDDING_TIMEOUT_SECONDS", "15"))
+    ai_review_action_mode: str = os.getenv("AI_REVIEW_ACTION_MODE", "recommend").strip().lower()
     ai_review_verify_glm: bool = os.getenv("AI_REVIEW_VERIFY_GLM", "false").lower() in {"1", "true", "yes", "on"}
     ai_review_shadow: bool = os.getenv("AI_REVIEW_SHADOW", "false").lower() in {"1", "true", "yes", "on"}
     ai_timeout_seconds: float = float(os.getenv("LLM_TIMEOUT_SECONDS", os.getenv("AI_TIMEOUT_SECONDS", "20")))

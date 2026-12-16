@@ -1,5 +1,18 @@
 # 本地验证记录
 
+## AI-4 synthetic decision policy
+
+Verified on 2026-12-16 with isolated, seeded SQLite databases and mocked claim judgments.
+
+| Check | Result |
+|---|---|
+| Backend regression | 267 passed, including 11 AI-4 cases. Three opt-in live Ollama cases skipped. The existing Starlette/AnyIO deprecation warning remains. |
+| Offline Q&A | 24 automatic matches, zero differences and six cases for human judgment across 30 synthetic cases. |
+| API and database | Recommendation-only behavior, verified independent witnesses, duplicate and incomplete claims, single request per cycle, reply replay, administrator resolution, and publication revocation. The permission API preserved publication with two remaining origins and suspended it below the threshold. |
+| Chrome | Desktop and 390×844 verified synthetic publication, permission revocation and reviewer handoff, one system request with contributor reply, and staff handoff after unresolved supplementation. |
+
+The pilot uses labeled synthetic fixtures. Broader efficacy with independently annotated data and production rollout remain pending.
+
 ## AI-3 shadow evidence verification
 
 Verified on 2026-12-16 with synthetic SQLite fixtures.

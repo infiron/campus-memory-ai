@@ -1,5 +1,5 @@
 from contextlib import asynccontextmanager
-from datetime import date, datetime, time, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from uuid import UUID, uuid4
 from hashlib import sha256
@@ -21,7 +21,7 @@ from .config import settings
 from .course_management import router as course_router, initialize_catalog_lock, lock_catalog
 from .maintenance import router as maintenance_router
 from .database import Base, engine, get_db, SessionLocal, ensure_schema_compatibility
-from .models import (User, Course, Experience, ExperienceEvidenceReply, SourcePermissionEvidence, SourceRecord, AnswerRecord, EvidenceLink,
+from .models import (AIAutomatedEvidenceRequest, User, Course, Experience, ExperienceEvidenceReply, SourcePermissionEvidence, SourceRecord, AnswerRecord, EvidenceLink,
                      ReviewLog, Feedback, OperationLog, SystemSetting, utcnow)
 from .security import (
     DEMO_SUPER_ADMIN_USERNAME, RoleName, can_manage_account_status, demo_super_admin_enabled,
@@ -32,6 +32,10 @@ from .seed import seed_database
 from .services.account_setup import DEMO_USERNAMES, clear_setup_token, issue_setup_token, valid_password_link
 from .services.ai import extract_experience, answer_from_evidence, citation_excerpt, rule_based_extract
 from .services.ai_review import enqueue_confirmed, read_review
+from .services.ai_review_decision import (
+    close_publication, latest_decision_report, reconcile_publications, suspend_invalid_publications,
+)
+from .services.publication import experience_metadata as _experience_metadata, make_internal_source
 from .services.claim_review import (
     ClaimMatches, ClaimReviewInput, ClaimReviewUpdate, claim_review_record, review_suggestions, score_eligibility_reason,
 )
@@ -115,6 +119,7 @@ class ReviewAction(BaseModel):
     action: Literal["approve", "return", "reject", "unpublish", "request_evidence", "reopen_revision", "reopen_rejected"]
     reason: str = Field(default="", max_length=2000)
     claim_group: str = Field(default="", max_length=180)
+    conflict_resolution: str = Field(default="", max_length=2000)
     unresolved_conflict: bool = False
     major_course_change: bool = False
     expected_updated_at: str | None = Field(default=None, max_length=32)
@@ -321,17 +326,6 @@ async def _extract_draft(text: str, course: str, term: str):
     return await extract_experience(text, course, term)
 
 
-def _experience_metadata(exp: Experience) -> dict:
-    return {
-        "course_id": exp.course_id,
-        "course_name": exp.course.name if exp.course else "",
-        "school": exp.course.school if exp.course else "",
-        "term": exp.term,
-        "experience_date": _iso(exp.experience_date),
-        "author_visibility": exp.author_visibility or "anonymous",
-    }
-
-
 def _experience_course_locked(exp: Experience) -> bool:
     return exp.source is not None or exp.published_metadata is not None or exp.status == "published"
 
@@ -399,6 +393,18 @@ def _experience_evidence_history(db: Session, experience_ids: list[int] | Select
             "requested_at": _iso(request.created_at),
             "reply": {"description": reply.description, "submitted_at": _iso(reply.created_at)} if reply else None,
         })
+    automated = db.scalars(select(AIAutomatedEvidenceRequest).where(
+        AIAutomatedEvidenceRequest.experience_id.in_(experience_ids),
+    )).all()
+    for request in automated:
+        history.setdefault(request.experience_id, []).append({
+            "id": -request.id, "reason": request.reason, "requested_at": _iso(request.created_at),
+            "actor": "automated",
+            "reply": {"description": request.reply, "submitted_at": _iso(request.replied_at)}
+            if request.reply is not None else None,
+        })
+    for entries in history.values():
+        entries.sort(key=lambda entry: (entry["requested_at"], entry["id"]))
     return history
 
 
@@ -432,41 +438,6 @@ def _reopen_revision_block(exp: Experience, reviewer_id: int) -> str | None:
     if not exp.source or exp.source.status != "withdrawn" or exp.source.permission != "full_text_allowed":
         return "关联来源须处于下架状态且仍具有全文使用许可，才能重新开启修订。"
     return None
-
-
-def _make_internal_source(db: Session, exp: Experience, reviewer: User, claim_group: str, unresolved_conflict: bool = False, major_course_change: bool = False) -> SourceRecord:
-    course = exp.course
-    title = f"{course.name} · {exp.term} 课程经验（已审核）"
-    author = exp.submitter.display_name if exp.author_visibility == "display_name" else "匿名贡献者"
-    occurrence = datetime.combine(exp.experience_date, time.min) if exp.experience_date is not None else None
-    existing = db.scalar(select(SourceRecord).where(SourceRecord.experience_id == exp.id))
-    if existing:
-        existing.experience_date = occurrence
-        existing.experience_date_reviewed = True
-        if existing.permission == "full_text_allowed":
-            existing.status = "active"
-            existing.withdrawal_reason = ""
-            existing.content_excerpt = exp.raw_text
-        existing.link_status = "not_applicable"
-        existing.claim_group = claim_group
-        existing.unresolved_conflict = unresolved_conflict
-        existing.major_course_change = major_course_change
-        existing.term = exp.term
-        existing.title = title
-        existing.author = author
-        return existing
-    source = SourceRecord(
-        source_code=f"EXP-{exp.id:04d}", experience_id=exp.id, course_id=course.id,
-        title=title, author=author,
-        school=course.school, course_name=course.name, term=exp.term,
-        claim_group=claim_group, content_excerpt=exp.raw_text,
-        permission="full_text_allowed", status="active", link_status="not_applicable",
-        unresolved_conflict=unresolved_conflict, major_course_change=major_course_change,
-        experience_date=occurrence, experience_date_reviewed=True,
-        created_by=reviewer.id, demo_data=exp.demo_data,
-    )
-    db.add(source)
-    return source
 
 
 def create_app() -> FastAPI:
@@ -663,6 +634,7 @@ def create_app() -> FastAPI:
 
     @app.get("/api/experiences/mine")
     def my_experiences(db: Session = Depends(get_db), user: User = Depends(require_roles("contributor"))):
+        reconcile_publications(SessionLocal)
         rows = db.scalars(select(Experience).options(joinedload(Experience.course), joinedload(Experience.submitter), joinedload(Experience.source)).where(Experience.submitter_id == user.id).order_by(Experience.updated_at.desc())).all()
         owned_ids = select(Experience.id).where(Experience.submitter_id == user.id)
         evidence = _experience_evidence_history(db, owned_ids)
@@ -843,7 +815,12 @@ def create_app() -> FastAPI:
             if not exp.course or not exp.course.active:
                 raise HTTPException(status_code=409, detail="课程已停用，无法重新送审")
             now = utcnow()
-            db.add(ExperienceEvidenceReply(request_id=request_id, description=body.description, created_at=now))
+            if request_id < 0:
+                automated = db.get(AIAutomatedEvidenceRequest, -request_id)
+                automated.reply = body.description
+                automated.replied_at = now
+            else:
+                db.add(ExperienceEvidenceReply(request_id=request_id, description=body.description, created_at=now))
             exp.status = "pending_review"
             exp.review_reason = ""
             exp.submitted_at = exp.updated_at = now
@@ -890,6 +867,22 @@ def create_app() -> FastAPI:
         if body.action == "approve":
             if not exp.course or not exp.course.active:
                 raise HTTPException(status_code=409, detail="课程已停用，无法发布经验")
+            decision_report = latest_decision_report(db, exp) if exp.demo_data else {}
+            synthetic_policy = exp.demo_data and (
+                settings.ai_review_action_mode == "synthetic" or decision_report.get("decision", {}).get("mode") == "synthetic"
+            )
+            if synthetic_policy:
+                if not exp.publication_authorized_at:
+                    raise HTTPException(409, "需重新确认发布授权后再审核。")
+                conflict = any(claim.get("verification", {}).get("verdict") in {"conflict", "contradicted"}
+                               for claim in decision_report.get("claims", []))
+                if body.unresolved_conflict:
+                    raise HTTPException(422, "实质冲突须先解决，再发布合成试点经验。")
+                resolution = body.conflict_resolution.strip()
+                if (conflict or resolution) and not has_role(user, "admin"):
+                    raise HTTPException(403, "同范围证据冲突须经管理员复核并记录解决依据。")
+                if (conflict and not resolution) or _privacy_warnings(resolution):
+                    raise HTTPException(422, "请填写冲突解决依据，避免填写私人联系方式。")
             if (body.unresolved_conflict or body.major_course_change) and not reason:
                 raise HTTPException(status_code=422, detail="带审核标记发布时，请填写标记依据和通过理由")
         next_status = {
@@ -903,6 +896,10 @@ def create_app() -> FastAPI:
         if changed.rowcount != 1:
             raise HTTPException(status_code=409, detail="记录状态已变化，请刷新后重试")
         details = {"reason": reason, "claim_group": body.claim_group}
+        if body.action == "approve" and synthetic_policy and body.conflict_resolution.strip():
+            details["conflict_resolution"] = body.conflict_resolution.strip()
+        if body.action in {"approve", "unpublish"}:
+            close_publication(db, exp.id)
         if body.action == "approve":
             privacy = _privacy_warnings(exp.raw_text + " " + " ".join([exp.difficulty or "", exp.assignments or "", exp.assessment or "", exp.advice or ""]))
             if privacy:
@@ -916,7 +913,7 @@ def create_app() -> FastAPI:
                            major_course_change=body.major_course_change)
             if exp.experience_date is not None or (exp.source and source_occurrence_date(exp.source) is not None):
                 details["experience_date"] = _iso(exp.experience_date)
-            source = _make_internal_source(db, exp, user, group, body.unresolved_conflict, body.major_course_change)
+            source = make_internal_source(db, exp, user.id, group, body.unresolved_conflict, body.major_course_change)
             previous_claim_review = source.claim_review
             source.claim_review = claim_review_record(db, source, group, body.claim_review, user) if body.claim_review else None
             if previous_claim_review or source.claim_review:
@@ -954,6 +951,8 @@ def create_app() -> FastAPI:
         exp.updated_at = utcnow()
         db.add(ReviewLog(reviewer_id=user.id, experience_id=exp.id, action=body.action, reason=reason))
         _record_operation(db, user.id, f"experience.{body.action}", "experience", exp.id, details=details)
+        if body.action in {'approve', 'unpublish', 'return', 'reject'}:
+            suspend_invalid_publications(db)
         db.commit(); db.refresh(exp)
         return {"experience": _experience_dict(exp), "message": "审核操作已记录；检索仅读取当前有效发布状态。"}
 
@@ -967,6 +966,7 @@ def create_app() -> FastAPI:
         limit: int = Query(default=30, ge=1, le=100),
         db: Session = Depends(get_db), user: User = Depends(require_roles("reviewer", "admin")),
     ):
+        reconcile_publications(SessionLocal)
         if queue_status == "rejected" and not has_role(user, "admin"):
             raise HTTPException(status_code=403, detail="仅管理员可查看已拒绝管理队列")
         eligible = [Experience.status == queue_status]
@@ -1328,6 +1328,7 @@ def create_app() -> FastAPI:
             source.quality_review = source.quality_review | {"scenario_basis": None, "actionable_basis": None}
             details["quality_review"] = source.quality_review
         _record_operation(db, user.id, "source.permission.update", "source", source.id, details=details)
+        suspend_invalid_publications(db)
         db.commit()
         db.refresh(source)
         return {"source": source_for_registry(db, source, include_permission=True),
@@ -1359,6 +1360,7 @@ def create_app() -> FastAPI:
             source.withdrawal_reason = body.reason.strip()
         _record_operation(db, user.id, "source.link_status.update", "source", source.id,
                           details=details)
+        suspend_invalid_publications(db)
         db.commit(); db.refresh(source)
         messages = {
             "invalid": "链接已标记失效，已从公开搜索和 AI 问答中排除。",

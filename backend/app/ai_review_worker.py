@@ -27,6 +27,8 @@ async def run(provider: OllamaEmbeddings | None = None, verifier: VerificationPr
 
 
 async def run_worker(once: bool) -> None:
+    if settings.ai_review_action_mode not in {"recommend", "synthetic"}:
+        raise ValueError("AI_REVIEW_ACTION_MODE must be recommend or synthetic")
     if settings.embedding_provider not in {"none", "ollama"}:
         raise ValueError("EMBEDDING_PROVIDER must be none or ollama")
     verifier = glm_verifier if settings.ai_review_verify_glm and glm_configured() else None

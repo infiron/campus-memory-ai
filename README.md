@@ -120,6 +120,14 @@ With the BigModel credentials in your local environment or ignored `backend/.env
 .\backend\.venv\Scripts\python.exe -B scripts/run_ai3_glm_smoke.py
 ```
 
+### AI-4 decision policy
+
+The default `AI_REVIEW_ACTION_MODE=recommend` records a recommendation in the reviewer report. Existing publication and evidence-request actions remain available. Run the synthetic pilot against a disposable seeded database with the app and worker set to `AI_REVIEW_ACTION_MODE=synthetic`, `AI_REVIEW_SHADOW=true`, and `AI_REVIEW_VERIFY_GLM=true` to exercise automatic decisions. The pilot requires a trusted synthetic marker and current publication authorization.
+
+Automatic publication requires one in-scope factual claim covering the full submission and current support from two reviewed independent origins. Previously published or withdrawn material, cold starts, advice-only records, conflicting accounts, and incomplete reports go to staff. The worker may ask for evidence once per review cycle. A reply requeues the experience, and an unresolved gap goes to staff. A same-scope conflict requires an administrator to record its resolution before publication.
+
+The publication records its supporting source versions and permission proofs. If fewer than two qualifying origins remain, the experience leaves public search, scoring and AI evidence immediately and returns to the review queue. Staff reopen public use through manual review.
+
 ## AI 问答的适用范围
 
 课程事实的适用范围不明确时，在当前表单选择学校、课程或学期后继续。已核查的一般建议可以作为范围明确的复习参考，不能证明特定学期的安排。低于 60 分、无法核实适用范围或用于考察旧资料是否仍有效的内容出现在「补充参考」。仅有补充资料时，页面显示「证据不足」并说明限制。已审核的冲突来源按适用范围并列查看。

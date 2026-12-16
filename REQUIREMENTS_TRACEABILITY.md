@@ -141,6 +141,14 @@ Verified on 2026-12-13 with synthetic SQLite data and targeted headless Chrome c
 | FR-05, FR-08 | Evidence judgments with exact excerpts; backend derives comparable contradiction, conflict, uncertain offering, support and insufficient evidence. | Mocked scope, citation and failure cases. One live synthetic GLM job produced a direct contradiction and single-source support. |
 | FR-07, FR-10, FR-12, FR-13 | Review remains private and version checks protect dispatch, persistence and display. Source permission proof and revision checks apply to AI-3. | Reviewer-only findings, masked revoked evidence, retries that preserve valid AI-2 passages, and compatibility with older jobs. |
 
+## Competition AI-4 decision policy
+
+| V1.2 linkage | AI-4 increment | Acceptance |
+|---|---|---|
+| FR-04/05 | A versioned worker decision recommends or executes the two-origin synthetic publication rule. Human reviewers own cold starts and an administrator records the resolution of a same-scope conflict. | Tested recommendation isolation, authorized publication, single-source and duplicate-origin holds, full-text coverage and exception permissions. |
+| FR-05, FR-12/13 | Persist supporting source versions and proof IDs. A loss of support immediately excludes the publication from public eligibility and opens a manual recheck. | Revocation preserves publication with two current origins and suspends it below threshold. System audit and atomic action paths are verified. |
+| FR-16/17 | A capped system request uses existing contributor reply and review queues. | Tested one request per cycle, replay-safe reply, and handoff after unresolved supplementation. |
+
 ## P0 功能需求
 
 | 需求 | 当前实现 | 验收/限制 |

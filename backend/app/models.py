@@ -145,6 +145,42 @@ class AIReviewReport(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
+class AIAutomatedEvidenceRequest(Base):
+    __tablename__ = "ai_automated_evidence_requests"
+    __table_args__ = (UniqueConstraint("experience_id", "cycle"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    experience_id: Mapped[int] = mapped_column(ForeignKey("experiences.id"), index=True)
+    report_id: Mapped[int] = mapped_column(ForeignKey("ai_review_reports.id"), unique=True)
+    cycle: Mapped[int] = mapped_column(Integer)
+    reason: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    reply: Mapped[str | None] = mapped_column(Text, nullable=True)
+    replied_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class AIPublication(Base):
+    __tablename__ = "ai_publications"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    experience_id: Mapped[int] = mapped_column(ForeignKey("experiences.id"), index=True)
+    report_id: Mapped[int] = mapped_column(ForeignKey("ai_review_reports.id"), unique=True)
+    course_id: Mapped[int] = mapped_column(ForeignKey("courses.id"))
+    course_version: Mapped[int] = mapped_column(Integer)
+    suspended_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class AIPublicationEvidence(Base):
+    __tablename__ = "ai_publication_evidence"
+
+    publication_id: Mapped[int] = mapped_column(ForeignKey("ai_publications.id"), primary_key=True)
+    source_id: Mapped[int] = mapped_column(ForeignKey("source_records.id"), primary_key=True, index=True)
+    origin_id: Mapped[int] = mapped_column(Integer)
+    source_updated_at: Mapped[datetime] = mapped_column(DateTime)
+    proof_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+
 class SourceRecord(Base):
     __tablename__ = "source_records"
     __table_args__ = (Index("uq_sources_creator_registration_request", "created_by", "registration_request_id", unique=True),)

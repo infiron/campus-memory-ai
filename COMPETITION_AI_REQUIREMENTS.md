@@ -1,6 +1,6 @@
 # 跨学期课程经验可信评估与 AI 溯源问答平台
 
-## Competition requirements addendum v0.4
+## Competition requirements addendum v0.5
 
 V1.2 (2026-12-07) is the functional baseline. This addendum records the competition requirements and the approvals that affect the current implementation. The project remains focused on university course experience, term applicability, credibility and evidence-based Q&A.
 
@@ -14,6 +14,7 @@ V1.2 (2026-12-07) is the functional baseline. This addendum records the competit
 | AI-2 evidence with an unknown term | Option A. Show a separately labeled, bounded reviewer group for relevant authorized passages with an unverified term. Keep it out of same-term factual comparison. |
 | AI-2 local provider rollout | Option A for both decisions. Enable Ollama only in the synthetic shadow worker and keep passage vectors in bounded worker memory. GLM-4.7-Flash remains the intended cloud LLM. |
 | AI-3 rollout and evidence policy | Option A for all three decisions. Use mocked regression and a capped live GLM check with synthetic data. Display single-source support and reserve independent corroboration for at least two verified origins. Mark discrepancies with unresolved offering scope as possible conflicts. |
+| AI-4 decision policy | Option A for all five decisions. Require two verified independent origins, refer cold starts and advice-only submissions to staff, allow one automatic supplement request per review cycle, require administrator conflict resolution, and suspend public use when qualifying support falls below the threshold. |
 
 ## AI-1 acceptance
 
@@ -47,11 +48,18 @@ The opted-in synthetic worker sends GLM only grounded claims and eligible excerp
 
 The capped live smoke test checked one direct contradiction and one single-source support result. The competition evaluation will measure verdict quality and citation support with double annotation. The smoke test covers integration and the two synthetic outcomes.
 
+## AI-4 deterministic decisions
+
+The existing shadow worker records versioned recommendations by default. Its explicit synthetic mode can publish only a previously unpublished experience with one complete, comparable factual claim and at least two current, reviewed independent origins. Automatic publication creates no verified provenance for that experience. An available reviewer receives unresolved or unsafe cases. A targeted evidence request uses the established contributor reply and resubmission workflow, with one automated request per review cycle. A documented administrator resolution is required for a same-scope conflict.
+
+Each automatic publication records the source versions and permission proofs behind its evidence threshold. Public eligibility checks withhold a record when it falls below the threshold. Permission and link changes and manual source decisions reconcile dependent publications under the catalog lock. The worker and review queues reconcile any outstanding suspensions back to manual review.
+
+Real-data rollout remains a separate approval after the double-annotated competition evaluation.
+
 ## Proposed changes for later phases
 
 | Phase | Proposal and affected V1.2 requirements |
 |---|---|
-| AI-4 | Amend FR-04/05/16/17 for deterministic publication and supplementation. Resolve cold-start handling, automatic publication thresholds, same-term conflicts and exception authority before enabling state changes. |
 | AI-5 | Introduce evidence-backed candidate inputs for FR-09 while preserving the approved formula, rule versions, verified-origin requirements and historical replay. |
 | AI-6 | Amend routine course approval under FR-19/20 after trusted course verification and insufficient-evidence paths are validated. |
 | AI-7 | Complete structured citation feedback first. Add feedback revalidation, governed correction and maintenance under FR-11–15. Preserve existing authorization and historical-answer masking. |

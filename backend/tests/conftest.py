@@ -14,7 +14,7 @@ os.environ["DATABASE_URL"] = f"sqlite:///{TEST_DB.as_posix()}"
 os.environ["APP_ENV"] = "test"
 os.environ["SEED_DEMO_DATA"] = "true"
 os.environ.update(LLM_PROVIDER="openai_compatible", LLM_BASE_URL="", LLM_API_KEY="", LLM_MODEL="",
-                  QA_EMBEDDING_MODEL="", EMBEDDING_PROVIDER="none", AI_REVIEW_VERIFY_GLM="false")
+                  QA_EMBEDDING_MODEL="", EMBEDDING_PROVIDER="none", AI_REVIEW_VERIFY_GLM="false", AI_REVIEW_ACTION_MODE="recommend")
 
 import pytest
 from fastapi.testclient import TestClient

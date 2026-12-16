@@ -358,8 +358,32 @@ function renderStructuredClaim(claim) {
   </li>`;
 }
 
+const aiDecisionReasons = {
+  publication_precondition: "当前经验不满足自动发布的前置条件。",
+  privacy: "请人工核查可能的个人信息。",
+  verification_unavailable: "核验暂不可用，转人工复核。",
+  evidence_conflict: "证据相反或存在冲突，须人工核查。",
+  full_fact_required: "全文须可核查，且只能包含一项事实主张。",
+  scope_unresolved: "学期或授课范围待确认。",
+  review_coverage: "本次核验未覆盖完整候选证据。",
+  no_reviewed_context: "缺少可比较的课程资料，转人工复核。",
+  automatic_request_used: "本轮已请求过补证，由审核员继续处理。",
+  insufficient_independent_evidence: "现有独立来源不足，请补充获准使用的依据。",
+  independent_threshold: "至少两个已核实的独立来源支持完整主张。",
+};
+
+function renderAIDecision(decision) {
+  if (!decision) return "";
+  const labels = {
+    hold: "转人工复核",
+    publish: decision.executed ? "已按合成试点规则发布" : "建议发布",
+    request_evidence: decision.executed ? "已按合成试点规则请求补证" : "建议补充证据",
+  };
+  return `<p><strong>${esc(labels[decision.action])}</strong> · ${esc(aiDecisionReasons[decision.reason])}</p>`;
+}
+
 function renderStructuredClaimReview(review) {
-  return `<h4>原文主张与适用范围</h4>
+  return `${renderAIDecision(review.decision)}<h4>原文主张与适用范围</h4>
     ${review.truncated ? "<p>部分原文超出本次抽取范围。</p>" : ""}
     ${review.claims.length ? `<ol>${review.claims.map(renderStructuredClaim).join("")}</ol>` : "<p>当前没有可展示的结构化主张。</p>"}`;
 }

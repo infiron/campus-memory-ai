@@ -8,7 +8,7 @@ function renderExperienceEvidence(exp, ownRecord = false) {
       <summary>补证记录</summary>
       <ol class="experience-evidence-events">
         ${requests.map(request => `<li>
-          <strong>审核员请求补充证据</strong>
+          <strong>${request.actor === "automated" ? "系统请求补充证据" : "审核员请求补充证据"}</strong>
           <span class="small muted">${esc(reviewTime(request.requested_at))}</span>
           <p>${esc(request.reason)}</p>
           ${request.reply ? `<strong>贡献者补充证据</strong>
