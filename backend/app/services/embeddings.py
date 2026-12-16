@@ -1,19 +1,19 @@
-"""Optional OpenAI-compatible embedding adapter. Empty/failed configuration cleanly falls back to keyword search."""
+"""Optional OpenAI-compatible Q&A embedding adapter. Empty/failed configuration cleanly falls back to keyword search."""
 import math
 import httpx
 from ..config import settings
 
 async def semantic_similarity_map(query: str, documents: list[tuple[int, str]]) -> dict[int, float]:
-    if not (settings.ai_base_url and settings.ai_api_key and settings.ai_embedding_model) or not documents:
+    if not (settings.qa_embedding_base_url and settings.qa_embedding_api_key and settings.qa_embedding_model) or not documents:
         return {}
-    url = settings.ai_base_url.rstrip("/")
+    url = settings.qa_embedding_base_url.rstrip("/")
     if not url.endswith("/embeddings"):
         url += "/embeddings"
     inputs = [query] + [text[:6000] for _, text in documents]
     try:
-        async with httpx.AsyncClient(timeout=settings.ai_timeout_seconds) as client:
-            response = await client.post(url, headers={"Authorization": f"Bearer {settings.ai_api_key}", "Content-Type": "application/json"},
-                                         json={"model": settings.ai_embedding_model, "input": inputs})
+        async with httpx.AsyncClient(timeout=settings.qa_embedding_timeout_seconds) as client:
+            response = await client.post(url, headers={"Authorization": f"Bearer {settings.qa_embedding_api_key}", "Content-Type": "application/json"},
+                                         json={"model": settings.qa_embedding_model, "input": inputs})
             response.raise_for_status()
             payload = response.json()
         rows = payload["data"]

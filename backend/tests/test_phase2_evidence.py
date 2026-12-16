@@ -175,8 +175,8 @@ def test_source_revoked_during_embedding_is_excluded_before_model_call(client, t
     ([{"index": 0, "embedding": [1, 0]}, {"index": 0, "embedding": [1, 0]}], {}),
 ])
 def test_malformed_embeddings_do_not_override_lexical_evidence(monkeypatch, data, expected):
-    monkeypatch.setattr(embeddings, "settings", replace(embeddings.settings, ai_base_url="https://example.invalid",
-                                                         ai_api_key="test", ai_embedding_model="test"))
+    monkeypatch.setattr(embeddings, "settings", replace(embeddings.settings, qa_embedding_base_url="https://example.invalid",
+                                                         qa_embedding_api_key="test", qa_embedding_model="test"))
     original = httpx.AsyncClient
     transport = httpx.MockTransport(lambda _: httpx.Response(200, json={"data": data}))
     monkeypatch.setattr(embeddings.httpx, "AsyncClient", lambda **kwargs: original(transport=transport, **kwargs))

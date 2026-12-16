@@ -4,22 +4,40 @@ import argparse
 import asyncio
 import logging
 
+import httpx
 from sqlalchemy.exc import SQLAlchemyError
 
+from .config import settings
 from .services.ai_review import enroll_fixture, pilot_enabled, process_one
+from .services.ollama_embeddings import OllamaEmbeddings
 
 logger = logging.getLogger(__name__)
 
 
-async def run() -> None:
+async def run(provider: OllamaEmbeddings | None = None) -> None:
     while True:
         try:
-            if await process_one():
+            if await process_one(embedding_provider=provider):
                 continue
         except SQLAlchemyError:
             # A claimed job remains recoverable through its lease if its transaction fails.
             logger.warning("AI shadow review database operation failed; retrying")
         await asyncio.sleep(1)
+
+
+async def run_worker(once: bool) -> None:
+    if settings.embedding_provider not in {"none", "ollama"}:
+        raise ValueError("EMBEDDING_PROVIDER must be none or ollama")
+    if settings.embedding_provider == "none":
+        await (process_one() if once else run())
+        return
+
+    if not 0 < settings.embedding_timeout_seconds <= 15:
+        raise ValueError("EMBEDDING_TIMEOUT_SECONDS must be greater than zero and at most 15")
+    async with httpx.AsyncClient(timeout=settings.embedding_timeout_seconds, trust_env=False) as client:
+        provider = OllamaEmbeddings(client, settings.embedding_endpoint, settings.embedding_model,
+                                   settings.embedding_dimensions)
+        await (process_one(embedding_provider=provider) if once else run(provider))
 
 
 def main() -> None:
@@ -37,7 +55,7 @@ def main() -> None:
         print("Synthetic fixture enrolled.")
         return
     logging.basicConfig(level=logging.INFO)
-    asyncio.run(process_one() if args.once else run())
+    asyncio.run(run_worker(args.once))
 
 
 if __name__ == "__main__":

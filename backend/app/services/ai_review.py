@@ -18,10 +18,13 @@ from ..database import SessionLocal
 from ..models import AIReviewJob, AIReviewReport, Experience, OperationLog, SourceRecord, utcnow
 from .ai import FIELDS, UNKNOWN
 from .ai_review_claims import EXTRACTOR_VERSION, mock_claim_provider, validate_claims
-from .ai_review_retrieval import ClaimGroups, ClaimPassage, Embedder, RESULTS_PER_GROUP, rerank, shortlist
+from .ai_review_retrieval import (
+    ClaimEmbedder, ClaimGroups, ClaimPassage, Embedder, RESULTS_PER_GROUP, adapt_embedder, rerank, shortlist,
+)
 from .ai_review_schema import ReviewOutput
 from .claim_review import comparison_text, known_term, source_scope
 from .input_policy import privacy_warnings
+from .ollama_embeddings import OllamaEmbeddings
 from .permission_records import current_permission_evidence
 from .retrieval import tokenize
 from .source_policy import ai_evidence_filters
@@ -208,8 +211,10 @@ def _candidates(db: Session, exp: Experience) -> tuple[Candidate, ...]:
 def _snapshot(request: ReviewInput | None) -> list[dict]:
     if request is None:
         return []
-    return [{"source_id": entry.source_id, "version": entry.version, "scope": entry.scope}
-            for entry in request.candidates]
+    return list({
+        (entry.source_id, entry.version): {"source_id": entry.source_id, "version": entry.version, "scope": entry.scope}
+        for entry in request.candidates
+    }.values())
 
 
 def _evidence_version(db: Session, source: SourceRecord, policy: str) -> str | None:
@@ -255,7 +260,8 @@ def _dispatch_state(lease: Lease, request: ReviewInput) -> str:
         exp = db.get(Experience, job.experience_id)
         if not _matches_submission(job, exp) or exp.status != "pending_review":
             return "submission_changed"
-        if len(_current_sources(db, exp, _snapshot(request), job.policy_version)) != len(request.candidates):
+        snapshot = _snapshot(request)
+        if len(_current_sources(db, exp, snapshot, job.policy_version)) != len(snapshot):
             return "evidence_changed"
         return "ready"
 
@@ -377,22 +383,26 @@ def _claim_candidates(lease: Lease, request: ReviewInput, output: object) -> tup
 
 
 async def _rerank_claim_groups(
-    lease: Lease, request: ReviewInput, groups: ClaimGroups, payload: dict, embedder: Embedder,
-) -> tuple[str, ClaimGroups]:
+    lease: Lease, request: ReviewInput, groups: ClaimGroups, payload: dict, embedder: ClaimEmbedder,
+) -> tuple[str, ClaimGroups, bool]:
     ranked = {}
+    used_embeddings = False
     for claim in payload["claims"]:
         query = request.text[slice(*claim["span"])]
         ranked[claim["id"]] = {}
         for bucket, candidates in groups.get(claim["id"], {}).items():
             state = _dispatch_state(lease, replace(request, candidates=tuple(candidates)))
             if state != "ready":
-                return state, groups
-            ranked[claim["id"]][bucket] = await rerank(query, candidates, embedder)
-    return "ready", ranked
+                return state, groups, False
+            order, reranked = await rerank(query, candidates, embedder)
+            ranked[claim["id"]][bucket] = order
+            used_embeddings |= reranked
+    return "ready", ranked, used_embeddings
 
 
 async def _run_structured(
     lease: Lease, request: ReviewInput, provider: ClaimProvider, embedder: Embedder | None,
+    embedding_provider: OllamaEmbeddings | None,
 ) -> tuple[str, ReviewInput, dict | None]:
     try:
         output = await asyncio.wait_for(provider(request.text), timeout=PROVIDER_TIMEOUT_SECONDS)
@@ -407,10 +417,16 @@ async def _run_structured(
     if prepared is None:
         return "submission_changed", request, None
     payload, groups = prepared
-    if embedder is not None:
+    local_embeddings = embedding_provider.for_job() if embedding_provider is not None else None
+    claim_embedder = adapt_embedder(embedder) if embedder is not None else local_embeddings
+    used_embeddings = False
+    if claim_embedder is not None:
+        timeout = settings.embedding_timeout_seconds if local_embeddings is not None else PROVIDER_TIMEOUT_SECONDS
         try:
-            async with asyncio.timeout(PROVIDER_TIMEOUT_SECONDS):
-                state, groups = await _rerank_claim_groups(lease, request, groups, payload, embedder)
+            async with asyncio.timeout(timeout):
+                state, groups, used_embeddings = await _rerank_claim_groups(
+                    lease, request, groups, payload, claim_embedder,
+                )
         except TimeoutError:
             state = "ready"
         if state != "ready":
@@ -431,14 +447,17 @@ async def _run_structured(
         for item in candidates:
             selected[item.source_id] = item
 
-    payload["retrieval_version"] = "claim-lexical-v1"
+    payload["retrieval_version"] = "claim-hybrid-v1" if used_embeddings else "claim-lexical-v1"
+    if used_embeddings and embedder is None and local_embeddings is not None:
+        payload["embedding"] = {"provider": "ollama", "model": embedding_provider.model,
+                                "digest": local_embeddings.model_digest, "dimensions": embedding_provider.dimensions}
     outcome = "no_claims" if not payload["claims"] else "claims_ready" if selected else "no_eligible_evidence"
     return outcome, replace(request, candidates=tuple(selected.values())), payload
 
 
 async def process_one(
     provider: Provider = mock_provider, *, claim_provider: ClaimProvider = mock_claim_provider,
-    embedder: Embedder | None = None,
+    embedder: Embedder | None = None, embedding_provider: OllamaEmbeddings | None = None,
 ) -> bool:
     if not pilot_enabled():
         return False
@@ -452,7 +471,9 @@ async def process_one(
         outcome = _dispatch_state(lease, request)
         if outcome == "ready":
             if lease.policy_version == STRUCTURED_POLICY_VERSION:
-                outcome, request, claim_payload = await _run_structured(lease, request, claim_provider, embedder)
+                outcome, request, claim_payload = await _run_structured(
+                    lease, request, claim_provider, embedder, embedding_provider,
+                )
             elif request.candidates:
                 outcome, findings = await _run_provider(provider, request)
             else:

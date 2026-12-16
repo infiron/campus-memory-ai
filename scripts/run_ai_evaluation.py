@@ -152,9 +152,9 @@ def inspect_case(client, case, payload, provider):
 def run(cases, live, database, interval):
     sys.path.insert(0, str(ROOT / "backend"))
     os.environ.update(DATABASE_URL=f"sqlite:///{database.as_posix()}", APP_ENV="test",
-                      SEED_DEMO_DATA="true", AI_EMBEDDING_MODEL="")
+                      SEED_DEMO_DATA="true", QA_EMBEDDING_MODEL="", EMBEDDING_PROVIDER="none")
     if not live:
-        os.environ.update(AI_BASE_URL="", AI_API_KEY="", AI_MODEL="")
+        os.environ.update(LLM_PROVIDER="none", LLM_BASE_URL="", LLM_API_KEY="", LLM_MODEL="")
     from app.config import settings
     from app.database import SessionLocal, engine
     from app.main import app
@@ -163,7 +163,7 @@ def run(cases, live, database, interval):
 
     if live:
         address = urlsplit(settings.ai_base_url)
-        if (not settings.ai_api_key or address.scheme != "https" or address.netloc != "open.bigmodel.cn"
+        if (not settings.llm_enabled or address.scheme != "https" or address.netloc != "open.bigmodel.cn"
                 or address.path != "/api/paas/v4" or settings.ai_model != "glm-4.7-flash"):
             raise SystemExit("实时运行需要本机配置的 BigModel 标准 API 密钥和 glm-4.7-flash。")
 

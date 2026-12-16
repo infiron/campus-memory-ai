@@ -31,7 +31,7 @@ def rule_based_extract(raw_text: str) -> dict[str, str]:
 
 
 async def _chat(messages: list[dict[str, str]], temperature: float = 0.1) -> str:
-    if not (settings.ai_base_url and settings.ai_api_key and settings.ai_model):
+    if not settings.llm_enabled:
         raise RuntimeError("未配置外部模型服务，使用规则回退")
     url = settings.ai_base_url
     if not url.endswith("/chat/completions"):
@@ -154,7 +154,7 @@ async def answer_from_evidence(question: str, evidence: list[dict[str, Any]]) ->
         if peer is not None and peer not in items:
             other = next(index for index in reversed(range(len(items))) if items[index] is not dissent)
             items[other] = peer
-    elif not conflict and settings.ai_base_url and settings.ai_api_key and settings.ai_model:
+    elif not conflict and settings.llm_enabled:
         options = {str(item.get("source_code") or item["id"]): item for item in primary}
         system = (
             "你是校园课程经验资料筛选助手。只选择摘录直接支持问题的资料，最多四条。"

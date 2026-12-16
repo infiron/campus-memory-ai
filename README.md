@@ -61,30 +61,19 @@ API 文档：<http://127.0.0.1:8000/docs>
 
 ## 4. 配置 AI 服务（可选）
 
-复制 `.env.example` 后，根据获准的模型服务填写以下变量。`AI_BASE_URL` 应是服务提供的 OpenAI-compatible API 基础地址，通常以 `/v1` 结尾。模型名称必须由你所使用的服务提供方确认；本项目不预设你拥有任何模型配额。
+对话模型和 AI-2 向量模型分别配置。GLM-4.7-Flash 是计划采用的云端对话模型。已获准使用 BigModel 服务时，可在后端环境中配置以下参数。
 
-```dotenv
-AI_BASE_URL=https://your-approved-provider.example/v1
-AI_API_KEY=replace-with-your-key
-AI_MODEL=replace-with-an-available-chat-model
-AI_EMBEDDING_MODEL=replace-with-an-available-embedding-model
+```env
+LLM_PROVIDER=openai_compatible
+LLM_BASE_URL=https://open.bigmodel.cn/api/paas/v4
+LLM_API_KEY=
+LLM_MODEL=glm-4.7-flash
+LLM_TIMEOUT_SECONDS=20
 ```
 
-智谱 BigModel 可用下列配置。请在平台创建**模型标准 API**密钥并填入本机忽略提交的 `backend/.env`。保持 Embedding 模型为空可继续使用关键词检索。
+无可用对话模型时，现有体验整理使用规则抽取，问答使用证据模板。旧版 `AI_BASE_URL`、`AI_API_KEY`、`AI_MODEL` 和 `AI_TIMEOUT_SECONDS` 仍可作为对话配置。普通问答的可选 OpenAI-compatible 向量服务使用 `QA_EMBEDDING_BASE_URL`、`QA_EMBEDDING_API_KEY`、`QA_EMBEDDING_MODEL` 和 `QA_EMBEDDING_TIMEOUT_SECONDS`，继续兼容旧版显式启用的 `AI_EMBEDDING_MODEL`。Ollama 设置用于 AI-2 合成数据试点。
 
-```dotenv
-AI_BASE_URL=https://open.bigmodel.cn/api/paas/v4
-AI_API_KEY=
-AI_MODEL=glm-4.7-flash
-AI_EMBEDDING_MODEL=
-```
-
-保存文件后重启后端。可用合成经验检查“已配置模型”标签，也可以在问答页面核对模式是否为“模型筛选 · 原文摘录”。
-
-- 配置 `AI_MODEL` 后，系统会尝试整理四个字段。字段需摘录完整的原句，缺项填「未提及」。无效或无依据的结果触发可编辑的规则回退，原文仍保留。问答模型只从已通过资格及摘录相关性检查的主要资料中选择编号，由服务端展示摘录；模型失败时使用证据模板。
-- 配置 `AI_EMBEDDING_MODEL` 后，语义相似度可以调整已有文本依据的资料排序。调用失败、异常结果或未配置时继续使用关键词；仅有向量相似的资料不会成为引用。
-- API 密钥只从环境变量读取，不应写入源码、日志、README 或公开截图。
-- 模型输出仍需校验与人工审核，不允许覆盖提交原文。
+把密钥填入本机的 `backend/.env`。保存后重启后端，可用合成体验检查“已配置模型”标签，并在问答页查看“模型筛选 · 原文摘录”模式。体验整理仍要求完整原句并保留提交原文。可选的问答向量服务仅调整已经通过文本相关性检查的资料排序，故障时使用关键词排序。
 
 ## Synthetic AI review pilot
 
@@ -94,9 +83,32 @@ The AI-1 and AI-2 worker runs on an explicitly enabled development or test datab
 python -m app.ai_review_worker
 ```
 
-The worker uses one in-process mock provider and makes zero model or embedding requests. Only fixtures with a trusted database `demo_data` marker enter the pilot. The normal submission API cannot set that marker. The local integration tests provision labeled drafts and exercise confirmation through the public application entry point. Use `python -m app.ai_review_worker --enroll EXPERIENCE_ID` to enroll an existing synthetic fixture that is pending review, confirmed and has publication authorization. Use `--once` to process at most one due job, or run continuously to reclaim expired leases and retry transient failures.
+The worker uses an in-process mock for claim extraction. Enable Ollama explicitly to rerank AI-2 evidence with local embeddings. The default is lexical retrieval. Only fixtures with a trusted database `demo_data` marker enter the pilot. The normal submission API cannot set that marker. The local integration tests provision labeled drafts and exercise confirmation through the public application entry point. Use `python -m app.ai_review_worker --enroll EXPERIENCE_ID` to enroll an existing synthetic fixture that is pending review, confirmed and has publication authorization. Use `--once` to process at most one due job, or run continuously to reclaim expired leases and retry transient failures.
 
 The owner can check progress under 我的记录. Review staff can open the report in 审核工作台. New jobs use AI-2 and show original-text claims, applicable scope and separate evidence groups. The worker can also finish queued AI-1 jobs under their original policy. Publishing still uses the existing reviewer workflow. The pilot is disabled by default. See [competition requirements](COMPETITION_AI_REQUIREMENTS.md) and [local verification](TEST_REPORT.md).
+
+### Enable local Ollama reranking
+
+Use the installed `bge-m3:latest` model. For a native Windows worker, set the following in `backend/.env` or in its environment.
+
+```env
+EMBEDDING_PROVIDER=ollama
+EMBEDDING_ENDPOINT=http://localhost:11434/api/embed
+EMBEDDING_MODEL=bge-m3:latest
+EMBEDDING_DIMENSIONS=1024
+EMBEDDING_TIMEOUT_SECONDS=15
+```
+
+The worker embeds only authorized synthetic passages that pass lexical retrieval. It batches UTF-8 text, checks the returned dimensions, and uses lexical ordering if Ollama is unavailable or its output fails validation. Passage vectors stay in a bounded process-memory cache for up to ten minutes. Source eligibility is checked when using cached vectors, and the model digest and source version identify cache entries.
+
+From the repository root, a Windows developer can opt in to the live checks with a running Ollama instance on the documented localhost endpoint.
+
+```powershell
+$env:RUN_OLLAMA_LIVE_TESTS = "1"
+.\backend\.venv\Scripts\python.exe -B -m pytest -q -s backend/tests/test_ollama_embeddings.py
+```
+
+For a future container or Huawei Cloud deployment, configure the endpoint from the worker's network. Use a privately reachable embedding service and configure the cloud chat endpoint separately.
 
 ## AI 问答的适用范围
 

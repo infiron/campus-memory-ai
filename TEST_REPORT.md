@@ -1,5 +1,27 @@
 # 本地验证记录
 
+## AI-2 live Ollama embedding integration
+
+Verified on Windows using synthetic Chinese text, `bge-m3:latest` and the local `/api/embed` endpoint. The full suite ran with `RUN_OLLAMA_LIVE_TESTS=1`.
+
+| Check | Result |
+|---|---|
+| Backend regression | **243 passed**, with the existing Starlette/AnyIO deprecation warning. |
+| Offline Q&A regression | 30 synthetic cases reproduced 24 automatic matches, zero differences, and six cases for human judgment. |
+| Live adapter and worker | The adapter returned 1,024 dimensions for each item. The worker produced a hybrid report through Ollama and completed a lexical-only report with an unreachable endpoint. |
+| Cache and authorization | Mocked transport checks covered UTF-8 batch bytes, deduplication, LRU and expiry, model and source version changes, invalid vectors, and access after source revocation. |
+| Hardware observation | Immediately after the live run, `ollama ps` reported 689 MB loaded, 100% GPU and a 4,096-token context. |
+| Observed batch latency | A first six-text call took 9,595 ms after the model was unloaded. The six-text call in the warm regression took 412 ms. These are individual observations. |
+
+| Synthetic pair | Cosine similarity |
+|---|---:|
+| Assessment paraphrase / unrelated comparison | 0.6835 / 0.3536 |
+| Grade-weight paraphrase / unrelated comparison | 0.8279 / 0.3054 |
+| Closed-book versus open-book | 0.9161 |
+| 60% versus 40% | 0.9297 |
+
+The high scores for conflicting statements are fixtures for AI-3 verification. The live run exercised Ollama and synthetic evidence retrieval. GLM verification and Huawei Cloud runtime validation remain planned.
+
 ## Competition AI-2 structured claims and authorized evidence
 
 Verified on 2026-12-16 with isolated synthetic SQLite databases and in-process mocks.

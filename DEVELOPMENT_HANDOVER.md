@@ -2,7 +2,7 @@
 
 **Handover date** 2026-12-16, Asia/Shanghai\
 **Branch and working tree** `rey`, with AI-1 and AI-2 changes on the Phase 4.1 baseline `8727709`.\
-**Resume point** AI-2 structured claims and authorized candidate retrieval have passed local acceptance. Pause for approval before AI-3. See [section 6](#6-exact-continuation-point).
+**Resume point** AI-2 structured claims and authorized retrieval with optional local Ollama have passed local acceptance. Pause for approval before AI-3. See [section 6](#6-exact-continuation-point).
 
 [Completed work](#2-implementation-progress) · [Confirmed decisions](#4-confirmed-decisions) · [Phase 4 continuation](#6-exact-continuation-point) · [Verification](#8-actual-verification) · [Local setup](#9-repository-and-environment) · [Requirement matrix](#appendix-a-v12-requirement-level-traceability) · [Acceptance ledger](#appendix-b-acceptance-case-ledger)
 
@@ -119,7 +119,7 @@ These decisions were recorded in the initial audit register and existing impleme
 
 AI-1 runs on a clean synthetic database with an opt-in app setting and a separate worker. The review job stores an execution state independent of the V1.2 experience decision. For pilot setup, see [README](README.md#synthetic-ai-review-pilot). For the local results, see [TEST_REPORT.md](TEST_REPORT.md).
 
-AI-2 uses canonical terms for factual comparison and a separate reviewer group for authorized passages with unverified terms. The worker completes older AI-1 jobs under their original policy version. After approval, resume with **AI-3 evidence-driven semantic verification** and define the tests for conflict, term or offering change, duplicate candidates and evidence sufficiency before implementing judgments. Structured citation-feedback storage remains a prerequisite for AI-7.
+AI-2 uses canonical terms for factual comparison and a separate reviewer group for authorized passages with unverified terms. The worker can use BGE-M3 through Ollama, with a bounded in-memory cache and lexical fallback. GLM-4.7-Flash remains separately configurable as the intended cloud LLM. The worker completes older AI-1 jobs under their original policy version. After approval, resume with **AI-3 evidence-driven semantic verification** and define the tests for conflict, term or offering change, duplicate candidates and evidence sufficiency before implementing judgments. Structured citation-feedback storage remains a prerequisite for AI-7.
 
 ## 7. Roadmap and dependencies
 
@@ -131,7 +131,7 @@ AI-2 uses canonical terms for factual comparison and a separate reviewer group f
 | 3 Course and experience lifecycle | **Implemented and verified locally.** Role and confirmation gates, D-03 identity/direct confirmation and the course/experience lifecycle passed synthetic API and targeted Chrome acceptance. Formal deployment and broad device acceptance remain. |
 | 4 Source management and governance | Phase 4.1 verified locally. Structured citation context and remaining feedback and maintenance policy are tracked for later phases. |
 | Competition AI-1 | Persistent shadow worker and private reports verified locally with synthetic SQLite and a mock provider. |
-| Competition AI-2 | Structured original-text claims and scoped candidate retrieval verified locally. Mocked embeddings exercise optional reranking. See the addendum for later phases and approvals. |
+| Competition AI-2 | Structured original-text claims and scoped candidate retrieval verified locally. Mocked and live BGE-M3 runs cover optional reranking and lexical fallback. See the addendum for later phases and approvals. |
 | 5 Permissions, shared UI and user experience | FR-10/16/18. Resolve guest and dashboard policies, verify activation/reset/roles/session rules, then complete error/loading/empty states, duplicate handling, navigation, keyboard and responsive behavior. |
 | 6 Full functional acceptance | Run applicable AT-01–52 for P0/P1/P2 and every workflow, permission, exception and relevant browser case. Record each outcome. |
 | 7 Non-functional and delivery | NFR-01–11, CR-01–08. Complete local performance, security, maintainability, portability and browser evidence. Obtain approved data/provider and two human reviewers for actual AI quality. Validate real deployment, cloud resources, license, backups/restore, official CodeArts records and HTTPS separately. |
@@ -155,7 +155,7 @@ Optional retained local evidence under `C:\Users\reyna\Documents\Codex\2026-12-0
 - Local `rey` at `89e4ae1` matches the local `origin/rey` tracking ref. The lifecycle follow-up is in the working tree. Check `git status --short --branch` before continuing and preserve all changes. No push, merge or reset was performed.
 - SQLite schema changes are additive through `backend/app/database.py::ensure_schema_compatibility` on startup. This chat’s three migration groups added the occurrence, reviewed source claim/quality and citation explanation fields listed above. Replay adds nullable `answer_records.score_replay`. Phase 2 adds nullable `evidence_links.citation_use` and `scope_note`. Old records retain their values. Test migrations in a disposable copy. Never delete/reset a user database without explicit permission.
 - `backend/requirements.txt` defines dependencies. The README supports Python 3.11+. Use the checkout's existing interpreter where available. Optional Node/Playwright or Python Playwright requires an installed browser. Project runtime configuration comes from environment and local `.env` files; use the examples and never print, copy into the handover, commit or share live secrets.
-- For a local demo, configure a disposable SQLite `DATABASE_URL`, `APP_ENV` for local development and `SEED_DEMO_DATA=true` when needed. Demonstration courses, experiences, M1–M4 and example links are synthetic. AI can run offline. `AI_BASE_URL`, `AI_API_KEY`, `AI_MODEL`, `AI_EMBEDDING_MODEL` and `AI_TIMEOUT_SECONDS` configure an approved provider. Production uses controlled admins, HTTPS, a strong secret, allowed origins and demo seeding disabled. The startup path bootstraps schema, so point it at an authorized database.
+- For a local demo, configure a disposable SQLite `DATABASE_URL`, `APP_ENV` for local development and `SEED_DEMO_DATA=true` when needed. Demonstration courses, experiences, M1–M4 and example links are synthetic. AI can run offline. Use `LLM_*` for chat, `QA_EMBEDDING_*` for the optional Q&A adapter, and `EMBEDDING_*` for the synthetic review worker. Production uses controlled admins, HTTPS, a strong secret, allowed origins and demo seeding disabled. The startup path bootstraps schema, so point it at an authorized database.
 
 PowerShell startup from project root. Set an appropriate disposable local database first for smoke testing. Create the virtual environment only when needed.
 

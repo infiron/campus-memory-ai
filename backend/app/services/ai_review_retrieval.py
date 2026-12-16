@@ -118,17 +118,25 @@ def shortlist(
     return result
 
 
-async def rerank(query: str, candidates: list[ClaimPassage], embedder: Embedder) -> list[ClaimPassage]:
-    """Use the embedding adapter's interface, with an in-process mock in this phase."""
+ClaimEmbedder = Callable[[str, list[ClaimPassage]], Awaitable[dict[int, float]]]
+
+
+def adapt_embedder(embedder: Embedder) -> ClaimEmbedder:
+    async def embed(query: str, candidates: list[ClaimPassage]) -> dict[int, float]:
+        return await embedder(query, [(item.source_id, item.passage) for item in candidates])
+    return embed
+
+
+async def rerank(query: str, candidates: list[ClaimPassage], embedder: ClaimEmbedder) -> tuple[list[ClaimPassage], bool]:
     try:
-        scores = await embedder(query, [(item.source_id, item.passage) for item in candidates])
+        scores = await embedder(query, candidates)
     except Exception:
-        return candidates
+        return candidates, False
     expected = {item.source_id for item in candidates}
     if (not isinstance(scores, dict) or set(scores) != expected
             or any(type(value) not in (float, int) or not isfinite(value) or not 0 <= value <= 1
                    for value in scores.values())):
-        return candidates
+        return candidates, False
     return sorted(candidates, key=lambda item: (
         -(0.75 * item.lexical + 0.25 * scores[item.source_id]), item.source_id, item.start,
-    ))
+    )), True

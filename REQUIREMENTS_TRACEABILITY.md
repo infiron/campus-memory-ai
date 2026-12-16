@@ -127,6 +127,13 @@ Verified on 2026-12-13 with synthetic SQLite data and targeted headless Chrome c
 | FR-07, FR-08, FR-12, FR-20-08/09 | Retrieve bounded groups per claim after authorization and scope checks. Keep historical passages and evidence with unknown terms separate. Store only source references and versioned offsets. | Tests cover earlier/current/unverified/later distinctions, approved advice, cross-school/course isolation, unauthorized and unverified external sources, mocked optional reranking and evidence revocation. |
 | FR-10, FR-13 | Reuse the owner progress and reviewer report boundaries, audit records and policy-versioned worker. | Tested AI-1 compatibility and migration; see the [test report](TEST_REPORT.md) for the Chrome checks. |
 
+## Local Ollama embeddings for AI-2
+
+| V1.2 linkage | Increment | Acceptance |
+|---|---|---|
+| FR-05, FR-07, FR-08, FR-12 | BGE-M3 reranks eligible synthetic passages within each lexical scope group. Source checks guard both cached and fresh vectors. | Live localhost and mocked tests cover Chinese batch embeddings, same-source reuse across claims, source revocation and the lexical fallback. |
+| NFR-10 | Worker embeddings and cloud LLM configuration are independent. | Native Windows pilot uses Ollama with no chat credentials. Deployment can configure a private embedding endpoint. |
+
 ## P0 功能需求
 
 | 需求 | 当前实现 | 验收/限制 |

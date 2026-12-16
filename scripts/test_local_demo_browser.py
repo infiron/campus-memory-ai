@@ -152,8 +152,8 @@ def exercise(browser):
 def main():
     with tempfile.TemporaryDirectory(prefix="campus-demo-") as temp:
         env = os.environ | {"DATABASE_URL": "sqlite:///" + (Path(temp) / "demo.db").as_posix(),
-                            "APP_ENV": "local-demo", "SEED_DEMO_DATA": "true", "AI_BASE_URL": "",
-                            "AI_API_KEY": "", "AI_MODEL": "", "AI_EMBEDDING_MODEL": ""}
+                            "APP_ENV": "local-demo", "SEED_DEMO_DATA": "true", "LLM_PROVIDER": "none",
+                            "QA_EMBEDDING_MODEL": "", "EMBEDDING_PROVIDER": "none"}
         server_code = """
 import sys
 from threading import Thread
