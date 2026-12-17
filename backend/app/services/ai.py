@@ -2,9 +2,9 @@ import json
 import re
 from typing import Any
 from unicodedata import normalize
-from urllib.parse import urlsplit
 import httpx
 from ..config import settings
+from .llm import chat
 
 FIELDS = ("difficulty", "assignments", "assessment", "advice")
 UNKNOWN = "未提及"
@@ -31,29 +31,7 @@ def rule_based_extract(raw_text: str) -> dict[str, str]:
 
 
 async def _chat(messages: list[dict[str, str]], temperature: float = 0.1, *, max_tokens: int | None = None) -> str:
-    if not settings.llm_enabled:
-        raise RuntimeError("未配置外部模型服务，使用规则回退")
-    url = settings.ai_base_url
-    if not url.endswith("/chat/completions"):
-        url = url.rstrip("/") + "/chat/completions"
-    payload = {"model": settings.ai_model, "messages": messages, "temperature": temperature}
-    if urlsplit(url).hostname == "open.bigmodel.cn" and settings.ai_model == "glm-4.7-flash":
-        payload.update(
-            thinking={"type": "disabled"},
-            do_sample=temperature > 0,
-            max_tokens=max_tokens or 1500,
-        )
-    elif max_tokens is not None:
-        payload["max_tokens"] = max_tokens
-    async with httpx.AsyncClient(timeout=settings.ai_timeout_seconds) as client:
-        response = await client.post(
-            url,
-            headers={"Authorization": f"Bearer {settings.ai_api_key}", "Content-Type": "application/json"},
-            json=payload,
-        )
-        response.raise_for_status()
-        data = response.json()
-        return data["choices"][0]["message"]["content"]
+    return (await chat(messages, temperature, max_tokens=max_tokens)).value
 
 
 def _model_json(response: str) -> object:

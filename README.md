@@ -112,7 +112,7 @@ For a future container or Huawei Cloud deployment, configure the endpoint from t
 
 ### Enable GLM evidence verification for synthetic review
 
-Set `AI_REVIEW_VERIFY_GLM=true` for the app and worker along with the synthetic pilot settings above. Configure the worker with your local BigModel API credentials and `LLM_MODEL=glm-4.7-flash`. New synthetic submissions are evaluated against authorized passages. Reviewers see the citations and verdict, including conflicting evidence, unresolved offering scope, insufficient evidence, or verification unavailable. Human reviewers continue to make publication decisions.
+Set `AI_REVIEW_VERIFY_LLM=true` for the app and worker along with the synthetic pilot settings above. Configure the worker with your local BigModel API credentials and `LLM_MODEL=glm-4.7-flash`. New synthetic submissions are evaluated against authorized passages. Reviewers see the citations and verdict, including conflicting evidence, unresolved offering scope, insufficient evidence, or verification unavailable. Human reviewers continue to make publication decisions.
 
 With the BigModel credentials in your local environment or ignored `backend/.env`, this opt-in command exercises one synthetic job with at most one request to GLM. It uses a disposable SQLite database.
 
@@ -122,7 +122,7 @@ With the BigModel credentials in your local environment or ignored `backend/.env
 
 ### AI-4 decision policy
 
-The default `AI_REVIEW_ACTION_MODE=recommend` records a recommendation in the reviewer report. Existing publication and evidence-request actions remain available. Run the synthetic pilot against a disposable seeded database with the app and worker set to `AI_REVIEW_ACTION_MODE=synthetic`, `AI_REVIEW_SHADOW=true`, and `AI_REVIEW_VERIFY_GLM=true` to exercise automatic decisions. The pilot requires a trusted synthetic marker and current publication authorization.
+The default `AI_REVIEW_ACTION_MODE=recommend` records a recommendation in the reviewer report. Existing publication and evidence-request actions remain available. Run the synthetic pilot against a disposable seeded database with the app and worker set to `AI_REVIEW_ACTION_MODE=synthetic`, `AI_REVIEW_SHADOW=true`, and `AI_REVIEW_VERIFY_LLM=true` to exercise automatic decisions with an approved primary model profile. The pilot requires a trusted synthetic marker and current publication authorization.
 
 Automatic publication requires one in-scope factual claim covering the full submission and current support from two reviewed independent origins. Previously published or withdrawn material, cold starts, advice-only records, conflicting accounts, and incomplete reports go to staff. The worker may ask for evidence once per review cycle. A reply requeues the experience, and an unresolved gap goes to staff. A same-scope conflict requires an administrator to record its resolution before publication.
 
@@ -130,7 +130,7 @@ The publication records its supporting source versions and permission proofs. If
 
 ### AI-4.2 multi-claim synthetic pilot
 
-Set `AI_REVIEW_MIXED=true` on the seeded development or test app and worker alongside `AI_REVIEW_SHADOW=true` and `AI_REVIEW_VERIFY_GLM=true`. With the mixed flag off, new jobs use the existing single-claim policy. The default action mode records recommendations. Explicit `AI_REVIEW_ACTION_MODE=synthetic` enables eligible publications and targeted evidence requests for trusted synthetic fixtures with current publication authorization. GLM-4.7-Flash and optional Ollama BGE-M3 retain separate configuration and lexical fallback.
+Set `AI_REVIEW_MIXED=true` on the seeded development or test app and worker alongside `AI_REVIEW_SHADOW=true` and `AI_REVIEW_VERIFY_LLM=true`. With the mixed flag off, new jobs use the existing single-claim policy. The default action mode records recommendations. Explicit `AI_REVIEW_ACTION_MODE=synthetic` also requires an approved primary model profile before executing publications or evidence requests for trusted synthetic fixtures with current publication authorization. GLM-4.7-Flash and optional Ollama BGE-M3 retain separate configuration and lexical fallback.
 
 The mixed worker preserves the full original. Each factual claim needs two verified independent origins for its scope. Explicit personal experiences and actionable advice can qualify after content checks. A contradiction, credible duplicate, material shared-origin concern or incomplete check holds the whole submission for reviewers. The contributor sees original excerpts, specific evidence requests and links to currently public sources. Reviewers can inspect authorized passages.
 
@@ -141,6 +141,22 @@ The opt-in GLM check uses one disposable synthetic case and permits up to three 
 ```powershell
 .\backend\.venv\Scripts\python.exe -B scripts/run_ai42_glm_smoke.py
 ```
+
+### LLM routing for the synthetic pilot
+
+BigModel GLM-4.7-Flash is the default primary model when BigModel chat is configured. The previous `LLM_*` and `AI_*` endpoint, key, model and timeout variables remain usable. Set `LLM_PRIMARY_*` overrides and independent `LLM_SECONDARY_*` values to configure two profiles. The secondary is unset by default. `AI_REVIEW_VERIFY_GLM` remains an alias for `AI_REVIEW_VERIFY_LLM`. Start the app before the worker to initialize the two shared admission tables.
+
+| Settings | Behavior |
+|---|---|
+| `LLM_PRIMARY_{ID,ADAPTER,BASE_URL,API_KEY,MODEL,REVISION,TIMEOUT_SECONDS,QUOTA_GROUP,PRICES}` and the matching `LLM_SECONDARY_*` values | Configure independent provider details. Use `bigmodel`, `openai` or `ollama`. Alibaba Cloud Qwen uses the `openai` adapter with an authorized region endpoint and matching key. Local Ollama chat uses a loopback OpenAI-compatible endpoint. BGE-M3 keeps its own `EMBEDDING_*` settings. |
+| `LLM_MAX_CONCURRENCY`, `LLM_REQUESTS_PER_MINUTE`, `LLM_BREAKER_SECONDS` | Default to 2 in-flight requests, 30 requests per minute per quota group, and 90 seconds model cooldown. Use the same quota group for profiles sharing an account quota. App and worker share the database counters. |
+| `LLM_STAGE_SECONDS`, `LLM_REVIEW_MAX_REQUESTS`, `LLM_REVIEW_FALLBACK` | Default to 20 seconds, 12 reserved attempts per review across restarts, and fallback enabled for eligible synthetic review stages when a secondary is configured. Draft extraction and Q&A retain primary-only routing and their existing local fallbacks. |
+| `LLM_DAILY_COST_MICRO_CNY`, `LLM_REVIEW_COST_MICRO_CNY`, `LLM_*_PRICES` | Zero disables a ceiling. The daily ceiling uses UTC. Prices are a comma-separated pair of input and output micro-CNY per million tokens. A paid secondary requires explicit prices and both ceilings. When using ceilings, configure prices for each profile you want eligible, with `0,0` for a confirmed zero-cost endpoint. Usage is reserved using a conservative estimate and reconciled against provider-reported tokens. Missing usage retains the reservation. |
+| `LLM_REVIEW_APPROVED_PRIMARY` | Leave blank until the exact primary version passes evaluation and receives approval. The value is the primary identity shown in the reviewer stage provenance for that configuration. An explicitly configured revision and matching reported model are required. A secondary result, a mixed run or a legacy checkpoint without provenance stays advisory in this rollout. |
+
+An overload or transient failure can move an eligible stage to the secondary within the original stage deadline. Database queue retries back off and respect provider retry guidance. A secondary cannot bypass an invalid schema, incomplete coverage, contradiction, or risk hold. The worker rechecks authorization before each attempt and on checkpoint and report writes. If required verification remains unavailable, the submission stays pending for staff.
+
+The same capped smoke fixture can evaluate each configured profile independently using `--profile primary` or `--profile secondary`. Each run allows at most three requests and uses a disposable synthetic database in recommendation mode. A successful smoke checks integration. Publication approval also requires a separate pinned-model review of exact spans, citations, semantic verdicts, risk cases and unsafe approval rate.
 
 ## AI 问答的适用范围
 

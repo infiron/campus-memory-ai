@@ -23,6 +23,26 @@ The smoke command below makes at most three requests for one disposable syntheti
 .\backend\.venv\Scripts\python.exe -B scripts/run_ai42_glm_smoke.py
 ```
 
+## AI-4.2 provider routing follow-up
+
+Verified in a disposable SQLite database on 2026-12-18.
+
+| Check | Result |
+|---|---|
+| Backend regression | 300 passed, including eight provider-routing cases. Three opt-in Ollama checks skipped. The existing Starlette/AnyIO deprecation warning remains. |
+| Offline Q&A | 30 synthetic cases. 24 automatic matches, zero differences, and six reserved for human judgment. |
+| Shared routing and publication | Mocked BigModel overload and Qwen failover, checkpoint resume, reviewer-only provenance, malformed output, shared concurrency and rate limits, half-open probes, retry guidance, request and cost limits, revocation before failover, and approved single-profile execution. |
+| Live extraction diagnosis | A synthetic GLM response contained overlapping advice and premise spans and labeled the exam fact as `other`. The extractor now sends clear causal premises as separate original-text segments, provides a category hint for recognized facts, and retains the sentence context for the validation and scope checks. Regression rejects the observed overlapping response. |
+| Capped primary live smoke | Incomplete. After the extraction correction, the cooldown run validated exact extraction coverage and saved the factual citation batch. The third and final permitted request, the risk and quality stage, returned HTTP 429 with BigModel code `1305`. The recommendation-mode run performed no publication. AI-4.2 live acceptance remains open. |
+| Capped secondary live smoke | Pending. No configured Qwen secondary was available. Mocked routing and schema checks completed. |
+
+Each CLI smoke run selects one profile independently and allows at most three attempts for one synthetic case in recommendation mode. A single passing fixture establishes integration. A separate pinned-model quality evaluation and explicit approval are required for publication.
+
+```powershell
+.\backend\.venv\Scripts\python.exe -B scripts/run_ai42_glm_smoke.py --profile primary
+.\backend\.venv\Scripts\python.exe -B scripts/run_ai42_glm_smoke.py --profile secondary
+```
+
 ## AI-4 synthetic decision policy
 
 Verified on 2026-12-16 with isolated, seeded SQLite databases and mocked claim judgments.

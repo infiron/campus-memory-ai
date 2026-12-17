@@ -6,6 +6,7 @@ from dataclasses import dataclass, replace
 from datetime import timedelta
 from hashlib import sha256
 import json
+from random import random
 import re
 import unicodedata
 from uuid import uuid4
@@ -17,8 +18,9 @@ from sqlalchemy.orm import Session, joinedload
 from ..config import settings
 from ..course_management import lock_catalog
 from ..database import SessionLocal
-from ..models import AIReviewCheckpoint, AIReviewJob, AIReviewReport, Experience, OperationLog, SourceRecord, utcnow
+from ..models import AIReviewCheckpoint, AIReviewJob, AIReviewReport, Experience, LLMAttempt, OperationLog, SourceRecord, utcnow
 from .ai import FIELDS, UNKNOWN
+from . import llm
 from .ai_review_claims import EXTRACTOR_VERSION, mock_claim_provider, validate_claims
 from .ai_review_retrieval import (
     ClaimEmbedder, ClaimGroups, ClaimPassage, Embedder, RESULTS_PER_GROUP, adapt_embedder, rerank, shortlist,
@@ -30,7 +32,7 @@ from .ai_review_mixed import (
 )
 from .ai_review_decision import apply_decision, decide, reconcile_publications
 from .ai_review_verification import (
-    GLM_MODEL, VERIFICATION_TIMEOUT, VERIFIER_VERSION, VerificationProvider, assess, build_input, glm_verifier,
+    VERIFICATION_TIMEOUT, VERIFIER_VERSION, VerificationProvider, assess, build_input,
     validate_output,
 )
 from .claim_review import comparison_text, known_term, source_scope
@@ -327,7 +329,7 @@ def _validate(output: object, request: ReviewInput) -> list[dict]:
 
 def _finish(
     lease: Lease, outcome: str, request: ReviewInput | None, findings: list[dict],
-    claim_payload: dict | None = None,
+    claim_payload: dict | None = None, *, require_llm_approval: bool = False,
 ) -> None:
     with SessionLocal.begin() as db:
         lock_catalog(db)
@@ -355,12 +357,12 @@ def _finish(
             return
         if outcome == "verification_retry":
             failure = claim_payload["verification"]["reason"]
-            if job.attempts < MAX_ATTEMPTS:
-                delay = max(2 ** job.attempts, claim_payload["verification"].pop("retry_delay", 0))
+            delay = max(2 ** job.attempts + (random() if require_llm_approval else 0),
+                        claim_payload["verification"].pop("retry_delay", 0))
+            if job.attempts < MAX_ATTEMPTS and utcnow() + timedelta(seconds=delay) <= job.created_at + timedelta(hours=1):
                 job.available_at = utcnow() + timedelta(seconds=delay)
                 _transition(db, job, "queued", failure)
                 return
-            claim_payload["verification"].pop("retry_delay", None)
             outcome = "verification_unavailable"
         elif outcome == "verification_finished":
             verification = claim_payload["verification"]
@@ -379,6 +381,14 @@ def _finish(
             "no_eligible_evidence": ("insufficient", "undetermined", "continue_manual_review"),
             "no_claims": ("insufficient", "undetermined", "continue_manual_review"),
         }[outcome]
+        if require_llm_approval and claim_payload is not None:
+            claim_payload["provider_attempts"] = [
+                {"stage": attempt.stage, "provider": attempt.provider, "model": attempt.model,
+                 "identity": attempt.model_identity, "outcome": attempt.outcome or "unconfirmed",
+                 "http_status": attempt.http_status, "retry_after_seconds": attempt.retry_after_seconds,
+                 "cost_micro_cny": attempt.cost_micro_cny}
+                for attempt in db.scalars(select(LLMAttempt).where(LLMAttempt.job_id == job.id).order_by(LLMAttempt.id))
+            ]
         model_version = claim_payload.get('extractor_version', EXTRACTOR_VERSION) if claim_payload else None
         if job.policy_version == LEGACY_POLICY_VERSION and snapshot:
             model_version = MODEL_VERSION
@@ -389,11 +399,33 @@ def _finish(
         if job.policy_version in {VERIFICATION_POLICY_VERSION, MIXED_POLICY}:
             db.flush()
             decision = decide(db, exp, claim_payload, current)
-            apply_decision(db, exp, report, decision, settings.ai_review_action_mode)
+            mode = settings.ai_review_action_mode
+            if (require_llm_approval and mode == "synthetic" and decision.action != "hold"
+                    and not _publication_profile_approved(job.policy_version, claim_payload)):
+                mode = "recommend"
+                if claim_payload is not None:
+                    claim_payload["execution_block"] = "provider_not_approved"
+            apply_decision(db, exp, report, decision, mode)
         checkpoint = db.get(AIReviewCheckpoint, job.id) if job.policy_version == MIXED_POLICY else None
         if checkpoint:
             db.delete(checkpoint)
         _transition(db, job, "completed", outcome)
+
+
+def _publication_profile_approved(policy: str, payload: dict) -> bool:
+    primary, _ = llm.profiles()
+    if not primary or not primary.revision or llm.settings.llm_review_approved_primary != primary.identity:
+        return False
+    stages = payload.get("provider_stages", {})
+    required = {"verification"}
+    if policy == MIXED_POLICY:
+        required = {"extraction", "quality"} | {
+            f"batch_{index}" for index in range(1, payload["verification"]["batches"] + 1)
+        }
+    return set(stages) == required and all(
+        value["identity"] == primary.identity and value["reported_model"] in {primary.model, primary.revision}
+        for value in stages.values()
+    )
 
 
 async def _run_provider(provider: Provider, request: ReviewInput) -> tuple[str, list[dict]]:
@@ -461,14 +493,19 @@ async def _run_structured(
 ) -> tuple[str, ReviewInput, dict | None]:
     mixed = lease.policy_version == MIXED_POLICY
     if mixed:
-        items = [{"id": row["id"], "text": row["text"]} for row in segments(request.text)]
+        items = [{key: value for key, value in row.items() if key not in {"span", "context_span"}}
+                 for row in segments(request.text)]
         if mixed_extractor is None or len(request.text) > MAX_TEXT or len(items) > MAX_CLAIMS:
             reason = "verification_disabled" if mixed_extractor is None else "extraction_budget"
             return "verification_unavailable", request, _unavailable_mixed({"reason": reason}, truncated=True)
-        prepared, failure = await _mixed_call(mixed_extractor, {"segments": items},
-                                              lambda value: _claim_candidates(lease, request, value))
+        prepared, failure, provenance = await _review_call(
+            lease, request, "extraction", mixed_extractor, {"segments": items},
+            lambda value: _claim_candidates(lease, request, value),
+        )
         if failure:
-            return "verification_retry", request, _unavailable_mixed(failure)
+            return _failure_outcome(failure), request, _unavailable_mixed(failure)
+        if prepared is not None and provenance:
+            prepared[0]["provider_stages"] = {"extraction": provenance}
     else:
         try:
             output = await asyncio.wait_for(provider(request.text), timeout=PROVIDER_TIMEOUT_SECONDS)
@@ -562,30 +599,16 @@ async def _verify(
     if verifier is None:
         verification.update(state="unavailable", reason="verification_disabled")
         return "verification_unavailable"
-    verification["model"] = GLM_MODEL if verifier is glm_verifier else "mock"
-    try:
-        result = await asyncio.wait_for(verifier(bundle.request), timeout=VERIFICATION_TIMEOUT)
-    except TimeoutError:
-        verification.update(state="unavailable", reason="verification_timeout")
-        return "verification_retry"
-    except HTTPStatusError as exc:
-        limited = exc.response.status_code == 429
-        delay = exc.response.headers.get("Retry-After", "")
-        if limited and delay.isdecimal() and len(delay) <= 3:
-            verification["retry_delay"] = min(int(delay), 60)
-        verification.update(state="unavailable", reason="verification_rate_limited" if limited else "verification_error")
-        return "verification_retry"
-    except ValueError:
-        verification.update(state="unavailable", reason="verification_invalid_output")
-        return "verification_retry"
-    except Exception:
-        verification.update(state="unavailable", reason="verification_error")
-        return "verification_retry"
-    try:
-        judgments = validate_output(result, bundle)
-    except ValueError:
-        verification.update(state="unavailable", reason="verification_invalid_output")
-        return "verification_retry"
+    judgments, failure, provenance = await _review_call(
+        lease, request, "verification", verifier, bundle.request, lambda output: validate_output(output, bundle),
+    )
+    if failure:
+        outcome = _failure_outcome(failure)
+        verification.update(state="unavailable", **failure)
+        return outcome
+    verification["model"] = provenance["model"] if provenance else "mock"
+    if provenance:
+        payload["provider_stages"] = {"verification": provenance}
     verification.update(state="completed", judgments=judgments, omitted=list(bundle.omitted))
     return "verification_finished"
 
@@ -636,7 +659,7 @@ def _load_checkpoint(lease: Lease, request: ReviewInput):
         return "ready", (replace(request, candidates=candidates), plan["payload"])
 
 
-def _checkpoint(lease: Lease, request: ReviewInput, payload: dict, *, result=None):
+def _checkpoint(lease: Lease, request: ReviewInput, payload: dict, *, result=None, provenance=None):
     """Fence progress with the same lease, submission and permission checks used for publication."""
     with SessionLocal.begin() as db:
         lock_catalog(db)
@@ -658,15 +681,30 @@ def _checkpoint(lease: Lease, request: ReviewInput, payload: dict, *, result=Non
         if result is not None:
             key, value = result
             checkpoint.completed = {**checkpoint.completed, key: value}
+            if provenance:
+                checkpoint.completed = {**checkpoint.completed, f"llm_{key}": provenance}
             # A later batch gets its own retry allowance. A crash without progress consumes an attempt.
             job.attempts = 1
         return "ready", sources, checkpoint.completed
 
 
-async def _mixed_call(provider, value, validator):
+def _failure_outcome(failure: dict) -> str:
+    if failure["reason"] in {"submission_changed", "evidence_changed"}:
+        return failure["reason"]
+    return "verification_retry" if failure.pop("retry", True) else "verification_unavailable"
+
+
+async def _review_call(lease, request, stage, provider, value, validator):
+    token = llm.review_dispatch.set(llm.ReviewDispatch(lease.job_id, stage, lambda: _dispatch_state(lease, request)))
     try:
         output = await asyncio.wait_for(provider(value), timeout=VERIFICATION_TIMEOUT)
-        return validator(output), {}
+        if isinstance(output, llm.Structured):
+            return validator(output.value), {}, output.provenance
+        return validator(output), {}, None
+    except llm.Unavailable as exc:
+        failure = {"reason": exc.reason, "retry": exc.retry}
+        if exc.delay:
+            failure["retry_delay"] = exc.delay
     except TimeoutError:
         failure = {"reason": "verification_timeout"}
     except HTTPStatusError as error:
@@ -679,7 +717,9 @@ async def _mixed_call(provider, value, validator):
         failure = {"reason": "verification_invalid_output"}
     except Exception:
         failure = {"reason": "verification_error"}
-    return None, failure
+    finally:
+        llm.review_dispatch.reset(token)
+    return None, failure, None
 
 
 def _quality_request(payload: dict, request: ReviewInput):
@@ -716,6 +756,8 @@ async def _verify_mixed(
     status, sources, done = _checkpoint(lease, request, payload)
     if status != "ready":
         return status
+    stages = payload.setdefault("provider_stages", {})
+    stages.update({key.removeprefix("llm_"): value for key, value in done.items() if key.startswith("llm_")})
     batches = factual_batches(payload["claims"], request.text, request.candidates, sources)
     if batches is None:
         payload["verification"] = {**verification, "reason": "verification_budget"}
@@ -730,38 +772,47 @@ async def _verify_mixed(
         status = _dispatch_state(lease, request)
         if status != "ready":
             return status
-        result, failure = await _mixed_call(verifier, bundle.request, lambda output: validate_output(output, bundle))
+        result, failure, provenance = await _review_call(
+            lease, request, key, verifier, bundle.request, lambda output: validate_output(output, bundle),
+        )
         if failure:
+            outcome = _failure_outcome(failure)
             payload["verification"] = {**verification, **failure}
-            return "verification_retry"
-        status, _, done = _checkpoint(lease, request, payload, result=(key, result))
+            return outcome
+        status, _, done = _checkpoint(lease, request, payload, result=(key, result), provenance=provenance)
         if status != "ready":
             return status
+        if provenance:
+            stages[key] = provenance
     quality_key = "quality"
     if quality_key not in done:
         status = _dispatch_state(lease, request)
         if status != "ready":
             return status
         value, candidates = _quality_request(payload, request)
-        result, failure = await _mixed_call(
-            quality, value, lambda output: validate_quality(output, payload["claims"], candidates),
+        result, failure, provenance = await _review_call(
+            lease, request, quality_key, quality, value, lambda output: validate_quality(output, payload["claims"], candidates),
         )
         if failure:
+            outcome = _failure_outcome(failure)
             payload["verification"] = {**verification, **failure}
-            return "verification_retry"
+            return outcome
         submission = _comparison_chars(request.text)
         if len(submission) >= 24:
             result["reposts"].extend([item.source_id] for item in request.candidates
                                     if item.scope == "duplicate_check"
                                     and submission in _comparison_chars(item.passage))
-        status, _, done = _checkpoint(lease, request, payload, result=(quality_key, result))
+        status, _, done = _checkpoint(lease, request, payload, result=(quality_key, result), provenance=provenance)
         if status != "ready":
             return status
     judgments = {int(key): rows for index in range(1, len(batches) + 1)
                  for key, rows in done[f"batch_{index}"].items()}
     payload["quality"] = done[quality_key]
+    if "llm_quality" in done:
+        stages["quality"] = done["llm_quality"]
+    models = {entry["model"] for entry in stages.values()}
     payload["verification"] = {"version": MIXED_VERSION, "state": "completed", "batches": len(batches),
-                               "model": GLM_MODEL if verifier is glm_verifier else "mock",
+                               "model": next(iter(models)) if len(models) == 1 else ("mixed" if models else "mock"),
                                "judgments": judgments, "omitted": []}
     return "verification_finished"
 
@@ -770,7 +821,7 @@ async def process_one(
     provider: Provider = mock_provider, *, claim_provider: ClaimProvider = mock_claim_provider,
     embedder: Embedder | None = None, embedding_provider: OllamaEmbeddings | None = None,
     verifier: VerificationProvider | None = None, mixed_extractor: MixedProvider | None = None,
-    mixed_quality: MixedProvider | None = None,
+    mixed_quality: MixedProvider | None = None, require_llm_approval: bool = False,
 ) -> bool:
     if not pilot_enabled():
         return False
@@ -810,7 +861,7 @@ async def process_one(
             outcome = await _verify_mixed(lease, request, claim_payload, verifier, mixed_quality)
         elif outcome == "privacy":
             claim_payload = _unavailable_mixed({"reason": "privacy"})
-    _finish(lease, outcome, request, findings, claim_payload)
+    _finish(lease, outcome, request, findings, claim_payload, require_llm_approval=require_llm_approval)
     return True
 
 

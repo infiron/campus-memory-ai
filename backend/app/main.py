@@ -31,6 +31,7 @@ from .security import (
 from .seed import seed_database
 from .services.account_setup import DEMO_USERNAMES, clear_setup_token, issue_setup_token, valid_password_link
 from .services.ai import extract_experience, answer_from_evidence, citation_excerpt, rule_based_extract
+from .services import llm
 from .services.ai_review import enqueue_confirmed, read_review
 from .services.ai_review_decision import (
     close_publication, latest_decision_report, reconcile_publications, suspend_invalid_publications,
@@ -450,9 +451,11 @@ def create_app() -> FastAPI:
             placeholder_key = any(part in settings.secret_key.lower() for part in ("replace-this", "change-before-deploy", "local-demo", "local-compose"))
             if len(settings.secret_key) < 32 or settings.secret_key in known_weak or placeholder_key:
                 raise RuntimeError("生产环境必须设置至少32字符的随机 SECRET_KEY。")
+        llm.profiles()
         Base.metadata.create_all(bind=engine)
         ensure_schema_compatibility()
         with SessionLocal() as db:
+            llm.initialize_admission(db)
             initialize_catalog_lock(db)
             if settings.seed_demo_data:
                 lock_catalog(db)

@@ -66,6 +66,10 @@ The synthetic worker accepts up to 2,400 characters and 24 claims. It checkpoint
 
 Automatic execution remains opt-in for trusted synthetic fixtures. The capped GLM check did not complete. Broader extraction, risk and similarity quality requires independent annotation before real-data rollout.
 
+## Provider resilience for AI-4.2
+
+GLM-4.7-Flash remains the primary. A separately configured backup can supply a missing review stage for a trusted synthetic recommendation. Syntax and evidence validity, coverage, authorization, and deterministic publication criteria apply across profiles. Reports identify the model used at each stage. Automation still requires explicit approval of the exact primary revision and a complete review from that profile. Record each candidate's capped live run and quality evaluation independently. AI-4.2 live acceptance requires a complete live verification.
+
 ## Proposed changes for later phases
 
 | Phase | Proposal and affected V1.2 requirements |

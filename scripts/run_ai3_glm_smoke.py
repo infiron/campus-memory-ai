@@ -11,7 +11,8 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def run(database_path: Path) -> None:
     os.environ.update(APP_ENV="test", SEED_DEMO_DATA="true", AI_REVIEW_SHADOW="true",
-                      AI_REVIEW_VERIFY_GLM="true", EMBEDDING_PROVIDER="none",
+                      AI_REVIEW_VERIFY_GLM="true", AI_REVIEW_VERIFY_LLM="true", EMBEDDING_PROVIDER="none",
+                      LLM_REVIEW_FALLBACK="false", LLM_REVIEW_MAX_REQUESTS="1",
                       DATABASE_URL=f"sqlite:///{database_path.as_posix()}")
     sys.path.insert(0, str(ROOT / "backend"))
 
@@ -21,9 +22,10 @@ def run(database_path: Path) -> None:
     from app.database import SessionLocal, engine
     from app.main import app
     from app.models import Course, Experience, SourceRecord, User
-    from app.services.ai_review_verification import glm_configured
+    from app.services.llm import GLM_MODEL, profiles
 
-    if not glm_configured():
+    primary, _ = profiles()
+    if not primary or primary.adapter != "bigmodel" or primary.model != GLM_MODEL:
         raise SystemExit("Set the BigModel endpoint, glm-4.7-flash, and a valid local API key.")
     try:
         with TestClient(app) as client:

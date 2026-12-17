@@ -1,5 +1,6 @@
-"""Run a capped real GLM check for one synthetic AI-4.2 job in a disposable database."""
+"""Run a capped LLM acceptance check for one synthetic AI-4.2 job in a disposable database."""
 
+import argparse
 import asyncio
 import os
 from pathlib import Path
@@ -9,54 +10,31 @@ from tempfile import TemporaryDirectory
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def run(database_path: Path) -> None:
+def run(database_path: Path, profile_slot: str) -> None:
     os.environ.update(APP_ENV="test", SEED_DEMO_DATA="true", AI_REVIEW_SHADOW="true",
-                      AI_REVIEW_VERIFY_GLM="true", AI_REVIEW_MIXED="true",
-                      AI_REVIEW_ACTION_MODE="recommend", EMBEDDING_PROVIDER="none",
+                      AI_REVIEW_VERIFY_GLM="true", AI_REVIEW_VERIFY_LLM="true", AI_REVIEW_MIXED="true",
+                      AI_REVIEW_ACTION_MODE="recommend", EMBEDDING_PROVIDER="none", LLM_REVIEW_FALLBACK="false",
+                      LLM_REVIEW_MAX_REQUESTS="3",
                       DATABASE_URL=f"sqlite:///{database_path.as_posix()}")
     sys.path.insert(0, str(ROOT / "backend"))
 
-    from httpx import HTTPStatusError
     from fastapi.testclient import TestClient
     from sqlalchemy import select
     from app.ai_review_worker import run_worker
     from app.database import SessionLocal, engine
     from app.main import app
-    from app.models import Course, Experience, SourceRecord, User
-    from app.services import ai_review_mixed, ai_review_verification
-    from app.services.ai_review_verification import glm_configured
+    from app.models import AIReviewCheckpoint, Course, Experience, LLMAttempt, SourceRecord, User
+    from app.services import llm
 
-    if not glm_configured():
-        raise SystemExit("Set the BigModel endpoint, glm-4.7-flash, and a valid local API key.")
-    requests = 0
-    chat = ai_review_mixed._chat
-
-    async def capped_chat(*args, **kwargs):
-        nonlocal requests
-        if requests >= 3:
-            raise ValueError("Synthetic GLM smoke request budget exhausted")
-        requests += 1
-        try:
-            return await chat(*args, **kwargs)
-        except HTTPStatusError as error:
-            response = error.response
-            try:
-                body = response.json()
-            except ValueError:
-                body = None
-            details = body.get("error") if isinstance(body, dict) else None
-            code = str(details.get("code", "")) if isinstance(details, dict) else ""
-            retry_after = response.headers.get("Retry-After", "")
-            diagnostics = [f"HTTP {response.status_code}", f"request {requests}"]
-            if code.isascii() and code.isdecimal() and len(code) <= 8:
-                diagnostics.append(f"provider code {code}")
-            if retry_after.isascii() and retry_after.isdecimal() and len(retry_after) <= 8:
-                diagnostics.append(f"Retry-After {retry_after} seconds")
-            print("GLM " + ", ".join(diagnostics) + ".", flush=True)
-            raise
-
-    ai_review_mixed._chat = capped_chat
-    ai_review_verification._chat = capped_chat
+    primary, secondary = llm.profiles()
+    selected = primary if profile_slot == "primary" else secondary
+    if selected is None:
+        raise SystemExit(f"Configure the {profile_slot} LLM profile to run its synthetic check.")
+    if profile_slot == "primary" and (selected.adapter != "bigmodel" or selected.model != llm.GLM_MODEL):
+        raise SystemExit("The primary acceptance check requires BigModel GLM-4.7-Flash.")
+    # Evaluate one exact profile independently. The database counts all resumed and failed dispatches.
+    original_profiles = llm.profiles
+    llm.profiles = lambda: (selected, None)
     try:
         with TestClient(app) as client:
             def login(role):
@@ -87,10 +65,22 @@ def run(database_path: Path) -> None:
             result = client.get(path + "/ai-review", headers=reviewer)
             result.raise_for_status()
             payload = result.json()
+            with SessionLocal() as db:
+                attempts = db.scalars(select(LLMAttempt).order_by(LLMAttempt.id)).all()
+                requests = len(attempts)
+                checkpoint = db.scalar(select(AIReviewCheckpoint))
+                if checkpoint:
+                    checkpoints = sorted(key for key in checkpoint.completed if not key.startswith("llm_"))
+                    print(f"Extraction coverage saved. Validated stages saved: {checkpoints!r}.", flush=True)
+                for attempt in attempts:
+                    status = f" / HTTP {attempt.http_status}" if attempt.http_status else ""
+                    retry = f" / Retry-After {attempt.retry_after_seconds}s" if attempt.retry_after_seconds else ""
+                    print(f"{attempt.provider} / {attempt.model} / {attempt.stage} / {attempt.outcome}{status}{retry}",
+                          flush=True)
             if payload["state"] != "completed" or payload["reason"] != "verification_finished":
                 review = payload.get("report", {}).get("claim_review", {})
                 spans = [(row["kind"], row["quote"]) for row in review.get("claims", [])]
-                raise SystemExit(f"GLM smoke did not finish after {requests} calls: {payload['state']} / "
+                raise SystemExit(f"LLM smoke did not finish after {requests} calls: {payload['state']} / "
                                  f"{payload.get('reason')} / {review.get('verification', {}).get('reason')}. "
                                  f"Synthetic spans: {spans!r}. Unresolved: {review.get('unresolved_quotes', [])!r}")
             claim_review = payload["report"]["claim_review"]
@@ -106,16 +96,25 @@ def run(database_path: Path) -> None:
             expected = {"assessment_method": "contradicted", "grade_weight": "single_source_support"}
             if verdicts != expected:
                 raise SystemExit(f"GLM smoke returned unexpected verdicts: {verdicts}")
-            if claim_review["verification"]["model"] != "glm-4.7-flash":
-                raise SystemExit("The report did not record the approved GLM model.")
+            stages = claim_review["provider_stages"]
+            if set(stages) != {"extraction", "batch_1", "quality"} or any(
+                item["identity"] != selected.identity or not item["reported_model"] for item in stages.values()
+            ):
+                raise SystemExit("The report did not record the evaluated provider and model for every stage.")
+            if claim_review["decision"]["executed"]:
+                raise SystemExit("Synthetic acceptance must use recommendation mode.")
             if requests != 3 or claim_review["verification"]["batches"] != 1:
-                raise SystemExit(f"Expected three GLM calls across extraction, one evidence batch, and quality. Got {requests}.")
-            print("PASS: 3 synthetic GLM calls, 4 covered claims, exact citations, advice and personal experience pass, "
+                raise SystemExit(f"Expected three LLM calls across extraction, one evidence batch, and quality. Got {requests}.")
+            print(f"PASS: {selected.provider}/{selected.model}, 3 calls, 4 covered claims, exact citations, advice and experience pass, "
                   "exam contradiction holds, grade weight has one supporting source")
     finally:
+        llm.profiles = original_profiles
         engine.dispose()
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--profile", choices=("primary", "secondary"), default="primary")
+    args = parser.parse_args()
     with TemporaryDirectory(prefix="campus-ai42-glm-") as folder:
-        run(Path(folder) / "smoke.db")
+        run(Path(folder) / "smoke.db", args.profile)

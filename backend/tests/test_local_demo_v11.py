@@ -8,7 +8,7 @@ import pytest
 
 from conftest import SYNTHETIC_PROOF
 
-from app.services import ai, retrieval
+from app.services import ai, llm, retrieval
 
 
 def test_embedding_receives_only_eligible_excerpt(monkeypatch):
@@ -212,11 +212,11 @@ def test_credibility_groups_by_term_and_retains_complete_ties(client, tokens):
 
 
 
-def test_bigmodel_standard_api_request_without_live_credentials(monkeypatch):
-    monkeypatch.setattr(ai, "settings", replace(
-        ai.settings, ai_base_url="https://open.bigmodel.cn/api/paas/v4",
-        ai_api_key="synthetic-test-token", ai_model="glm-4.7-flash",
-    ))
+def test_bigmodel_standard_api_request_without_live_credentials(client, monkeypatch):
+    configured = replace(ai.settings, ai_base_url="https://open.bigmodel.cn/api/paas/v4",
+                         ai_api_key="synthetic-test-token", ai_model="glm-4.7-flash")
+    monkeypatch.setattr(ai, "settings", configured)
+    monkeypatch.setattr(llm, "settings", configured)
     client_factory = httpx.AsyncClient
 
     def mock_bigmodel(request):
@@ -229,7 +229,7 @@ def test_bigmodel_standard_api_request_without_live_credentials(monkeypatch):
         assert "response_format" not in payload
         return httpx.Response(200, json={"choices": [{"message": {"content": '{"source_codes":["DEMO"]}'}}]})
 
-    monkeypatch.setattr(ai.httpx, "AsyncClient", lambda **kwargs: client_factory(
+    monkeypatch.setattr(llm.httpx, "AsyncClient", lambda **kwargs: client_factory(
         **kwargs, transport=httpx.MockTransport(mock_bigmodel)
     ))
     answer, mode, ids = asyncio.run(ai.answer_from_evidence("怎么准备证明题？", [

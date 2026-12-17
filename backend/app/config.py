@@ -28,9 +28,32 @@ class Settings:
     secret_key: str = os.getenv("SECRET_KEY", "local-demo-secret-change-before-deploy")
     token_ttl_hours: int = int(os.getenv("TOKEN_TTL_HOURS", "12"))
     llm_provider: str = os.getenv("LLM_PROVIDER", "openai_compatible").strip().lower()
-    ai_base_url: str = os.getenv("LLM_BASE_URL", os.getenv("AI_BASE_URL", "")).rstrip("/")
-    ai_api_key: str = os.getenv("LLM_API_KEY", os.getenv("AI_API_KEY", ""))
-    ai_model: str = os.getenv("LLM_MODEL", os.getenv("AI_MODEL", ""))
+    llm_primary_id: str = os.getenv("LLM_PRIMARY_ID", "")
+    llm_primary_adapter: str = os.getenv("LLM_PRIMARY_ADAPTER", "")
+    llm_primary_revision: str = os.getenv("LLM_PRIMARY_REVISION", "")
+    llm_primary_group: str = os.getenv("LLM_PRIMARY_QUOTA_GROUP", "")
+    llm_primary_prices: str = os.getenv("LLM_PRIMARY_PRICES", "")
+    llm_secondary_id: str = os.getenv("LLM_SECONDARY_ID", "secondary")
+    llm_secondary_adapter: str = os.getenv("LLM_SECONDARY_ADAPTER", "openai")
+    llm_secondary_base_url: str = os.getenv("LLM_SECONDARY_BASE_URL", "")
+    llm_secondary_api_key: str = os.getenv("LLM_SECONDARY_API_KEY", "")
+    llm_secondary_model: str = os.getenv("LLM_SECONDARY_MODEL", "")
+    llm_secondary_revision: str = os.getenv("LLM_SECONDARY_REVISION", "")
+    llm_secondary_timeout_seconds: float = float(os.getenv("LLM_SECONDARY_TIMEOUT_SECONDS", "10"))
+    llm_secondary_group: str = os.getenv("LLM_SECONDARY_QUOTA_GROUP", "")
+    llm_secondary_prices: str = os.getenv("LLM_SECONDARY_PRICES", "")
+    llm_max_concurrency: int = int(os.getenv("LLM_MAX_CONCURRENCY", "2"))
+    llm_requests_per_minute: int = int(os.getenv("LLM_REQUESTS_PER_MINUTE", "30"))
+    llm_breaker_seconds: int = int(os.getenv("LLM_BREAKER_SECONDS", "90"))
+    llm_stage_seconds: float = float(os.getenv("LLM_STAGE_SECONDS", "20"))
+    llm_review_requests: int = int(os.getenv("LLM_REVIEW_MAX_REQUESTS", "12"))
+    llm_daily_cost: int = int(os.getenv("LLM_DAILY_COST_MICRO_CNY", "0"))
+    llm_review_cost: int = int(os.getenv("LLM_REVIEW_COST_MICRO_CNY", "0"))
+    llm_review_fallback: bool = os.getenv("LLM_REVIEW_FALLBACK", "true").lower() in {"1", "true", "yes", "on"}
+    llm_review_approved_primary: str = os.getenv("LLM_REVIEW_APPROVED_PRIMARY", "")
+    ai_base_url: str = (os.getenv("LLM_PRIMARY_BASE_URL") or os.getenv("LLM_BASE_URL", os.getenv("AI_BASE_URL", ""))).rstrip("/")
+    ai_api_key: str = os.getenv("LLM_PRIMARY_API_KEY") or os.getenv("LLM_API_KEY", os.getenv("AI_API_KEY", ""))
+    ai_model: str = os.getenv("LLM_PRIMARY_MODEL") or os.getenv("LLM_MODEL", os.getenv("AI_MODEL", ""))
     qa_embedding_base_url: str = os.getenv("QA_EMBEDDING_BASE_URL", os.getenv("AI_BASE_URL", "")).rstrip("/")
     qa_embedding_api_key: str = os.getenv("QA_EMBEDDING_API_KEY", os.getenv("AI_API_KEY", ""))
     qa_embedding_model: str = os.getenv("QA_EMBEDDING_MODEL", os.getenv("AI_EMBEDDING_MODEL", ""))
@@ -42,15 +65,15 @@ class Settings:
     embedding_timeout_seconds: float = float(os.getenv("EMBEDDING_TIMEOUT_SECONDS", "15"))
     ai_review_action_mode: str = os.getenv("AI_REVIEW_ACTION_MODE", "recommend").strip().lower()
     ai_review_mixed: bool = os.getenv("AI_REVIEW_MIXED", "false").lower() in {"1", "true", "yes", "on"}
-    ai_review_verify_glm: bool = os.getenv("AI_REVIEW_VERIFY_GLM", "false").lower() in {"1", "true", "yes", "on"}
+    ai_review_verify_glm: bool = (os.getenv("AI_REVIEW_VERIFY_LLM") or os.getenv("AI_REVIEW_VERIFY_GLM", "false")).lower() in {"1", "true", "yes", "on"}
     ai_review_shadow: bool = os.getenv("AI_REVIEW_SHADOW", "false").lower() in {"1", "true", "yes", "on"}
-    ai_timeout_seconds: float = float(os.getenv("LLM_TIMEOUT_SECONDS", os.getenv("AI_TIMEOUT_SECONDS", "20")))
+    ai_timeout_seconds: float = float(os.getenv("LLM_PRIMARY_TIMEOUT_SECONDS") or os.getenv("LLM_TIMEOUT_SECONDS", os.getenv("AI_TIMEOUT_SECONDS", "10")))
     cors_origins: str = os.getenv("CORS_ORIGINS", "http://localhost:8000,http://127.0.0.1:8000")
     seed_demo_data: bool = os.getenv("SEED_DEMO_DATA", "false" if os.getenv("APP_ENV", "development").lower() == "production" else "true").lower() in {"1", "true", "yes", "on"}
 
     @property
     def llm_enabled(self) -> bool:
-        return self.llm_provider == "openai_compatible" and bool(self.ai_base_url and self.ai_api_key and self.ai_model)
+        return self.llm_provider != "none" and bool(self.ai_base_url or self.ai_api_key)
 
 
 settings = Settings()

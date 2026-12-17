@@ -12,7 +12,6 @@ from tempfile import TemporaryDirectory
 from time import perf_counter
 from urllib.parse import urlsplit
 
-import httpx
 from fastapi.testclient import TestClient
 from sqlalchemy import select, update
 
@@ -159,7 +158,7 @@ def run(cases, live, database, interval):
     from app.database import SessionLocal, engine
     from app.main import app
     from app.models import Course, SourceRecord
-    from app.services import ai
+    from app.services import ai, llm
 
     if live:
         address = urlsplit(settings.ai_base_url)
@@ -183,8 +182,8 @@ def run(cases, live, database, interval):
         last_request = perf_counter()
         try:
             reply = await original_chat(messages, **kwargs)
-        except httpx.HTTPStatusError as exc:
-            provider.append(f"模型请求失败 HTTP {exc.response.status_code}")
+        except llm.Unavailable as exc:
+            provider.append(f"模型请求失败 {exc.code or exc.status or exc.reason}")
             raise
         except Exception as exc:
             provider.append(f"模型请求失败 {type(exc).__name__}")

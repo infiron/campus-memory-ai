@@ -9,8 +9,9 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from .config import settings
 from .services.ai_review import enroll_fixture, pilot_enabled, process_one
-from .services.ai_review_mixed import glm_mixed_extractor, glm_mixed_quality
-from .services.ai_review_verification import glm_configured, glm_verifier
+from .services.ai_review_mixed import llm_mixed_extractor, llm_mixed_quality
+from .services.ai_review_verification import llm_verifier
+from .services.llm import profiles
 from .services.ollama_embeddings import OllamaEmbeddings
 
 logger = logging.getLogger(__name__)
@@ -32,10 +33,11 @@ async def run_worker(once: bool) -> None:
         raise ValueError("AI_REVIEW_ACTION_MODE must be recommend or synthetic")
     if settings.embedding_provider not in {"none", "ollama"}:
         raise ValueError("EMBEDDING_PROVIDER must be none or ollama")
-    verifier = glm_verifier if settings.ai_review_verify_glm and glm_configured() else None
-    providers = {"verifier": verifier}
+    primary, _ = profiles()
+    verifier = llm_verifier if settings.ai_review_verify_glm and primary else None
+    providers = {"verifier": verifier, "require_llm_approval": True}
     if verifier:
-        providers.update(mixed_extractor=glm_mixed_extractor, mixed_quality=glm_mixed_quality)
+        providers.update(mixed_extractor=llm_mixed_extractor, mixed_quality=llm_mixed_quality)
     if settings.embedding_provider == "none":
         await (process_one(**providers) if once else run(**providers))
         return

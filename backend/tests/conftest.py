@@ -15,7 +15,11 @@ os.environ["APP_ENV"] = "test"
 os.environ["SEED_DEMO_DATA"] = "true"
 os.environ.update(LLM_PROVIDER="openai_compatible", LLM_BASE_URL="", LLM_API_KEY="", LLM_MODEL="",
                   QA_EMBEDDING_MODEL="", EMBEDDING_PROVIDER="none", AI_REVIEW_VERIFY_GLM="false", AI_REVIEW_ACTION_MODE="recommend",
-                  AI_REVIEW_MIXED="false")
+                  AI_REVIEW_MIXED="false", AI_REVIEW_VERIFY_LLM="false",
+                  LLM_PRIMARY_BASE_URL="", LLM_PRIMARY_API_KEY="", LLM_PRIMARY_MODEL="",
+                  LLM_PRIMARY_ID="", LLM_PRIMARY_ADAPTER="", LLM_PRIMARY_REVISION="", LLM_PRIMARY_PRICES="",
+                  LLM_SECONDARY_BASE_URL="", LLM_SECONDARY_API_KEY="", LLM_SECONDARY_MODEL="",
+                  LLM_DAILY_COST_MICRO_CNY="0", LLM_REVIEW_COST_MICRO_CNY="0")
 
 import pytest
 from fastapi.testclient import TestClient

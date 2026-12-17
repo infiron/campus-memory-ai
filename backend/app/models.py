@@ -1,5 +1,5 @@
 from datetime import date, datetime, timezone
-from sqlalchemy import Boolean, Date, DateTime, Float, ForeignKey, Index, Integer, String, Text, JSON, UniqueConstraint, false
+from sqlalchemy import BigInteger, Boolean, Date, DateTime, Float, ForeignKey, Index, Integer, String, Text, JSON, UniqueConstraint, false
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from .database import Base
 
@@ -104,6 +104,32 @@ class Experience(Base):
     course: Mapped[Course] = relationship(back_populates="experiences")
     submitter: Mapped[User] = relationship(back_populates="experiences")
     source: Mapped["SourceRecord | None"] = relationship(back_populates="experience", uselist=False)
+
+class LLMAdmissionState(Base):
+    __tablename__ = "llm_admission_state"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    breakers: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
+class LLMAttempt(Base):
+    __tablename__ = "llm_attempts"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    job_id: Mapped[int | None] = mapped_column(ForeignKey("ai_review_jobs.id"), index=True)
+    quota_group: Mapped[str] = mapped_column(String(150), index=True)
+    stage: Mapped[str] = mapped_column(String(30))
+    model_identity: Mapped[str] = mapped_column(String(64))
+    provider: Mapped[str] = mapped_column(String(50))
+    model: Mapped[str] = mapped_column(String(150))
+    started_at: Mapped[datetime] = mapped_column(DateTime, index=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime)
+    cost_micro_cny: Mapped[int] = mapped_column(BigInteger)
+    outcome: Mapped[str | None] = mapped_column(String(35))
+    http_status: Mapped[int | None] = mapped_column(Integer)
+    retry_after_seconds: Mapped[int | None] = mapped_column(Integer)
+
 
 class AIReviewJob(Base):
     __tablename__ = "ai_review_jobs"

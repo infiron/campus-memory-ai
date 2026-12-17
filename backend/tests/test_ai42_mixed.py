@@ -31,7 +31,7 @@ def mixed(actions, monkeypatch):
 async def extract(request):
     claims = []
     for segment in request["segments"]:
-        for quote in segment["text"].replace("，因为", "。").split("。"):
+        for quote in segment["text"].replace("，因为", "。").replace("，并且", "。").split("。"):
             quote = quote.strip()
             if quote.startswith("我"):
                 kind, category = "subjective", "learning_difficulty"
@@ -149,7 +149,8 @@ def test_embedded_premise_and_targeted_one_request_per_cycle(mixed):
     ("budget", "verification_unavailable"),
 ])
 def test_holds_and_scope(mixed, monkeypatch, change, expected):
-    raw = f"{ADVICE}，因为{EXAM}。{GRADE}。"
+    link = "并且" if change in {"undivided", "flattened"} else "因为"
+    raw = f"{ADVICE}，{link}{EXAM}。{GRADE}。"
     passages = EXAM_SOURCES + GRADE_SOURCES
     if change in {"contradiction", "historical", "offering"}:
         text, attributes = witness("期末成绩占40%" if change != "offering" else "另一教学班的期末成绩占40%", "conflict")
@@ -319,15 +320,21 @@ def test_live_smoke_fixture_exact_coverage(failure, expected_gap):
     text = f"{advice}，因为{EXAM}。{opinion}。{GRADE}。"
     claims = [
         {"segment_id": 1, "quote": advice, "kind": "advice", "category": "study_advice"},
-        {"segment_id": 1, "quote": EXAM, "kind": "fact", "category": "assessment_method"},
-        {"segment_id": 2, "quote": opinion, "kind": "subjective", "category": "learning_difficulty"},
-        {"segment_id": 3, "quote": GRADE, "kind": "fact", "category": "grade_weight"},
+        {"segment_id": 2, "quote": EXAM, "kind": "fact", "category": "assessment_method"},
+        {"segment_id": 3, "quote": opinion, "kind": "subjective", "category": "learning_difficulty"},
+        {"segment_id": 4, "quote": GRADE, "kind": "fact", "category": "grade_weight"},
     ]
     if failure == "advice_marker":
         claims[0]["quote"] = advice.removeprefix("建议")
     if failure == "combined_advice":
         claims[0]["quote"] = f"{advice}，因为{EXAM}"
-    if failure in {"embedded_fact", "combined_advice"}:
+        claims[1].update(segment_id=1, category="other")
+        with pytest.raises(ValueError, match="exact original quote"):
+            ai_review_mixed.validate_extraction(
+                {"claims": claims}, text, school="合成学校", course_id=1, term="2026春",
+            )
+        return
+    if failure == "embedded_fact":
         claims.pop(1)
 
     report = ai_review_mixed.validate_extraction(
@@ -337,5 +344,7 @@ def test_live_smoke_fixture_exact_coverage(failure, expected_gap):
     assert coverage["complete"] is (expected_gap is None)
     if expected_gap is None:
         assert [text[slice(*row["span"])] for row in report["claims"]] == [advice, EXAM, opinion, GRADE]
+        assert report["claims"][0]["context_span"] == report["claims"][1]["context_span"]
+        assert ai_review_mixed.segments(text)[1]["category_hint"] == "assessment_method"
     else:
         assert any(expected_gap in text[slice(*span)] for span in coverage["unresolved_spans"])

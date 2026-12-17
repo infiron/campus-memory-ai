@@ -123,7 +123,9 @@ AI-2 uses canonical terms for factual comparison and a separate reviewer group f
 
 AI-4.2 is opt-in through `AI_REVIEW_MIXED` when GLM verification and the shadow worker are enabled. Review `ai_review_mixed.py` for extraction, coverage and provider schemas. The existing job worker handles bounded batch checkpoints and the decision/automatic publication modules enforce independent support per fact. Startup creates four additive tables. Use a current disposable database export for testing and restart the app before the worker so the tables exist. Legacy single-claim reports and publication records keep their prior policy path.
 
-The mixed pilot holds unavailable or incomplete verification. The local mock regression and Chrome flows exercise synthetic execution. The live smoke check remains incomplete after an extraction coverage hold and a final HTTP 429. Run the capped smoke in [TEST_REPORT.md](TEST_REPORT.md) when quota is available, and review extraction coverage and quality before deciding acceptance. AI-5 awaits explicit review.
+The mixed pilot holds unavailable or incomplete verification. Shared chat dispatch now lives in `services/llm.py`. App startup initializes the admission tables before the worker starts. Existing verification checkpoints remain resumable, with provider/model identity recorded for new results. The synthetic recommendation path can use an eligible secondary. Publication or evidence-request execution requires the explicitly approved primary revision on every required stage.
+
+GLM and secondary acceptance are tracked separately in [TEST_REPORT.md](TEST_REPORT.md). Review the complete capped run and pinned-model evaluation before granting execution approval. AI-5 awaits explicit review.
 
 ## 7. Roadmap and dependencies
 

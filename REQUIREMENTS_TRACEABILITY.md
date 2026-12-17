@@ -151,6 +151,14 @@ Verified on 2026-12-13 with synthetic SQLite data and targeted headless Chrome c
 | FR-10/16/18 | Show contributor spans and public evidence links with private reviewer detail behind existing roles. | Contributor API and desktop/mobile-width Chrome verify own quotes and absence of evidence excerpts. |
 | NFR-05/07 | Keep external extraction and verification opt-in and bounded, with checkpoints, retry fencing and an authorized synthetic corpus. | Mocked acceptance passes. Live GLM acceptance remains open after incomplete output and rate limiting. |
 
+## Configurable LLM routing
+
+| Scope | Implementation and acceptance |
+|---|---|
+| FR-04/05/11 | Draft extraction and Q&A use the primary with their existing local fallbacks. Synthetic verification can route to a configured secondary after transient failures. Existing schema, coverage, citation and risk checks govern both providers. |
+| FR-05/06/09 | Checkpoints retain stage provenance, and the lease-fenced decision transaction remains the execution entry point. Mixed or unapproved profiles stay advisory. Review retries create no scoring actions. |
+| NFR-05/07 | Shared rate and concurrency admission, model breaker, persistent request and estimated cost budgets, and bounded review retries. Capped live smoke runs evaluate one configured model at a time. See [TEST_REPORT.md](TEST_REPORT.md) for the results. |
+
 ## Competition AI-4 decision policy
 
 | V1.2 linkage | AI-4 increment | Acceptance |
