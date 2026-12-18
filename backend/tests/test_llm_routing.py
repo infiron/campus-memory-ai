@@ -53,16 +53,24 @@ async def valid_output(payload, stage):
     return await verify(request)
 
 
-def test_overload_resumes_checkpoint_on_secondary_and_holds_execution(configured, monkeypatch):
+@pytest.mark.parametrize("adapter", ["openai", "dashscope"])
+def test_overload_resumes_checkpoint_on_secondary_and_holds_execution(configured, monkeypatch, adapter):
     _, sessions, _ = configured
     exp_id, _ = verified_submission(configured, f"{ADVICE}。{EXAM}。", passages=EXAM_SOURCES)
     primary, _ = llm.profiles()
-    monkeypatch.setattr(llm, "settings", replace(llm.settings, llm_review_approved_primary=primary.identity))
+    monkeypatch.setattr(llm, "settings", replace(
+        llm.settings, llm_review_approved_primary=primary.identity,
+        llm_secondary_adapter=adapter, llm_secondary_model="qwen4-35b-a3b",
+    ))
     calls = []
 
     async def transport(profile, payload, timeout):
         stage = llm.review_dispatch.get().stage
         calls.append((stage, profile.provider))
+        if profile.provider == "qwen" and adapter == "dashscope":
+            assert payload["enable_thinking"] is False
+        else:
+            assert "enable_thinking" not in payload
         if len(calls) == 2:
             raise overload(profile)
         if len(calls) == 3:
@@ -216,3 +224,20 @@ def test_evidence_revoked_after_primary_error_is_not_sent_to_secondary(configure
     with sessions() as db:
         assert db.get(Experience, exp_id).status == "pending_review"
         assert db.scalar(select(AIPublication)) is None
+
+
+
+def test_dashscope_does_not_change_interactive_qwen_requests(configured, monkeypatch):
+    monkeypatch.setattr(llm, "settings", replace(
+        llm.settings, llm_primary_adapter="dashscope", ai_model="qwen4-35b-a3b",
+        ai_base_url="https://dashscope.example.test/compatible-mode/v1",
+    ))
+
+    async def transport(profile, payload, timeout):
+        assert profile.adapter == "dashscope"
+        assert "enable_thinking" not in payload
+        return completion(profile, {"ok": True})
+
+    monkeypatch.setattr(llm, "_request", transport)
+    reply = asyncio.run(llm.chat([{"role": "user", "content": "合成输入"}]))
+    assert json.loads(reply.value) == {"ok": True}

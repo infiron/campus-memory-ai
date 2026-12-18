@@ -33,8 +33,8 @@ Verified in a disposable SQLite database on 2026-12-18.
 | Offline Q&A | 30 synthetic cases. 24 automatic matches, zero differences, and six reserved for human judgment. |
 | Shared routing and publication | Mocked BigModel overload and Qwen failover, checkpoint resume, reviewer-only provenance, malformed output, shared concurrency and rate limits, half-open probes, retry guidance, request and cost limits, revocation before failover, and approved single-profile execution. |
 | Live extraction diagnosis | A synthetic GLM response contained overlapping advice and premise spans and labeled the exam fact as `other`. The extractor now sends clear causal premises as separate original-text segments, provides a category hint for recognized facts, and retains the sentence context for the validation and scope checks. Regression rejects the observed overlapping response. |
-| Capped primary live smoke | Incomplete. After the extraction correction, the cooldown run validated exact extraction coverage and saved the factual citation batch. The third and final permitted request, the risk and quality stage, returned HTTP 429 with BigModel code `1305`. The recommendation-mode run performed no publication. AI-4.2 live acceptance remains open. |
-| Capped secondary live smoke | Pending. No configured Qwen secondary was available. Mocked routing and schema checks completed. |
+| Capped primary live smoke | Incomplete. After the extraction correction, the cooldown run validated exact extraction coverage and saved the factual citation batch. The third and final permitted request, the risk and quality stage, returned HTTP 429 with BigModel code `1305`. The recommendation-mode run performed no publication. On 2026-12-18, all three follow-up attempts in recommendation mode, including two retries after separate 90-second cooldowns, returned HTTP 429 / BigModel code `1305` at extraction. Each stopped after one call. AI-4.2 live acceptance remains open. |
+| Capped secondary live smoke | Passed on 2026-12-18. Alibaba Cloud `qwen4-35b-a3b` completed extraction, factual verification and risk and quality assessment in three calls in recommendation mode. |
 
 Each CLI smoke run selects one profile independently and allows at most three attempts for one synthetic case in recommendation mode. A single passing fixture establishes integration. A separate pinned-model quality evaluation and explicit approval are required for publication.
 
@@ -42,6 +42,10 @@ Each CLI smoke run selects one profile independently and allows at most three at
 .\backend\.venv\Scripts\python.exe -B scripts/run_ai42_glm_smoke.py --profile primary
 .\backend\.venv\Scripts\python.exe -B scripts/run_ai42_glm_smoke.py --profile secondary
 ```
+
+### Qwen4 secondary preparation
+
+The focused provider-routing and AI-4.2 suite passed all 36 cases. An offline run of the secondary smoke command completed the exact three-call synthetic fixture in recommendation mode. The mocked DashScope endpoint received `enable_thinking=false` for each stage. The separate live run used the configured Alibaba Cloud `qwen4-35b-a3b` secondary with fallback disabled. It covered all four original claim spans, validated exact citations, identified the exam contradiction and recorded single-source support for the grade weight. Advice and personal experience passed their quality checks, and the conflict held publication. The run performed no automatic action. GLM-4.7-Flash remains the default primary, and its complete live verification is still pending. This result does not confer publication approval.
 
 ## AI-4 synthetic decision policy
 

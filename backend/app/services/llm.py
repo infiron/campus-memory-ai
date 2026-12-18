@@ -54,7 +54,7 @@ def _profile(provider, adapter, base, key, model, revision, timeout, group, pric
     if adapter == "bigmodel" and (address.scheme != "https" or address.netloc != "open.bigmodel.cn"
                                   or address.path.rstrip("/") not in {"/api/paas/v4", "/api/paas/v4/chat/completions"}):
         raise ValueError("BigModel requires its standard HTTPS chat endpoint")
-    if adapter not in {"openai", "bigmodel", "ollama"} or (not key and not (local and adapter == "ollama")):
+    if adapter not in {"openai", "bigmodel", "dashscope", "ollama"} or (not key and not (local and adapter == "ollama")):
         raise ValueError("Configure a supported LLM adapter and its own API key")
     if (not model or len(model) > 150 or len(revision) > 150 or not re.fullmatch(r"[A-Za-z0-9_.-]{1,50}", provider)
             or not 0 < timeout <= 120 or (group and not re.fullmatch(r"[A-Za-z0-9_.-]{1,120}", group))):
@@ -296,6 +296,8 @@ async def _call(profile: Profile, messages: list[dict], temperature: float, max_
         payload = {"model": profile.model, "messages": messages, "temperature": temperature, "max_tokens": max_tokens}
         if profile.adapter == "bigmodel" and profile.model == GLM_MODEL:
             payload.update(thinking={"type": "disabled"}, do_sample=temperature > 0)
+        elif dispatch and profile.adapter == "dashscope" and profile.model in {"qwen4-max", "qwen4-35b-a3b"}:
+            payload["enable_thinking"] = False
         remaining = deadline - asyncio.get_running_loop().time()
         if remaining <= 0:
             actual = 0

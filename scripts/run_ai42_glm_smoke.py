@@ -90,12 +90,12 @@ def run(database_path: Path, profile_slot: str) -> None:
             if sorted(claim["kind"] for claim in claims) != ["advice", "fact", "fact", "subjective"]:
                 raise SystemExit("Expected two factual claims, one personal experience and one actionable suggestion.")
             if any(claim["quality_status"] != "passed" for claim in claims if claim["kind"] != "fact"):
-                raise SystemExit("GLM did not pass the synthetic personal experience and advice checks.")
+                raise SystemExit("The selected LLM did not pass the synthetic personal experience and advice checks.")
             if not claim_review["coverage"]["complete"] or claim_review["decision"]["reason"] != "evidence_conflict":
                 raise SystemExit("Expected complete extraction coverage and a conflict hold.")
             expected = {"assessment_method": "contradicted", "grade_weight": "single_source_support"}
             if verdicts != expected:
-                raise SystemExit(f"GLM smoke returned unexpected verdicts: {verdicts}")
+                raise SystemExit(f"LLM smoke returned unexpected verdicts: {verdicts}")
             stages = claim_review["provider_stages"]
             if set(stages) != {"extraction", "batch_1", "quality"} or any(
                 item["identity"] != selected.identity or not item["reported_model"] for item in stages.values()

@@ -148,7 +148,7 @@ BigModel GLM-4.7-Flash is the default primary model when BigModel chat is config
 
 | Settings | Behavior |
 |---|---|
-| `LLM_PRIMARY_{ID,ADAPTER,BASE_URL,API_KEY,MODEL,REVISION,TIMEOUT_SECONDS,QUOTA_GROUP,PRICES}` and the matching `LLM_SECONDARY_*` values | Configure independent provider details. Use `bigmodel`, `openai` or `ollama`. Alibaba Cloud Qwen uses the `openai` adapter with an authorized region endpoint and matching key. Local Ollama chat uses a loopback OpenAI-compatible endpoint. BGE-M3 keeps its own `EMBEDDING_*` settings. |
+| `LLM_PRIMARY_{ID,ADAPTER,BASE_URL,API_KEY,MODEL,REVISION,TIMEOUT_SECONDS,QUOTA_GROUP,PRICES}` and the matching `LLM_SECONDARY_*` values | Configure independent provider details. Use `bigmodel`, `openai`, `dashscope` or `ollama`. The `dashscope` adapter disables thinking for supported Qwen4 models during structured review. Local Ollama chat uses a loopback OpenAI-compatible endpoint. BGE-M3 keeps its own `EMBEDDING_*` settings. |
 | `LLM_MAX_CONCURRENCY`, `LLM_REQUESTS_PER_MINUTE`, `LLM_BREAKER_SECONDS` | Default to 2 in-flight requests, 30 requests per minute per quota group, and 90 seconds model cooldown. Use the same quota group for profiles sharing an account quota. App and worker share the database counters. |
 | `LLM_STAGE_SECONDS`, `LLM_REVIEW_MAX_REQUESTS`, `LLM_REVIEW_FALLBACK` | Default to 20 seconds, 12 reserved attempts per review across restarts, and fallback enabled for eligible synthetic review stages when a secondary is configured. Draft extraction and Q&A retain primary-only routing and their existing local fallbacks. |
 | `LLM_DAILY_COST_MICRO_CNY`, `LLM_REVIEW_COST_MICRO_CNY`, `LLM_*_PRICES` | Zero disables a ceiling. The daily ceiling uses UTC. Prices are a comma-separated pair of input and output micro-CNY per million tokens. A paid secondary requires explicit prices and both ceilings. When using ceilings, configure prices for each profile you want eligible, with `0,0` for a confirmed zero-cost endpoint. Usage is reserved using a conservative estimate and reconciled against provider-reported tokens. Missing usage retains the reservation. |
@@ -157,6 +157,29 @@ BigModel GLM-4.7-Flash is the default primary model when BigModel chat is config
 An overload or transient failure can move an eligible stage to the secondary within the original stage deadline. Database queue retries back off and respect provider retry guidance. A secondary cannot bypass an invalid schema, incomplete coverage, contradiction, or risk hold. The worker rechecks authorization before each attempt and on checkpoint and report writes. If required verification remains unavailable, the submission stays pending for staff.
 
 The same capped smoke fixture can evaluate each configured profile independently using `--profile primary` or `--profile secondary`. Each run allows at most three requests and uses a disposable synthetic database in recommendation mode. A successful smoke checks integration. Publication approval also requires a separate pinned-model review of exact spans, citations, semantic verdicts, risk cases and unsafe approval rate.
+
+#### Prepare a free-quota Qwen secondary
+
+Edit the ignored `backend/.env` locally. Update existing settings in place and keep the primary GLM settings. Use the OpenAI-compatible base URL from the Model Studio workspace and region that granted the quota. Enter the matching key in the local file.
+
+```dotenv
+LLM_SECONDARY_ID=qwen
+LLM_SECONDARY_ADAPTER=dashscope
+LLM_SECONDARY_BASE_URL=<quota workspace OpenAI-compatible base URL>
+LLM_SECONDARY_API_KEY=<enter locally>
+LLM_SECONDARY_MODEL=qwen4-35b-a3b
+LLM_SECONDARY_PRICES=0,0
+LLM_REVIEW_FALLBACK=false
+AI_REVIEW_ACTION_MODE=recommend
+```
+
+Keep **免费额度用完即停** active for this model and check the remaining quota before running the smoke. The `0,0` estimate does not change Alibaba Cloud billing. [Alibaba Cloud free-quota controls](https://help.aliyun.com/zh/model-studio/new-free-quota)
+
+```powershell
+.\backend\.venv\Scripts\python.exe -B scripts/run_ai42_glm_smoke.py --profile secondary
+```
+
+This command isolates the secondary in a disposable synthetic database, uses recommendation mode, and caps the run at three requests. Setting `LLM_REVIEW_FALLBACK=false` keeps the ordinary worker from using the secondary during setup.
 
 ## AI 问答的适用范围
 
