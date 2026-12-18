@@ -32,6 +32,7 @@ from .seed import seed_database
 from .services.account_setup import DEMO_USERNAMES, clear_setup_token, issue_setup_token, valid_password_link
 from .services.ai import extract_experience, answer_from_evidence, citation_excerpt, rule_based_extract
 from .services import llm
+from .services import ai_credibility
 from .services.ai_review import enqueue_confirmed, read_review
 from .services.ai_review_decision import (
     close_publication, latest_decision_report, reconcile_publications, suspend_invalid_publications,
@@ -664,7 +665,37 @@ def create_app() -> FastAPI:
         if exp is None or (exp.submitter_id != user.id and not has_role(user, "reviewer", "admin")):
             raise HTTPException(status_code=404, detail="经验记录不存在或不可访问")
         response.headers["Cache-Control"] = "private, no-store"
-        return read_review(db, exp, include_report=exp.submitter_id != user.id)
+        result = read_review(db, exp, include_report=exp.submitter_id != user.id)
+        if exp.submitter_id != user.id and ai_credibility.enabled(exp):
+            result["credibility_pilot"] = True
+        return result
+
+    def _credibility_experience(db: Session, experience_id: int, actor: User) -> Experience:
+        exp = db.get(Experience, experience_id)
+        if exp is None or exp.submitter_id == actor.id or not ai_credibility.enabled(exp):
+            raise HTTPException(404, "可信度试点记录不存在或不可访问")
+        return exp
+
+    @app.get("/api/experiences/{experience_id}/ai-credibility")
+    def get_ai_credibility(
+        experience_id: Annotated[int, ApiPath(ge=1, le=2**63 - 1)], response: Response,
+        db: Session = Depends(get_db), user: User = Depends(require_roles("reviewer", "admin")),
+    ):
+        exp = _credibility_experience(db, experience_id, user)
+        response.headers["Cache-Control"] = "private, no-store"
+        return ai_credibility.read(db, exp)
+
+    @app.put("/api/experiences/{experience_id}/ai-credibility/{claim_id}")
+    def confirm_ai_credibility(
+        experience_id: Annotated[int, ApiPath(ge=1, le=2**63 - 1)],
+        claim_id: Annotated[int, ApiPath(ge=1, le=24)], body: ai_credibility.ClaimScoreInput,
+        response: Response, db: Session = Depends(get_db), user: User = Depends(require_roles("reviewer", "admin")),
+    ):
+        exp = _credibility_experience(db, experience_id, user)
+        result = ai_credibility.confirm(db, exp, user, claim_id, body)
+        db.commit()
+        response.headers["Cache-Control"] = "private, no-store"
+        return result
 
     @app.post("/api/experiences/{experience_id}/revise")
     def start_experience_revision(experience_id: int, db: Session = Depends(get_db),

@@ -70,11 +70,18 @@ Automatic execution remains opt-in for trusted synthetic fixtures. The capped GL
 
 GLM-4.7-Flash remains the primary. A separately configured backup can supply a missing review stage for a trusted synthetic recommendation. Syntax and evidence validity, coverage, authorization, and deterministic publication criteria apply across profiles. Reports identify the model used at each stage. Automation still requires explicit approval of the exact primary revision and a complete review from that profile. Record each candidate's capped live run and quality evaluation independently. AI-4.2 live acceptance requires a complete live verification.
 
+## AI-5 credibility scoring pilot
+
+AI-5 adds a reviewer-only synthetic candidate to FR-09. A reviewer confirms scope, materiality and evidence for each factual claim in a completed AI-4.2 report. The backend applies the existing agreement bands to each confirmed fact and selects the lowest material band. A confirmed unresolved material contradiction gives a candidate A of 20. Incomplete or unresolved applicability holds the candidate. Historical witnesses remain contextual. Subjective experience and non-factual advice have no factual corroboration requirement.
+
+The candidate uses `C = 0.40A + 0.25S + 0.20T + 0.15D` when the submission already has an eligible source with current S/T/D. The staff view shows traceability, time and completeness suggestions drawn from recorded metadata and original spans. It awards no S/T/D points through AI. Automatically published experiences cannot contribute AI-5 corroboration. A stale report or changed permission, proof or source version hides the candidate until a current report is confirmed.
+
+The pilot adds an audit trail for human confirmations and leaves live scoring, source eligibility, rule versions, rankings, ties and saved replay on their existing paths. Qwen's initial three-call integration passed. Full GLM live verification, real failover, pinned-model quality, automatic publication approval and real-user automation remain open. AI-6 requires review of this synthetic acceptance.
+
 ## Proposed changes for later phases
 
 | Phase | Proposal and affected V1.2 requirements |
 |---|---|
-| AI-5 | Introduce evidence-backed candidate inputs for FR-09 while preserving the approved formula, rule versions, verified-origin requirements and historical replay. |
 | AI-6 | Amend routine course approval under FR-19/20 after trusted course verification and insufficient-evidence paths are validated. |
 | AI-7 | Complete structured citation feedback first. Add feedback revalidation, governed correction and maintenance under FR-11–15. Preserve existing authorization and historical-answer masking. |
 | AI-8 | Amend role dependencies in FR-05/10/16/17/19 after the automated workflows pass acceptance. Preserve restricted administration and appeals. |

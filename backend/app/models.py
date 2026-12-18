@@ -171,6 +171,19 @@ class AIReviewReport(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
+class AIClaimScoreReview(Base):
+    __tablename__ = "ai_claim_score_reviews"
+    __table_args__ = (Index("ix_ai_claim_score_report_claim", "report_id", "claim_id"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    report_id: Mapped[int] = mapped_column(ForeignKey("ai_review_reports.id"), index=True)
+    claim_id: Mapped[int] = mapped_column(Integer)
+    reviewer_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    policy_version: Mapped[str] = mapped_column(String(40))
+    inputs: Mapped[dict] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
 class AIAutomatedEvidenceRequest(Base):
     __tablename__ = "ai_automated_evidence_requests"
     __table_args__ = (UniqueConstraint("experience_id", "cycle"),)

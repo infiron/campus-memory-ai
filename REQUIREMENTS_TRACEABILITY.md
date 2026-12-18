@@ -159,6 +159,15 @@ Verified on 2026-12-13 with synthetic SQLite data and targeted headless Chrome c
 | FR-05/06/09 | Checkpoints retain stage provenance, and the lease-fenced decision transaction remains the execution entry point. Mixed or unapproved profiles stay advisory. Review retries create no scoring actions. |
 | NFR-05/07 | Shared rate and concurrency admission, model breaker, persistent request and estimated cost budgets, and bounded review retries. Capped live smoke runs evaluate one configured model at a time. See [TEST_REPORT.md](TEST_REPORT.md) for the results. |
 
+## Competition AI-5 reviewer credibility pilot
+
+| Linkage | Implementation and acceptance |
+|---|---|
+| FR-05/09 | Staff confirm each material factual claim from a current synthetic mixed review. Conflicts take priority and the lowest confirmed factual band controls the candidate. Mock-backed API tests cover mixed and non-factual content, insufficient support, historical comparisons and offering uncertainty. |
+| FR-07/09/12 | Current permission and proof, source identity and reviewed independent origins gate evidence. Tests cover suspected shared origins, automatic-publication witnesses, revocation, and optimistic write conflicts. |
+| FR-09 and D-05 | The reviewer panel displays candidate A, S/T/D suggestions and a separate total where existing eligibility supplies authoritative S/T/D. Existing scoring and historical replay regression cases still apply. |
+| FR-10/16/18 | Reviewer or administrator access, self-review exclusion, opt-in synthetic gate and contributor privacy. See [TEST_REPORT.md](TEST_REPORT.md) for the API and browser results. |
+
 ## Competition AI-4 decision policy
 
 | V1.2 linkage | AI-4 increment | Acceptance |

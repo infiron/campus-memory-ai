@@ -1,5 +1,19 @@
 # 本地验证记录
 
+## AI-5 reviewer credibility pilot
+
+Verified on 2026-12-19 with disposable synthetic SQLite databases and mocked providers.
+
+| Check | Result |
+|---|---|
+| Focused backend | 12 passed. Coverage includes scoped support, lowest material band, conflict override, embedded advice premise, non-factual submissions, insufficient evidence, historical and offering context, possible shared origins, access boundaries, automatic-publication exclusion and stale evidence. |
+| Full regression | 314 passed, including 12 AI-5 cases. Three opt-in Ollama checks were skipped. The existing Starlette/AnyIO deprecation warning remains. |
+| Additive SQLite setup | Created only the new assessment table on an existing schema and preserved a pre-existing catalog revision. |
+| Chrome | Passed in Chrome at 1280×900 and 390×844. Confirmed two claims, observed the conflict band A = 20, inspected S/T/D hints, verified contributor restrictions and reloaded a stale candidate after permission revocation. No mobile overflow was observed. |
+| Provider and automation scope | The only provider inputs were mocks. Qwen's initial AI-4.2 live integration passed separately. GLM live acceptance, real failover, pinned-model quality, automatic publication approval and real-user automation remain open. |
+
+The reviewer candidate uses the existing formula and leaves public scores, rankings, ties and historical replay on the existing path. AI-6 awaits review of this acceptance.
+
 ## AI-4.2 mixed-claim synthetic pilot
 
 Verified with disposable SQLite databases and synthetic course content on 2026-12-16.

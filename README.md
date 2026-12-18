@@ -181,6 +181,12 @@ Keep **免费额度用完即停** active for this model and check the remaining 
 
 This command isolates the secondary in a disposable synthetic database, uses recommendation mode, and caps the run at three requests. Setting `LLM_REVIEW_FALLBACK=false` keeps the ordinary worker from using the secondary during setup.
 
+### AI-5 reviewer credibility pilot
+
+Set `AI_REVIEW_CREDIBILITY=true` on a seeded development or test app with a synthetic shadow review. In the reviewer queue, open **查看 AI 核查进度** and **查看可信度候选**. The panel shows the original factual spans, applicable support and opposition, and hints for S/T/D. Confirm each fact with a private written basis. Possible shared origins require manual review. If the report's submission, course or evidence versions change, the panel withholds its stale candidate.
+
+The lowest material factual A band drives the candidate. A confirmed material conflict uses A = 20. Personal experience and non-factual advice need no factual witnesses. An eligible existing source supplies S/T/D for the optional candidate total using `C = 0.40A + 0.25S + 0.20T + 0.15D`. The panel shows the existing live score separately. The pilot stores confirmations in one additive table. Staff read and confirm existing synthetic evidence without making new provider calls. No approval, ranking or historical replay is produced by this workflow.
+
 ## AI 问答的适用范围
 
 课程事实的适用范围不明确时，在当前表单选择学校、课程或学期后继续。已核查的一般建议可以作为范围明确的复习参考，不能证明特定学期的安排。低于 60 分、无法核实适用范围或用于考察旧资料是否仍有效的内容出现在「补充参考」。仅有补充资料时，页面显示「证据不足」并说明限制。已审核的冲突来源按适用范围并列查看。

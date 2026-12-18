@@ -2,7 +2,7 @@
 
 **Handover date** 2026-12-16, Asia/Shanghai\
 **Branch and working tree** `rey`, with AI-1 and AI-2 changes on the Phase 4.1 baseline `8727709`.\
-**Resume point** AI-4.2 mixed review is implemented for the synthetic pilot. Its live GLM acceptance remains open. Pause before AI-5 or any real-data automation rollout. See [section 6](#6-exact-continuation-point).
+**Resume point** AI-5 reviewer-only synthetic credibility candidates are implemented. Pause before AI-6 pending review of the synthetic acceptance. Qwen's initial capped live integration passed. Full GLM live acceptance, real cross-provider failover, pinned-model quality evaluation, automatic publication model approval and real-user automation remain open. See [section 6](#6-exact-continuation-point).
 
 [Completed work](#2-implementation-progress) · [Confirmed decisions](#4-confirmed-decisions) · [Phase 4 continuation](#6-exact-continuation-point) · [Verification](#8-actual-verification) · [Local setup](#9-repository-and-environment) · [Requirement matrix](#appendix-a-v12-requirement-level-traceability) · [Acceptance ledger](#appendix-b-acceptance-case-ledger)
 
@@ -125,7 +125,9 @@ AI-4.2 is opt-in through `AI_REVIEW_MIXED` when GLM verification and the shadow 
 
 The mixed pilot holds unavailable or incomplete verification. Shared chat dispatch now lives in `services/llm.py`. App startup initializes the admission tables before the worker starts. Existing verification checkpoints remain resumable, with provider/model identity recorded for new results. The synthetic recommendation path can use an eligible secondary. Publication or evidence-request execution requires the explicitly approved primary revision on every required stage.
 
-GLM and secondary acceptance are tracked separately in [TEST_REPORT.md](TEST_REPORT.md). Review the complete capped run and pinned-model evaluation before granting execution approval. AI-5 awaits explicit review.
+GLM and secondary acceptance are tracked separately in [TEST_REPORT.md](TEST_REPORT.md). Review the complete capped run and pinned-model evaluation before granting execution approval.
+
+AI-5 is disabled by default under `AI_REVIEW_CREDIBILITY`. The app's existing startup creates the additive `ai_claim_score_reviews` table. `services/ai_credibility.py` reads a current mixed report and writes append-only reviewer confirmations under the catalog lock. Each confirmation records the policy, claim span, scope, source versions and reviewer. A stale report masks the candidate without rewriting its audit rows. Public scoring and V1 replay do not read this table.
 
 ## 7. Roadmap and dependencies
 
@@ -141,6 +143,7 @@ GLM and secondary acceptance are tracked separately in [TEST_REPORT.md](TEST_REP
 | Competition AI-3 | Reviewer-only verified evidence, scope-aware conflict labels and unavailable-verifier fallback covered by regression, Chrome, and a capped synthetic GLM smoke test. |
 | Competition AI-4 | Recommendation mode and opt-in synthetic actions verified. Staff retain cold starts and exceptions. Dependency checks suspend public records when supporting evidence drops below the threshold. |
 | Competition AI-4.2 | Synthetic mixed worker, contributor view and claim-specific dependency checks implemented. Live GLM confirmation remains pending. |
+| Competition AI-5 | Synthetic reviewer A candidates and S/T/D suggestions implemented. AI-6 awaits review of acceptance. |
 | 5 Permissions, shared UI and user experience | FR-10/16/18. Resolve guest and dashboard policies, verify activation/reset/roles/session rules, then complete error/loading/empty states, duplicate handling, navigation, keyboard and responsive behavior. |
 | 6 Full functional acceptance | Run applicable AT-01–52 for P0/P1/P2 and every workflow, permission, exception and relevant browser case. Record each outcome. |
 | 7 Non-functional and delivery | NFR-01–11, CR-01–08. Complete local performance, security, maintainability, portability and browser evidence. Obtain approved data/provider and two human reviewers for actual AI quality. Validate real deployment, cloud resources, license, backups/restore, official CodeArts records and HTTPS separately. |

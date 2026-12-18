@@ -436,6 +436,120 @@ function renderAIReviewStatus(result) {
   return `${summary}<details open><summary>AI 核查报告</summary><p>合成演示核查 · 修订 ${esc(result.revision)} · ${esc(result.policy_version)}</p>${content}</details>`;
 }
 
+const credibilityStates = {
+  unavailable: "等待完整的 AI 核查",
+  stale: "依据已变更，候选已失效",
+  awaiting_confirmation: "等待逐项确认",
+  confirmed: "候选已确认",
+  conflict: "存在已确认的实质性冲突",
+  held: "有待人工处理的问题",
+  no_material_fact: "没有需计入一致性的事实",
+};
+
+const credibilityOutcomes = {
+  assessed: "确认支持依据或证据不足",
+  conflict: "确认存在未解决的冲突",
+  dismissed_conflict: "确认相反证据不适用",
+  unresolved: "适用范围或依据待确认",
+};
+
+function renderCredibilityCandidate(result) {
+  const status = credibilityStates[result.state] || credibilityStates.unavailable;
+  const score = result.score_a == null ? "" : ` · 一致性候选 A = ${esc(result.score_a)}`;
+  let html = `<p tabindex="-1" data-ai-credibility-state><strong>${esc(status)}</strong>${score}</p>`;
+  if (!result.claims) return html;
+  if (result.current) {
+    html += `<p>当前总分 ${esc(result.current.score)}（${esc(result.current.rule_version)}）
+      ${result.score == null ? "" : ` · 合成候选总分 ${esc(result.score)}`}</p>
+      <p>当前分项 · A ${esc(result.current.score_a)} · S ${esc(result.current.score_s)}
+      · T ${esc(result.current.score_t)} · D ${esc(result.current.score_d)}</p>`;
+  }
+  if (result.quality_blocked) html += "<p>请先核查内容风险、未拆分事实或可能的转载。</p>";
+  const suggestions = result.suggestions;
+  const quotes = rows => rows.map(quote => `<blockquote>${esc(quote)}</blockquote>`).join("");
+  html += `<details><summary>S / T / D 待核对依据</summary>
+    <p>S 可追溯性 · ${suggestions.locator ? "已有站内来源" : "来源尚待发布"}
+      ${suggestions.authorization_recorded ? " · 已记录发布授权" : ""}</p>
+    <p>T 时效性 · 提交学期 ${esc(suggestions.term)}
+      ${suggestions.reported_terms.length ? " · 原文 " + esc(suggestions.reported_terms.join("、")) : ""}
+      ${suggestions.submitted_date ? " · 填报的经历日期 " + esc(suggestions.submitted_date) : ""}</p>
+    <p>D 完整性 · 复核经历情境和可执行建议</p>
+    ${quotes([...suggestions.scenario_quotes, ...suggestions.actionable_quotes])}
+  </details>`;
+  if (result.shared_origins.length) {
+    html += `<p>可能同源，请核实：${esc(result.shared_origins.map(pair => pair.map(id => "#" + id).join(" / ")).join("、"))}</p>`;
+  }
+  for (const item of result.claims) {
+    if (item.kind !== "fact") continue;
+    html += `<p><strong>事实主张 ${esc(item.id)}</strong></p><blockquote>${esc(item.quote)}</blockquote>`;
+    if (item.historical_difference) html += "<p>历史学期存在差异，供比较。</p>";
+    if (!item.comparable) html += "<p>学期或授课范围待确认。</p>";
+    if (item.opposition_ids.length) html += `<p>相反来源 ${esc(item.opposition_ids.map(id => "#" + id).join("、"))}</p>`;
+    if (result.quality_blocked) continue;
+    const saved = item.confirmation;
+    const selected = saved?.outcome || (item.comparable && !item.opposition_ids.length ? "assessed" : "");
+    const choices = Object.entries(credibilityOutcomes).map(([value, label]) =>
+      `<option value="${value}"${value === selected ? " selected" : ""}>${label}</option>`).join("");
+    const witnesses = item.support_ids.map(id => `<label><input type="checkbox" name="support" value="${id}"
+      ${saved?.support_ids.includes(id) ? "checked" : ""}> 来源 #${id}</label>`).join(" ");
+    html += `<form data-confirm-credibility="${esc(item.id)}" data-prior="${saved?.id || ""}">
+      <fieldset><legend>确认事实主张 ${esc(item.id)}</legend>
+      <label><input type="checkbox" name="material" ${saved?.material === false ? "" : "checked"}> 实质性主张</label>
+      <p><label>核查结论 <select name="outcome" required><option value="">请选择</option>${choices}</select></label></p>
+      ${witnesses ? `<p>确认支持来源</p><p>${witnesses}</p>` : "<p>当前没有可确认的支持来源。</p>"}
+      <label>确认依据 <textarea class="textarea" name="basis" required minlength="2" maxlength="500" rows="2">${esc(saved?.basis || "")}</textarea></label>
+      <button class="btn btn-ghost btn-inline" type="submit">保存主张确认</button>
+      <p data-confirm-error role="alert"></p></fieldset></form>`;
+  }
+  return html;
+}
+
+function bindCredibilityCandidate(host, experienceId, token) {
+  const endpoint = "/experiences/" + experienceId + "/ai-credibility";
+  const button = host.querySelector("[data-open-credibility]");
+  const content = host.querySelector("[data-credibility-content]");
+  const active = () => host.isConnected && state.token === token;
+  function show(result, focus = false) {
+    content.dataset.report = result.report_id || "";
+    content.innerHTML = renderCredibilityCandidate(result);
+    if (focus) content.querySelector("[data-ai-credibility-state]").focus();
+  }
+  button.addEventListener("click", async () => {
+    button.disabled = true;
+    content.textContent = "正在读取可信度候选…";
+    try {
+      const result = await api(endpoint);
+      if (active()) show(result, true);
+    } catch {
+      if (active()) content.textContent = "暂时无法读取可信度候选，请重试。";
+    } finally {
+      button.disabled = false;
+    }
+  });
+  content.addEventListener("submit", async event => {
+    const form = event.target.closest("[data-confirm-credibility]");
+    if (!form || !active()) return;
+    event.preventDefault();
+    const fields = new FormData(form);
+    const save = form.querySelector("button[type=submit]");
+    const note = form.querySelector("[data-confirm-error]");
+    save.disabled = true;
+    note.textContent = "";
+    try {
+      const result = await api(endpoint + "/" + form.dataset.confirmCredibility, {method: "PUT", body: {
+        report_id: Number(content.dataset.report), prior_id: Number(form.dataset.prior) || null,
+        material: fields.has("material"), outcome: fields.get("outcome"), basis: fields.get("basis"),
+        support_ids: fields.getAll("support").map(Number),
+      }});
+      if (active() && form.isConnected) show(result, true);
+    } catch (error) {
+      if (active() && form.isConnected) note.textContent = error.message || "保存失败，请刷新后重试。";
+    } finally {
+      save.disabled = false;
+    }
+  });
+}
+
 function bindAIReviewControls(root) {
   const token = state.token;
   root.querySelectorAll("[data-ai-review]").forEach(button => {
@@ -447,6 +561,13 @@ function bindAIReviewControls(root) {
         const result = await api("/experiences/" + button.dataset.aiReview + "/ai-review");
         if (!panel.isConnected || state.token !== token) return;
         panel.innerHTML = renderAIReviewStatus(result);
+        if (result.credibility_pilot) {
+          panel.insertAdjacentHTML("beforeend", `<section>
+            <button class="btn btn-ghost btn-inline" type="button" data-open-credibility>查看可信度候选</button>
+            <div data-credibility-content aria-live="polite"></div>
+          </section>`);
+          bindCredibilityCandidate(panel.lastElementChild, button.dataset.aiReview, token);
+        }
         button.textContent = "刷新 AI 核查进度";
       } catch {
         if (panel.isConnected && state.token === token) panel.textContent = "暂时无法读取核查进度，请重试。";
