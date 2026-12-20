@@ -17,7 +17,7 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from ..config import settings
 from ..database import SessionLocal
-from ..models import LLMAdmissionState, LLMAttempt, utcnow
+from ..models import LLMAdmissionState, CourseVerificationReport, LLMAttempt, utcnow
 
 GLM_MODEL = "glm-4.7-flash"
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
@@ -118,9 +118,10 @@ def initialize_admission(db) -> None:
 
 @dataclass(frozen=True)
 class ReviewDispatch:
-    job_id: int
+    job_id: int | None
     stage: str
     authorize: Callable[[], str]
+    course_report_id: int | None = None
 
 
 review_dispatch: ContextVar[ReviewDispatch | None] = ContextVar("llm_review_dispatch", default=None)
@@ -173,8 +174,19 @@ def _admit(profile: Profile, dispatch: ReviewDispatch | None, timeout: float, re
         model = shared.breakers.get(model_key, {})
         records = LLMAttempt
         if dispatch:
+            if dispatch.course_report_id is not None:
+                run = db.get(CourseVerificationReport, dispatch.course_report_id)
+                if run is None:
+                    raise Unavailable("verification_disabled", retry=False, fallback=False)
+                reports = select(CourseVerificationReport.id).where(
+                    CourseVerificationReport.application_id == run.application_id,
+                    CourseVerificationReport.application_version == run.application_version,
+                )
+                scope = records.course_report_id.in_(reports)
+            else:
+                scope = records.job_id == dispatch.job_id
             review = db.execute(select(func.count(), func.coalesce(func.sum(records.cost_micro_cny), 0))
-                                .where(records.job_id == dispatch.job_id)).one()
+                                .where(scope)).one()
             if review[0] >= settings.llm_review_requests or (
                 settings.llm_review_cost and review[1] + reserve > settings.llm_review_cost
             ):
@@ -198,7 +210,9 @@ def _admit(profile: Profile, dispatch: ReviewDispatch | None, timeout: float, re
         )).one()
         if count >= settings.llm_requests_per_minute:
             raise Unavailable("verification_rate_limited", delay=max(1, math.ceil((oldest - recent).total_seconds())))
-        attempt = records(job_id=dispatch.job_id if dispatch else None, stage=dispatch.stage if dispatch else "interactive",
+        attempt = records(job_id=dispatch.job_id if dispatch else None,
+                          course_report_id=dispatch.course_report_id if dispatch else None,
+                          stage=dispatch.stage if dispatch else "interactive",
                           provider=profile.provider, model=profile.model, model_identity=profile.identity,
                           quota_group=profile.group, started_at=now, expires_at=now + timedelta(seconds=timeout + 2),
                           cost_micro_cny=reserve)

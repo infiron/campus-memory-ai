@@ -168,6 +168,17 @@ Verified on 2026-12-13 with synthetic SQLite data and targeted headless Chrome c
 | FR-09 and D-05 | The reviewer panel displays candidate A, S/T/D suggestions and a separate total where existing eligibility supplies authoritative S/T/D. Existing scoring and historical replay regression cases still apply. |
 | FR-10/16/18 | Reviewer or administrator access, self-review exclusion, opt-in synthetic gate and contributor privacy. See [TEST_REPORT.md](TEST_REPORT.md) for the API and browser results. |
 
+## AI-6 course verification and synthetic acceptance
+
+| Scope | Current status and next acceptance gate |
+|---|---|
+| FR-01–10 and applicable AT-01–40 | Core submissions, search, scoped Q&A, source eligibility and historical replay are implemented with local scenario evidence. Integrated public AI credibility and ordinary Q&A use of the worker's findings and local reranking remain partial. |
+| FR-11–15 and AT-14/33–35/38 | Feedback reporting, supplemental workflow and source-lifecycle checks have local coverage. Structured citation storage and AI feedback revalidation remain to be implemented. |
+| FR-16–18 and AT-39 | Existing account roles and privacy gates remain. AI-8 would require an approved role amendment and replacement-workflow acceptance. |
+| FR-19/20 and AT-41–52 | AI-6.1 adds scoped official evidence, conflict and duplicate recommendations, invalidation and linked manual confirmation. AI-6.2 implements the approved synthetic exception to FR-19-08/10. Focused tests check real-user exclusion, approval, targeted returns, stale/duplicate and failure holds, audit, rollback and evidence suspension. SQLite migration and desktop/mobile Chrome checks passed locally with synthetic data. Existing staff paths and FR-19-14 remain covered. |
+| NFR-01–11 and CR-01–08 | Preserve the granular baseline acceptance below and in the handover. Provider-quality evaluation, broader browser and performance evidence, real failover, deployment and formal delivery remain open. |
+| P0/P1/P2 and competition amendments | Prioritize core workflow and end-to-end presentation acceptance. Keep deferred feedback governance, role transformation and public score/Q&A integration visible in their original requirement rows. |
+
 ## Competition AI-4 decision policy
 
 | V1.2 linkage | AI-4 increment | Acceptance |

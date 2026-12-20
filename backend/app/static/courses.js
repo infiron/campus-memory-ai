@@ -194,6 +194,118 @@ function mountMyCourseApplications(host) {
   load();
 }
 
+function bindCourseVerification(host, item, admin) {
+  const root = `/course-applications/${item.id}`;
+  const decision = host.parentElement.querySelector("[data-course-decision]");
+  const token = state.token;
+  const active = () => host.isConnected && token === state.token;
+  const result = host.querySelector("[data-verification-result]");
+  const error = host.querySelector("[data-verification-error]");
+  const states = {recommend: "建议管理员确认", duplicate: "目录已有匹配课程",
+    possible_duplicate: "可能重复", supplement: "建议补证", conflict: "存在冲突",
+    stale: "核查依据已变更", unavailable: "核查暂不可用", running: "核查中", held: "待人工核查", executed: "已执行合成试点处理"};
+
+  function render(data) {
+    const report = data.report;
+    if (decision?.dataset.verificationReport && (!report || report.state !== "recommend" ||
+        Number(decision.dataset.verificationReport) !== report.id)) delete decision.dataset.verificationReport;
+    result.innerHTML = `${report ? `<p><strong>${esc(states[report.state])}</strong> ${esc(report.reason || "")}</p>
+      ${report.provider ? `<p class="small">模型 ${esc(report.provider.provider)} / ${esc(report.provider.model)}</p>` : ""}
+      ${report.citations?.length ? `<p>已校验原文引用 ${esc(report.citations.length)} 条</p>` : ""}
+      ${report.candidates?.length ? `<ul>${report.candidates.map(c => `<li>${esc(c.name)} · ${esc(c.code || "编号未注明")}</li>`).join("")}</ul>` : ""}
+      ${admin && report.state === "recommend" && decision ? '<button type="button" class="btn btn-ghost" data-use-course-report>关联此建议</button>' : ""}
+      ${report.state === "supplement" && decision ? '<button type="button" class="btn btn-ghost" data-copy-course-reason>填入补证理由</button>' : ""}` : "<p>暂无核查报告。</p>"}
+      ${data.evidence.map(entry => `<details><summary>官方依据 #${entry.id} · ${entry.authorized_for_ai ? "已授权核查" : "仅人工查阅"}</summary>
+        <p>${esc(entry.school)} · ${esc(entry.name)} · ${esc(entry.code || "编号未注明")}</p>
+        <blockquote>${esc(entry.excerpt)}</blockquote><p>核实依据 ${esc(entry.verification_basis)}</p>
+        <p>授权记录 ${esc(entry.authorization_reference)}</p>
+        ${admin ? `<button type="button" class="btn btn-ghost" data-revoke-course-proof="${entry.id}">撤销此依据</button>` : ""}
+      </details>`).join("")}`;
+    result.querySelector("[data-use-course-report]")?.addEventListener("click", () => {
+      decision.dataset.verificationReport = report.id;
+      error.textContent = "已关联核查建议。管理员仍须复核并确认。";
+    });
+    result.querySelector("[data-copy-course-reason]")?.addEventListener("click", () => {
+      decision.elements.reason.value = report.reason;
+      decision.elements.reason.focus();
+    });
+    result.querySelectorAll("[data-revoke-course-proof]").forEach(button => {
+      button.onclick = () => perform(button, async () => {
+        const reason = prompt("请填写撤销官方依据的理由");
+        if (!reason?.trim()) return;
+        await api(root + "/official-evidence/" + button.dataset.revokeCourseProof + "/revoke",
+                  {method: "POST", body: {reason}});
+        await refresh();
+        if (host.closest("[data-catalog]")) {
+          host.closest("[data-catalog]").querySelector("[data-filter]").requestSubmit();
+        }
+      });
+    });
+  }
+
+  async function refresh() {
+    const data = await api(root + "/course-verification");
+    if (active()) render(data);
+  }
+
+  async function perform(button, action) {
+    button.disabled = true;
+    error.textContent = "";
+    try {
+      await action();
+    } catch (err) {
+      if (active()) error.textContent = err.message;
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  const read = host.querySelector("[data-show-course-report]");
+  const run = host.querySelector("[data-run-course-report]");
+  read.onclick = () => perform(read, refresh);
+  if (run) run.onclick = () => perform(run, async () => {
+    result.textContent = "正在核查…";
+    const report = await api(root + "/course-verification", {method: "POST", body: {version: item.version}});
+    if (active() && report.state === "executed") {
+      const receipt = document.createElement("p");
+      receipt.setAttribute("role", "status");
+      receipt.textContent = report.reason;
+      const article = host.closest("article");
+      article.replaceChildren(article.querySelector(".result-title"), receipt);
+    } else if (active()) await refresh();
+  });
+  const evidenceForm = host.querySelector("[data-course-official-form]");
+  if (evidenceForm) evidenceForm.onsubmit = event => {
+    event.preventDefault();
+    const button = evidenceForm.querySelector("button");
+    const body = Object.fromEntries(new FormData(evidenceForm));
+    body.authorized_for_ai = evidenceForm.elements.authorized_for_ai.checked;
+    perform(button, async () => {
+      await api(root + "/official-evidence", {method: "POST", body});
+      evidenceForm.reset();
+      await refresh();
+    });
+  };
+}
+
+function courseVerificationPanel(item, admin, {closed = false, suspended = false} = {}) {
+  const fields = [["school", "官方学校", 160], ["name", "官方课程名", 160], ["code", "官方编号", 40],
+    ["url", "官方记录地址", 2000], ["verification_basis", "独立核实依据", 500],
+    ["authorization_reference", "授权记录", 500]];
+  return `<section data-course-verification="${item.id}">
+    <h4>AI 课程核查（合成试点）</h4>
+    <button type="button" class="btn btn-ghost" data-show-course-report>查看核查报告</button>
+    ${closed ? "" : '<button type="button" class="btn btn-ghost" data-run-course-report>运行课程核查</button>'}
+    ${admin && (!closed || suspended) ? `<details><summary>登记独立核实的官方依据</summary>
+      <form data-course-official-form class="form-grid">
+      ${fields.map(([name, label, length]) => `<label class="field">${label}<input class="input" name="${name}"
+       maxlength="${length}" ${name === "code" ? "" : "required"}></label>`).join("")}
+      <label class="field">官方原文摘录<textarea class="textarea" name="excerpt" required maxlength="1200"></textarea></label>
+      <label><input type="checkbox" name="authorized_for_ai"> 已确认获准用于 AI 核查</label>
+      <button class="btn btn-ghost" type="submit">保存官方依据</button></form></details>` : ""}
+    <p role="status" data-verification-error></p><div aria-live="polite" data-verification-result></div></section>`;
+}
+
 async function loadCourseReview(panel, stage) {
   const admin = roleHas("admin"), confirming = stage === "pending_admin";
   panel.textContent = "正在读取课程申请…";
@@ -206,6 +318,7 @@ async function loadCourseReview(panel, stage) {
       const button = (text,value,style="ghost") => `<button class="btn btn-${style}" name="action" value="${value}">${text}</button>`;
       return `<article class="result-item">${courseApplicationDetails(item,true)}
         ${candidates.length ? `<ul class="notice warning">${candidates.map(course => `<li>已有课程 #${course.id} · ${esc(course.name)} · ${esc(course.code || "编号未注明")} · ${course.active ? "启用" : "停用"}</li>`).join("")}</ul>` : ""}
+        ${item.course_verification_pilot ? courseVerificationPanel(item, admin) : ""}
         ${item.applicant_id !== state.user?.id ? `<form data-course-decision="${item.id}" style="margin-top:12px">
           ${confirming ? "" : '<label class="field"><span class="field-label">核实依据</span><textarea name="verification" class="textarea small" maxlength="2000"></textarea></label>'}
           <label class="field"><span class="field-label">处理理由（退回、拒绝和直接确认时必填）</span><input class="input" name="reason" maxlength="2000"></label>
@@ -213,20 +326,28 @@ async function loadCourseReview(panel, stage) {
             <select class="select" name="existing_course_id"><option value="">核对后选择课程</option>
               ${activeMatches.map(course => `<option value="${course.id}">#${course.id} · ${esc(course.name)} · ${esc(course.code || "编号未注明")}</option>`).join("")}
             </select></label>` : ""}
+          ${admin && item.course_verification_pilot ? '<label><input type="checkbox" name="course_verification_exception"> 人工例外：已核对冲突或失效建议</label>' : ""}
           ${courseFormMessage}<div class="form-footer">
           ${confirming ? "" : button("核实通过","verify","primary")}
           ${admin && (!candidates.length || activeMatches.length) ? button(confirming ? "确认启用" : "例外直接核实并确认", confirming ? "approve" : "direct_approve","primary") : ""}
           ${button("退回修改","return")}${button("拒绝","reject")}</div></form>` : '<p class="small muted">本人申请由其他有权限的人员处理。</p>'}</article>`;
     }).join("") : emptyState("暂无待处理的课程申请","新申请会显示在对应的审核阶段。");
+    for (const host of panel.querySelectorAll("[data-course-verification]")) {
+      const item = results.find(row => row.id === Number(host.dataset.courseVerification));
+      bindCourseVerification(host, item, admin);
+    }
     for (const form of panel.querySelectorAll("[data-course-decision]")) {
       const item = results.find(row => row.id === Number(form.dataset.courseDecision));
       bindCourseForm(form, async action => {
         if (!action) return;
         const body = courseValues(form);
+        delete body.course_verification_exception;
         if (["approve", "direct_approve"].includes(action)) {
+          if (form.elements.course_verification_exception?.checked) body.acknowledge_course_verification_exception = true;
           if (form.elements.existing_course_id && !body.existing_course_id) throw new Error("请先核对并选择要关联的课程。");
           if (!confirm(body.existing_course_id ? "确认关联所选的已启用课程？" : "确认将这门课程加入启用目录？")) return;
           if (body.existing_course_id) body.existing_course_id = Number(body.existing_course_id);
+          else if (form.dataset.verificationReport) body.verification_report_id = Number(form.dataset.verificationReport);
         } else {
           delete body.existing_course_id;
         }
@@ -294,8 +415,13 @@ function mountCourseCatalog(host) {
         · ${esc(item.default_term || "学期未注明")} · ${item.experience_count} 条经验 · ${item.source_count} 条来源</div></div>
         ${tag(item.active ? "启用" : "停用",item.active ? "green" : "gray")}</div><div class="result-actions">
         <button type="button" class="btn btn-ghost" data-edit-catalog="${item.id}">修改</button>
-        <button type="button" class="btn btn-ghost" data-toggle-catalog="${item.id}">${item.active ? "停用" : "启用"}</button></div></article>`).join("")
+        <button type="button" class="btn btn-ghost" data-toggle-catalog="${item.id}">${item.active ? "停用" : "启用"}</button></div>
+        ${item.synthetic_admission ? courseVerificationPanel({id: item.synthetic_admission.application_id},
+          true, {closed: true, suspended: item.synthetic_admission.suspended}) : ""}</article>`).join("")
         : emptyState("未找到课程","可修改筛选条件或登记新课程。");
+      for (const host of display.querySelectorAll("[data-course-verification]")) {
+        bindCourseVerification(host, {id: Number(host.dataset.courseVerification)}, true);
+      }
       for (const button of display.querySelectorAll("[data-edit-catalog],[data-toggle-catalog]")) {
         const item = results.find(row => row.id === Number(button.dataset.editCatalog || button.dataset.toggleCatalog));
         button.onclick = () => edit(item, Boolean(button.dataset.toggleCatalog));

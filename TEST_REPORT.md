@@ -1,5 +1,33 @@
 # 本地验证记录
 
+## AI-6.2 controlled synthetic course approval
+
+Verified locally on 2026-12-20 with synthetic fixtures and mocked providers. The default configuration leaves automatic course execution off.
+
+| Check | Result |
+| --- | --- |
+| Focused backend | 42 passed across course execution, verification and management. Cases include concurrent approval, exact and semantic duplicates, pending applications, private evidence, targeted returns, provider failures, malformed output, manual confirmation, revocation, restoration and transactional rollback. |
+| Full backend | 341 passed, 3 opt-in Ollama checks skipped. The existing Starlette/AnyIO deprecation warning remains. |
+| SQLite upgrade | Passed. Booted an existing AI-6.1 seeded database twice with the new code. The additive admission table has three unique references. All four original courses and all 29 published experience links were preserved. |
+| Chrome desktop and mobile | Passed at 1280×900 and 390×844. Verified the targeted return, automatic admission receipt, contributor privacy, semantic duplicate hold, evidence revocation, denied restoration without fresh evidence and successful manual restoration of the same course ID. |
+
+Qwen's initial three-call live integration remains passed. Complete GLM-4.7-Flash live acceptance, real cross-provider failover, pinned-model quality evaluation, automatic publication model approval, real-user automation and production database acceptance remain open. AI-7 has not started.
+
+## AI-6.1 course verification recommendations
+
+Verified on 2026-12-20 using disposable SQLite and mocked providers.
+
+| Check | Result |
+|---|---|
+| Focused backend | 27 passed for course verification and existing course management. Cases cover independent evidence, missing codes, cross-school isolation, duplicate identity, invalid citations, provider failure, revocation, stale and superseded reports, administrator exception handling and existing concurrency and rollback guards. |
+| Full backend | 326 passed, including 12 AI-6.1 cases. Three opt-in Ollama checks skipped. The existing Starlette/AnyIO deprecation warning remains. |
+| Additional boundary probes | Both passed. Repeated runs on one application revision shared a request budget, and revocation during a mocked response discarded the result. |
+| Additive migration | The previous SQLite schema upgraded twice with four existing course IDs and 29 published experience links preserved. The two private tables, synthetic marker and course-specific LLM attempt reference were added. |
+| Desktop and mobile Chrome | Passed at 1280×900 and 390×844. Verified suggested supplementation, official evidence registration, recommendation, existing manual confirmation, potential duplicate, contributor privacy and stale-report masking after revocation. |
+| Provider scope | LLM and embeddings were mocked. No external requests or paid usage. GLM remains primary and Qwen remains secondary. |
+
+The pilot accepts one independently verified authorized official record for a complete new identity. It distinguishes incomplete and conflicting information, exact and potential duplicates, stale evidence and unavailable providers. Linked recommendations are rechecked inside the existing manual confirmation transaction. AI-6.2 synthetic execution is covered in the section above. Production database acceptance, pinned-model quality, real-provider failover and AI-7 remain open.
+
 ## AI-5 reviewer credibility pilot
 
 Verified on 2026-12-19 with disposable synthetic SQLite databases and mocked providers.

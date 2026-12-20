@@ -48,6 +48,7 @@ class CourseApplication(Base):
     __tablename__ = "course_applications"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     applicant_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    demo_data: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     school: Mapped[str] = mapped_column(String(160), default="")
     name: Mapped[str] = mapped_column(String(160), default="")
     code: Mapped[str] = mapped_column(String(40), default="")
@@ -69,6 +70,44 @@ class CourseApplication(Base):
     submitted_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class CourseOfficialEvidence(Base):
+    __tablename__ = "course_official_evidence"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    application_id: Mapped[int] = mapped_column(ForeignKey("course_applications.id"), index=True)
+    verified_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    verified_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    facts: Mapped[dict] = mapped_column(JSON)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime)
+
+
+class CourseVerificationReport(Base):
+    __tablename__ = "course_verification_reports"
+    __table_args__ = (Index("ix_course_verification_application_version", "application_id", "application_version"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    application_id: Mapped[int] = mapped_column(ForeignKey("course_applications.id"))
+    application_version: Mapped[int] = mapped_column(Integer)
+    requested_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    policy: Mapped[str] = mapped_column(String(40))
+    fingerprint: Mapped[str] = mapped_column(String(64))
+    state: Mapped[str] = mapped_column(String(30))
+    result: Mapped[dict] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class CourseAutomaticAdmission(Base):
+    __tablename__ = "course_automatic_admissions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    application_id: Mapped[int] = mapped_column(ForeignKey("course_applications.id"), unique=True)
+    report_id: Mapped[int] = mapped_column(ForeignKey("course_verification_reports.id"), unique=True)
+    course_id: Mapped[int] = mapped_column(ForeignKey("courses.id"), unique=True)
+    support_ids: Mapped[list[int]] = mapped_column(JSON)
+    suspended_at: Mapped[datetime | None] = mapped_column(DateTime)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
 class Experience(Base):
@@ -117,6 +156,7 @@ class LLMAttempt(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     job_id: Mapped[int | None] = mapped_column(ForeignKey("ai_review_jobs.id"), index=True)
+    course_report_id: Mapped[int | None] = mapped_column(ForeignKey("course_verification_reports.id"), index=True)
     quota_group: Mapped[str] = mapped_column(String(150), index=True)
     stage: Mapped[str] = mapped_column(String(30))
     model_identity: Mapped[str] = mapped_column(String(64))

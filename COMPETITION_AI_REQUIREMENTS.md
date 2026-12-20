@@ -78,11 +78,26 @@ The candidate uses `C = 0.40A + 0.25S + 0.20T + 0.15D` when the submission alrea
 
 The pilot adds an audit trail for human confirmations and leaves live scoring, source eligibility, rule versions, rankings, ties and saved replay on their existing paths. Qwen's initial three-call integration passed. Full GLM live verification, real failover, pinned-model quality, automatic publication approval and real-user automation remain open. AI-6 requires review of this synthetic acceptance.
 
+## AI-6.1 course verification recommendations
+
+The opt-in synthetic pilot adds staff-only course reports to FR-19/20. Staff register an independently verified official record and its authorization separately from the private application. One official record can establish the institution, course title and code. Missing codes, conflicting fields, exact matches and possible semantic matches receive separate recommendations. Applicant notes and links remain outside provider inputs under FR-19-14. No web fetching is performed.
+
+The verifier uses the catalog's existing normalized identity rule first. It compares only enabled catalog candidates in the same institution for optional semantic review. Distinct verified codes for the same name retain separate identities. Source quotes and candidate IDs must refer to the bounded inputs. Model failure holds the recommendation. A selected report must still pass version, identity, evidence and catalog checks inside the administrator's confirmation transaction.
+
+FR-19-08/10/11 govern verification, administrative confirmation and documented exceptions in this milestone.
+
+## AI-6.2 controlled synthetic course admission
+
+The approved exception to FR-19-08 and FR-19-10 permits a staff-triggered backend decision on a server-marked synthetic application in the initial review queue. Both course pilot flags and demo seeding must be enabled in development or test. The execution flag defaults to false. A current, validated positive report must cite independently verified and authorized official evidence for the same institution, course title and nonempty code. The catalog lock serializes identity, report, exact duplicate and in-flight application checks. Semantic candidates, conflicting evidence, provider failure and invalid output leave the application for staff. FR-19-11 manual exceptions and FR-19-14 restrictions on applicant materials continue to apply.
+
+A deterministic missing code, missing authorized official record or missing code in that record can return the application with a specific note. The same gap can trigger only one automatic return per application. A model's insufficient-evidence verdict remains advisory. Approval creates the stable course ID, links the application, persists report and support references, and records the system actor atomically. Revocation of the last supporting record suspends the course and preserves its links and history. An administrator can restore that ID after independently verifying fresh authorized evidence.
+
+Real-user automation, full AI-7 governance, AI-8 role migration, public AI credibility, ordinary Q&A integration, formal evaluations and cloud deployment remain open.
+
 ## Proposed changes for later phases
 
 | Phase | Proposal and affected V1.2 requirements |
 |---|---|
-| AI-6 | Amend routine course approval under FR-19/20 after trusted course verification and insufficient-evidence paths are validated. |
 | AI-7 | Complete structured citation feedback first. Add feedback revalidation, governed correction and maintenance under FR-11–15. Preserve existing authorization and historical-answer masking. |
 | AI-8 | Amend role dependencies in FR-05/10/16/17/19 after the automated workflows pass acceptance. Preserve restricted administration and appeals. |
 

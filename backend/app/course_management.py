@@ -8,7 +8,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from .database import get_db
-from .models import Course, CourseApplication, CourseCatalogState, Experience, OperationLog, SourceRecord, User, utcnow
+from .models import Course, CourseApplication, CourseAutomaticAdmission, CourseCatalogState, Experience, OperationLog, SourceRecord, User, utcnow
 from .security import has_role, require_roles
 from .services.input_policy import privacy_warnings, validate_source_url
 
@@ -54,6 +54,8 @@ class Decision(Version):
     reason: str = Field("", max_length=2000)
     verification: str = Field("", max_length=2000)
     existing_course_id: int | None = Field(None, ge=1)
+    verification_report_id: int | None = Field(None, ge=1, le=2**63 - 1)
+    acknowledge_course_verification_exception: bool = False
 
 
 def initialize_catalog_lock(db: Session) -> None:
@@ -132,7 +134,10 @@ def check_fields(fields, *, complete: bool = False, require_evidence: bool = Tru
 
 
 def audit(db, actor, action, target, target_id, **details):
-    db.add(OperationLog(actor_id=actor.id, action=action, target_type=target, target_id=str(target_id),
+    if actor is None:
+        details["actor_type"] = "system"
+    db.add(OperationLog(actor_id=actor.id if actor is not None else None,
+                        action=action, target_type=target, target_id=str(target_id),
                         result="success", details=details))
 
 
@@ -201,6 +206,8 @@ def list_queue(stage: Literal["pending_review", "pending_admin"] = "pending_revi
                db: Session = Depends(get_db), user: User = Depends(reviewer_role)):
     if stage == "pending_admin" and not has_role(user, "admin"):
         raise HTTPException(403, "只有管理员可查看待确认队列")
+    from .services.course_verification import enabled
+
     rows = db.scalars(select(CourseApplication).where(CourseApplication.status == stage)
                       .order_by(CourseApplication.submitted_at, CourseApplication.id))
     results = []
@@ -208,6 +215,7 @@ def list_queue(stage: Literal["pending_review", "pending_admin"] = "pending_revi
         candidates = matching_summaries(db, row)
         results.append(application_view(row, include_review_basis=True) | {
             "candidate": candidates[0] if candidates else None, "candidates": candidates,
+            "course_verification_pilot": enabled(row) and row.applicant_id != user.id,
         })
     return {"results": results}
 
@@ -300,6 +308,18 @@ def decide(application_id: int, body: Decision, db: Session = Depends(get_db), u
     if body.existing_course_id and action not in {"approve", "direct_approve"}:
         raise HTTPException(422, "仅在最终确认时可以关联已有课程")
 
+    if body.verification_report_id is not None:
+        if action not in {"approve", "direct_approve"} or body.existing_course_id is not None:
+            raise HTTPException(422, "课程核查建议仅用于管理员确认新课程")
+        from .services.course_verification import check_confirmation
+        check_confirmation(db, row, body.verification_report_id)
+    manual_exception = False
+    if action in {"approve", "direct_approve"} and body.verification_report_id is None:
+        from .services.course_verification import requires_manual_exception
+        manual_exception = requires_manual_exception(db, row)
+        if manual_exception and (not body.acknowledge_course_verification_exception or len(reason) < 2):
+            raise HTTPException(409, "请确认已人工核对冲突或失效建议，并填写例外处理理由")
+
     now = utcnow()
     stage = "confirm" if before == "pending_admin" or action == "direct_approve" else "review"
     if before == "pending_review":
@@ -331,20 +351,28 @@ def decide(application_id: int, body: Decision, db: Session = Depends(get_db), u
     row.version += 1
     row.updated_at = now
     audit(db, user, f"course_application.{action}", "course_application", row.id,
-          before=before, after=row.status, reason=reason, verification=verification, course_id=row.course_id)
+          before=before, after=row.status, reason=reason, verification=verification, course_id=row.course_id,
+          **({"verification_report_id": body.verification_report_id} if body.verification_report_id else {}),
+          **({"course_verification_exception": True} if manual_exception else {}))
     db.commit()
     return application_view(row, include_review_basis=True)
 
 
-def catalog_rows(db: Session, school: str, query: str, status: str):
+def catalog_rows(db: Session, school: str, query: str, status: str, actor: User):
     experiences = select(func.count(Experience.id)).where(Experience.course_id == Course.id).scalar_subquery()
     sources = select(func.count(SourceRecord.id)).where(SourceRecord.course_id == Course.id).scalar_subquery()
-    stmt = select(Course, experiences, sources).order_by(Course.school, Course.name, Course.id)
+    from .services.course_verification import enabled
+    stmt = (select(Course, experiences, sources, CourseAutomaticAdmission, CourseApplication)
+            .outerjoin(CourseAutomaticAdmission, CourseAutomaticAdmission.course_id == Course.id)
+            .outerjoin(CourseApplication, CourseAutomaticAdmission.application_id == CourseApplication.id)
+            .order_by(Course.school, Course.name, Course.id))
     if status != "all":
         stmt = stmt.where(Course.active.is_(status == "active"))
     return [
         catalog_view(course) | {"experience_count": exp_count, "source_count": source_count}
-        for course, exp_count, source_count in db.execute(stmt)
+        | ({"synthetic_admission": {"application_id": application.id, "suspended": admission.suspended_at is not None}}
+           if application and enabled(application) and application.applicant_id != actor.id else {})
+        for course, exp_count, source_count, admission, application in db.execute(stmt)
         if key(school) in key(course.school) and (key(query) in key(course.name) or key(query) in key(course.code))
     ]
 
@@ -353,7 +381,7 @@ def catalog_rows(db: Session, school: str, query: str, status: str):
 def list_catalog(school: str = Query("", max_length=160), q: str = Query("", max_length=160),
                  status: Literal["all", "active", "inactive"] = "all",
                  db: Session = Depends(get_db), user: User = Depends(admin_role)):
-    return {"results": catalog_rows(db, school, q, status)}
+    return {"results": catalog_rows(db, school, q, status, user)}
 
 
 @router.post("/admin/courses", status_code=201)
@@ -407,10 +435,15 @@ def toggle_course(course_id: int, body: CourseToggle, db: Session = Depends(get_
         return catalog_view(row)
     if body.active and find_course(db, row, exclude=row.id):
         raise HTTPException(409, "目录中存在重复课程，请核查后再恢复")
+    restoration = {}
+    if body.active:
+        from .services.course_verification import restore_auto_admission
+        restoration = restore_auto_admission(db, row)
     previous = row.active
     row.active = body.active
     row.version += 1
-    audit(db, user, "course.visibility", "course", row.id, previous=previous, new=row.active, reason=reason)
+    audit(db, user, "course.visibility", "course", row.id, previous=previous, new=row.active,
+          reason=reason, **restoration)
     db.commit()
     return catalog_view(row)
 

@@ -466,7 +466,10 @@ def create_app() -> FastAPI:
     app = FastAPI(title=settings.app_name, version="0.1.0", description="基于校园课程经验的可追溯知识传承原型", lifespan=lifespan)
     origins = [origin.strip() for origin in settings.cors_origins.split(",") if origin.strip()]
     app.add_middleware(CORSMiddleware, allow_origins=origins, allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
+    from .services.course_verification import router as course_verification_router
+
     app.include_router(course_router)
+    app.include_router(course_verification_router)
     app.include_router(maintenance_router)
     app.include_router(insights_router)
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")

@@ -20,6 +20,19 @@ def get_db():
 def ensure_schema_compatibility() -> None:
     """Add optional fields needed by existing local databases."""
     tables = set(inspect(engine).get_table_names())
+    if "course_applications" in tables and "demo_data" not in {
+        column["name"] for column in inspect(engine).get_columns("course_applications")
+    }:
+        with engine.begin() as connection:
+            connection.execute(text("ALTER TABLE course_applications ADD COLUMN demo_data BOOLEAN NOT NULL DEFAULT FALSE"))
+    if "llm_attempts" in tables and "course_report_id" not in {
+        column["name"] for column in inspect(engine).get_columns("llm_attempts")
+    }:
+        with engine.begin() as connection:
+            connection.execute(text(
+                "ALTER TABLE llm_attempts ADD COLUMN course_report_id INTEGER REFERENCES course_verification_reports(id)"
+            ))
+            connection.execute(text("CREATE INDEX ix_llm_attempts_course_report_id ON llm_attempts (course_report_id)"))
     if "users" in tables:
         user_columns = {column["name"] for column in inspect(engine).get_columns("users")}
         optional = {
