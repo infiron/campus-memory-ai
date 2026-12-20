@@ -64,6 +64,7 @@ class Settings:
     embedding_dimensions: int = int(os.getenv("EMBEDDING_DIMENSIONS", "1024"))
     embedding_timeout_seconds: float = float(os.getenv("EMBEDDING_TIMEOUT_SECONDS", "15"))
     ai_course_review: bool = os.getenv("AI_COURSE_REVIEW", "false").lower() in {"1", "true", "yes", "on"}
+    ai_feedback_review: bool = os.getenv("AI_FEEDBACK_REVIEW", "false").lower() in {"1", "true", "yes", "on"}
     ai_course_auto_execution: bool = os.getenv("AI_COURSE_AUTO_EXECUTION", "false").lower() in {"1", "true", "yes", "on"}
     ai_review_action_mode: str = os.getenv("AI_REVIEW_ACTION_MODE", "recommend").strip().lower()
     ai_review_credibility: bool = os.getenv("AI_REVIEW_CREDIBILITY", "false").lower() in {"1", "true", "yes", "on"}

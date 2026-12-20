@@ -33,6 +33,14 @@ def ensure_schema_compatibility() -> None:
                 "ALTER TABLE llm_attempts ADD COLUMN course_report_id INTEGER REFERENCES course_verification_reports(id)"
             ))
             connection.execute(text("CREATE INDEX ix_llm_attempts_course_report_id ON llm_attempts (course_report_id)"))
+    if "llm_attempts" in tables and "feedback_report_id" not in {
+        column["name"] for column in inspect(engine).get_columns("llm_attempts")
+    }:
+        with engine.begin() as connection:
+            connection.execute(text(
+                "ALTER TABLE llm_attempts ADD COLUMN feedback_report_id INTEGER REFERENCES feedback_verification_reports(id)"
+            ))
+            connection.execute(text("CREATE INDEX ix_llm_attempts_feedback_report_id ON llm_attempts (feedback_report_id)"))
     if "users" in tables:
         user_columns = {column["name"] for column in inspect(engine).get_columns("users")}
         optional = {
@@ -140,6 +148,9 @@ def ensure_schema_compatibility() -> None:
         if "resolution_log_id" not in feedback_columns:
             with engine.begin() as connection:
                 connection.execute(text("ALTER TABLE feedback ADD COLUMN resolution_log_id INTEGER REFERENCES operation_logs(id)"))
+        if "user_id" in feedback_columns and "demo_review" not in feedback_columns:
+            with engine.begin() as connection:
+                connection.execute(text("ALTER TABLE feedback ADD COLUMN demo_review BOOLEAN NOT NULL DEFAULT FALSE"))
         if "user_id" in feedback_columns:
             with engine.begin() as connection:
                 if "submission_digest" not in feedback_columns:

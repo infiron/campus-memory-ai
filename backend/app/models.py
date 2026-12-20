@@ -157,6 +157,7 @@ class LLMAttempt(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     job_id: Mapped[int | None] = mapped_column(ForeignKey("ai_review_jobs.id"), index=True)
     course_report_id: Mapped[int | None] = mapped_column(ForeignKey("course_verification_reports.id"), index=True)
+    feedback_report_id: Mapped[int | None] = mapped_column(ForeignKey("feedback_verification_reports.id"), index=True)
     quota_group: Mapped[str] = mapped_column(String(150), index=True)
     stage: Mapped[str] = mapped_column(String(30))
     model_identity: Mapped[str] = mapped_column(String(64))
@@ -444,6 +445,7 @@ class Feedback(Base):
     handled_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     resolution_log_id: Mapped[int | None] = mapped_column(ForeignKey("operation_logs.id"), nullable=True)
     submission_digest: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    demo_review: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
 
 class FeedbackCitationContext(Base):
     __tablename__ = "feedback_citation_contexts"
@@ -452,6 +454,20 @@ class FeedbackCitationContext(Base):
     answer_id: Mapped[int | None] = mapped_column(ForeignKey("answer_records.id"), index=True)
     evidence_link_id: Mapped[int | None] = mapped_column(ForeignKey("evidence_links.id"))
     snapshot: Mapped[dict] = mapped_column(JSON)
+
+
+class FeedbackVerificationReport(Base):
+    __tablename__ = "feedback_verification_reports"
+    __table_args__ = (UniqueConstraint("feedback_id", "fingerprint"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    feedback_id: Mapped[int] = mapped_column(ForeignKey("feedback.id"))
+    requested_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    fingerprint: Mapped[str] = mapped_column(String(64))
+    policy: Mapped[str] = mapped_column(String(50))
+    state: Mapped[str] = mapped_column(String(24))
+    result: Mapped[dict] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
 class OperationLog(Base):

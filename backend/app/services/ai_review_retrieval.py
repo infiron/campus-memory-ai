@@ -39,8 +39,13 @@ class ClaimPassage:
 ClaimGroups = dict[int, dict[str, list[ClaimPassage]]]
 
 
-def _bucket(claim: dict, source_term: str | None, general_advice: bool, passage_kind: str) -> str | None:
+def _bucket(claim: dict, source_term: str | None, general_advice: bool, passage_kind: str,
+            include_later_history: bool) -> str | None:
     scope = claim["scope"]
+    if include_later_history and claim["kind"] == "subjective":
+        if passage_kind == "subjective" and source_term == scope["term"]:
+            return "same_term"
+        return None
     if claim["kind"] == "advice":
         if passage_kind != "advice":
             return None
@@ -55,14 +60,14 @@ def _bucket(claim: dict, source_term: str | None, general_advice: bool, passage_
         return "term_unverified"
     if source_term == scope["term"]:
         return "same_term"
-    if term_order(source_term) < term_order(scope["term"]):
+    if include_later_history or term_order(source_term) < term_order(scope["term"]):
         return "historical"
     return None
 
 
 def shortlist(
     text: str, claims: list[dict], sources: Iterable[SourceRecord],
-    version_of: Callable[[SourceRecord], str | None],
+    version_of: Callable[[SourceRecord], str | None], *, include_later_history: bool = False,
 ) -> ClaimGroups:
     queries = [(claim, tokenize(text[slice(*claim["span"])])) for claim in claims
                if claim["scope"]["type"] in {"term_specific", "general_advice"}]
@@ -97,9 +102,10 @@ def shortlist(
             for claim, query in queries:
                 if category != claim["category"] or not query:
                     continue
-                if term and claim["kind"] == "fact" and term_order(term) > term_order(claim["scope"]["term"]):
+                if (not include_later_history and term and claim["kind"] == "fact"
+                        and term_order(term) > term_order(claim["scope"]["term"])):
                     continue
-                bucket = _bucket(claim, eligible_term, advice and not offering_restricted, kind)
+                bucket = _bucket(claim, eligible_term, advice and not offering_restricted, kind, include_later_history)
                 overlap = query & words
                 if bucket is None or not overlap:
                     continue

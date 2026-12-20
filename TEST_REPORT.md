@@ -1,5 +1,18 @@
 # 本地验证记录
 
+## AI-7.2 advisory feedback revalidation
+
+Verified locally with synthetic SQLite data, mocked LLM responses, and mocked optional BGE-M3. The pilot is disabled by default.
+
+| Check | Result |
+| --- | --- |
+| Focused backend | 49 passed across feedback verification, structured citation feedback, supplements, and provider routing. |
+| Full backend | 377 passed and three opt-in Ollama checks skipped. The existing Starlette/AnyIO deprecation warning remains. |
+| SQLite upgrade | Passed two startups from the AI-7.1 schema. The existing structured feedback case and five evidence links were retained, and the new review fields defaulted off. |
+| Chrome desktop and mobile | Passed at 1040×700 and 390×844. Verified the contradiction report, copying a recommendation, staff submission of the evidence request, reporter privacy, reply and requeue, stale report masking, and advisory rerun. |
+
+The acceptance scope covers term changes, subjective differences, advice premises, incorrect quotes, irrelevance, shared origins, unsupported evidence, invalid output, provider failures, concurrent retries, rollback, deletion and authorization changes. No live provider quota was used. AI-7.3 and AI-8 remain planned. Public AI credibility, ordinary Q&A integration, complete GLM live acceptance, real provider failover, pinned-model quality evaluation, real-user automation, formal comparative evaluation, and Huawei Cloud deployment remain open.
+
 ## AI-7.1 structured citation feedback
 
 Verified locally on 2026-12-20 from `rey` commit `5236b37` using synthetic SQLite data and offline Q&A. Feedback performs no model dispatch.
@@ -11,7 +24,7 @@ Verified locally on 2026-12-20 from `rey` commit `5236b37` using synthetic SQLit
 | SQLite upgrade | Passed. Migrated a database created by AI-6.2 and booted it twice. Preserved one legacy feedback record, one saved answer, five evidence links, four courses and 32 sources. Existing scoring snapshots, permission records and publication dependencies were checked for unchanged values. Verified that a legacy citation can receive structured feedback with an unknown original source version. |
 | Chrome desktop and mobile | Passed at 1280×900 and 390×844. Verified distinct citation prefill, cancellation and reset, live and saved citation submission, guest login hand-off, reviewer privacy and deletion detachment. |
 
-Original citation versions remain unknown for pre-migration links. An exact source span is recorded only for a unique verbatim excerpt. AI-7.2 evidence revalidation and AI-7.3 governance remain planned. Complete GLM live acceptance, real provider failover, pinned-model evaluation, automatic publication model approval, real-user automation, public AI credibility, ordinary Q&A integration and Huawei Cloud deployment remain open.
+Original citation versions remain unknown for pre-migration links. An exact source span is recorded only for a unique verbatim excerpt. AI-7.2 advisory revalidation is covered above. AI-7.3 governance remains planned. Complete GLM live acceptance, real provider failover, pinned-model evaluation, automatic publication model approval, real-user automation, public AI credibility, ordinary Q&A integration and Huawei Cloud deployment remain open.
 
 ## AI-6.2 controlled synthetic course approval
 

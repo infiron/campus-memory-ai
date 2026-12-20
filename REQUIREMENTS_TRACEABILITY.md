@@ -186,7 +186,15 @@ Verified on 2026-12-13 with synthetic SQLite data and targeted headless Chrome c
 | FR-11-01–09 and AT-14/34–35 | Existing feedback ownership, reviewer history, supplements, requeue and resolution guards remain. Exact retries reuse the same case. New structured feedback and context commit together. AI-driven review and new dispute rules are deferred. |
 | FR-11-11–17 and AT-33 | Live and saved citation cards report a server-verified answer and evidence link for the owner. Guest login keeps a generic source prefill. Legacy context remains in storage and separate from validated fields. Current or unavailable scope is rendered without private question text. |
 | FR-12/13 and AT-17 | Existing authorization and history visibility are reapplied. Revocation or source revision masks old evidence and answer deletion detaches the case context. Original feedback, case history and operation records survive. |
-| FR-14/15 and AT-18/38 | Voting, aggregate metrics and manual maintenance are preserved. AI-7.2 feedback revalidation and AI-7.3 synthetic governance remain planned. |
+| FR-14/15 and AT-18/38 | Voting, aggregate metrics and manual maintenance are preserved. AI-7.2 advisory revalidation is tracked below. AI-7.3 synthetic governance remains planned. |
+
+## AI-7.2 advisory verification
+
+| V1.2 scope | Local implementation and remaining work |
+|---|---|
+| FR-11 and AT-33–35 | Staff can run one versioned synthetic advisory review per context. A reviewer copies a targeted recommendation into the established evidence request. The reporter reply requeues the same case. Closure and authorization stay in existing routes. |
+| FR-12/13 and AT-17 | Recheck source versions, course applicability, evidence authorization and reply revisions. Stale report views hide evidence. Persist provider provenance and private action records. |
+| FR-14/15 and AT-18/38 | Existing analytics and maintenance remain in use. AI-7.3 automatic knowledge governance and AI-8 role changes await approval. |
 
 ## Competition AI-4 decision policy
 

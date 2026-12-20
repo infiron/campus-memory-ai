@@ -17,7 +17,7 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from ..config import settings
 from ..database import SessionLocal
-from ..models import LLMAdmissionState, CourseVerificationReport, LLMAttempt, utcnow
+from ..models import CourseVerificationReport, FeedbackVerificationReport, LLMAdmissionState, LLMAttempt, utcnow
 
 GLM_MODEL = "glm-4.7-flash"
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
@@ -122,6 +122,7 @@ class ReviewDispatch:
     stage: str
     authorize: Callable[[], str]
     course_report_id: int | None = None
+    feedback_report_id: int | None = None
 
 
 review_dispatch: ContextVar[ReviewDispatch | None] = ContextVar("llm_review_dispatch", default=None)
@@ -174,7 +175,11 @@ def _admit(profile: Profile, dispatch: ReviewDispatch | None, timeout: float, re
         model = shared.breakers.get(model_key, {})
         records = LLMAttempt
         if dispatch:
-            if dispatch.course_report_id is not None:
+            if dispatch.feedback_report_id is not None:
+                if db.get(FeedbackVerificationReport, dispatch.feedback_report_id) is None:
+                    raise Unavailable("verification_disabled", retry=False, fallback=False)
+                scope = records.feedback_report_id == dispatch.feedback_report_id
+            elif dispatch.course_report_id is not None:
                 run = db.get(CourseVerificationReport, dispatch.course_report_id)
                 if run is None:
                     raise Unavailable("verification_disabled", retry=False, fallback=False)
@@ -212,6 +217,7 @@ def _admit(profile: Profile, dispatch: ReviewDispatch | None, timeout: float, re
             raise Unavailable("verification_rate_limited", delay=max(1, math.ceil((oldest - recent).total_seconds())))
         attempt = records(job_id=dispatch.job_id if dispatch else None,
                           course_report_id=dispatch.course_report_id if dispatch else None,
+                          feedback_report_id=dispatch.feedback_report_id if dispatch else None,
                           stage=dispatch.stage if dispatch else "interactive",
                           provider=profile.provider, model=profile.model, model_identity=profile.identity,
                           quota_group=profile.group, started_at=now, expires_at=now + timedelta(seconds=timeout + 2),
@@ -360,8 +366,9 @@ async def chat(messages: list[dict], temperature: float = 0.1, *, max_tokens: in
     loop = asyncio.get_running_loop()
     deadline = loop.time() + settings.llm_stage_seconds
     failures = []
+    local_feedback = dispatch is not None and dispatch.feedback_report_id is not None
     for profile in (primary, secondary if dispatch and settings.llm_review_fallback else None):
-        if profile is None:
+        if profile is None or (local_feedback and urlsplit(profile.endpoint).hostname not in LOCAL_HOSTS):
             continue
         remaining = deadline - loop.time()
         if remaining <= 0:
@@ -376,4 +383,6 @@ async def chat(messages: list[dict], temperature: float = 0.1, *, max_tokens: in
             raise Unavailable("verification_error", fallback=False) from exc
     if failures:
         raise min(failures, key=lambda failure: (not failure.retry, failure.delay))
+    if local_feedback:
+        raise Unavailable("verification_local_provider_required", retry=False, fallback=False)
     raise Unavailable("verification_timeout")

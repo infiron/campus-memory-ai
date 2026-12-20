@@ -100,11 +100,16 @@ FR-11 citation reports use the existing feedback workflow. The server verifies t
 
 Legacy descriptions stay in storage and their appended context remains unverified and hidden. Existing citation rows retain an unknown original source version. Evidence changes leave a metadata-only case. Answer deletion clears the structured association and retry fingerprint in the same transaction. Current, revoked and deleted states never copy private questions or saved scores into feedback. No provider dispatch or knowledge mutation is introduced by this milestone.
 
+## AI-7.2 advisory feedback revalidation
+
+The default-off pilot permits a reviewer or administrator to revalidate a server-enrolled synthetic feedback case. The case points to a current, owner-validated citation and source revision. Ambiguous targets, unavailable evidence and unknown original versions stay at citation or source level. Exact passages come from current authorized excerpts. The review separates comparable factual contradiction, historical differences, subjective material and factual premises in advice. The recommendation identifies what the reviewer can request through the established feedback workflow.
+
+Feedback prose, supplements, private questions and deleted answer text stay outside provider inputs. The review stores scope, policy, provenance and reference offsets. It reconstructs quotations only from current authorized revisions. Provider failures hold the case, and an identical context reuses its report. Requests, evidence changes and supplement revisions are rechecked under the catalog lock. This milestone uses mocked transport and restricts feedback provider dispatch to loopback endpoints.
+
 ## Proposed changes for later phases
 
 | Phase | Proposal and affected V1.2 requirements |
 |---|---|
-| AI-7.2 | After AI-7.1 acceptance, add staff-triggered synthetic evidence revalidation and targeted recommendations with current scope, citation and provider checks. |
 | AI-7.3 | After AI-7.2 acceptance, propose default-off synthetic governance. Prioritize a targeted evidence request. Limit suspension to backend eligibility or publication-dependency failures and reuse existing invalidation paths. |
 | AI-8 | Amend role dependencies in FR-05/10/16/17/19 after the automated workflows pass acceptance. Preserve restricted administration and appeals. |
 

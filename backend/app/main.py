@@ -472,9 +472,11 @@ def create_app() -> FastAPI:
     origins = [origin.strip() for origin in settings.cors_origins.split(",") if origin.strip()]
     app.add_middleware(CORSMiddleware, allow_origins=origins, allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
     from .services.course_verification import router as course_verification_router
+    from .services.feedback_verification import enabled as feedback_review_enabled, router as feedback_verification_router
 
     app.include_router(course_router)
     app.include_router(course_verification_router)
+    app.include_router(feedback_verification_router)
     app.include_router(maintenance_router)
     app.include_router(insights_router)
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
@@ -1742,6 +1744,8 @@ def create_app() -> FastAPI:
                 "can_supplement": feedback.user_id == user.id and feedback.status == "needs_more_evidence",
                 **({"resolution_log_id": feedback.resolution_log_id} if can_review else {}),
                 **({"legacy_citation_context": True} if marker else {}),
+                **({"verification_pilot": True} if can_review and context is not None
+                   and feedback_review_enabled(feedback, user) else {}),
                 **({"citation_context": citation_feedback_view(db, feedback, context, sources.get(feedback.target_id), user.id)}
                    if context is not None else {}),
             })
@@ -1786,6 +1790,7 @@ def create_app() -> FastAPI:
     ):
         if not 1 <= feedback_id <= 2**63 - 1:
             raise HTTPException(status_code=404, detail="反馈记录不存在或不可访问")
+        lock_catalog(db)
         owner_id = user.id
         owned_case = select(Feedback).where(Feedback.id == feedback_id, Feedback.user_id == owner_id)
         if not db.scalar(owned_case):
@@ -1825,6 +1830,7 @@ def create_app() -> FastAPI:
 
     @app.patch("/api/feedback/{feedback_id}")
     def handle_feedback(feedback_id: int, body: FeedbackHandle, db: Session = Depends(get_db), user: User = Depends(require_roles("reviewer", "admin"))):
+        lock_catalog(db)
         feedback = db.get(Feedback, feedback_id)
         if not feedback:
             raise HTTPException(status_code=404, detail="反馈记录不存在")
