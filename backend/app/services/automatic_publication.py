@@ -4,7 +4,7 @@ from sqlalchemy import and_, distinct, func, or_, select
 
 from ..models import (
     AIPublication, AIPublicationClaim, AIPublicationClaimEvidence, AIPublicationEvidence,
-    AIPublicationManifest, Course, Experience, SourcePermissionEvidence, SourceRecord,
+    AIPublicationManifest, Course, Experience, FeedbackGovernanceExecution, SourcePermissionEvidence, SourceRecord,
 )
 
 MINIMUM_INDEPENDENT_ORIGINS = 2
@@ -76,3 +76,11 @@ def invalid_automatic_publication():
 
 def automatic_publication_blocked(experience_id):
     return open_automatic_publication(experience_id).where(invalid_automatic_publication()).exists()
+
+
+def requires_governance_restore(db, experience_id: int) -> bool:
+    return db.scalar(select(AIPublication.id).join(
+        FeedbackGovernanceExecution, FeedbackGovernanceExecution.publication_id == AIPublication.id,
+    ).where(AIPublication.experience_id == experience_id, AIPublication.closed_at.is_(None),
+            AIPublication.suspended_at.is_not(None), FeedbackGovernanceExecution.action == "suspend",
+    ).limit(1)) is not None

@@ -5,10 +5,10 @@ from typing import Annotated
 
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.orm import Session
 
-from ..models import AnswerRecord, EvidenceLink, Experience, Feedback, FeedbackCitationContext, OperationLog, SourceRecord
+from ..models import AnswerRecord, EvidenceLink, Experience, Feedback, FeedbackCitationContext, OperationLog, SourceRecord, utcnow
 from .ai_review import _source_version
 from .source_policy import VISIBLE_PERMISSIONS, ai_evidence_filters, public_source_filters
 
@@ -177,6 +177,24 @@ def feedback_events(feedback_id: int):
         OperationLog.target_id == str(feedback_id),
         OperationLog.result == "success",
     )
+
+
+def feedback_cycle(db: Session, feedback_id: int) -> int:
+    return db.scalar(feedback_events(feedback_id).with_only_columns(func.max(OperationLog.id)).where(
+        OperationLog.action == FEEDBACK_SUPPLEMENT_ACTION)) or 0
+
+
+def record_handling(db: Session, feedback: Feedback, *, status: str, note: str,
+                    actor_id: int | None, resolution_id: int | None = None, details: dict | None = None) -> bool:
+    saved = db.execute(update(Feedback).where(
+        Feedback.id == feedback.id, Feedback.status == feedback.status, Feedback.handled_at == feedback.handled_at,
+    ).values(status=status, handling_note=note, handled_by=actor_id, handled_at=utcnow(), resolution_log_id=resolution_id))
+    if saved.rowcount != 1:
+        return False
+    db.add(OperationLog(actor_id=actor_id, action=FEEDBACK_HANDLE_ACTION, target_type="feedback",
+                        target_id=str(feedback.id), result="success",
+                        details={"status": status, "note": note, "resolution_log_id": resolution_id, **(details or {})}))
+    return True
 
 
 def feedback_history(db: Session, feedback: Feedback) -> list[dict]:

@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Path, Response
-from sqlalchemy import func, or_, select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from ..config import settings
@@ -17,14 +17,14 @@ from ..database import SessionLocal, get_db
 from ..models import AIPublication, Course, EvidenceLink, Experience, Feedback, FeedbackCitationContext, FeedbackVerificationReport
 from ..models import OperationLog, SourceRecord, User, utcnow
 from ..security import has_role, user_can_sign_in
-from . import llm
+from . import feedback_governance, llm
 from .ai_review import MIXED_POLICY, _digest, _evidence_version
 from .ai_review_claims import canonical_term, classify, scope_term_hints
 from .ai_review_mixed import privacy_risk, segments
 from .ai_review_retrieval import RESULTS_PER_GROUP, rerank, shortlist
 from .ai_review_verification import assess, build_input, llm_verifier, validate_output
 from .claim_review import independent_groups
-from .feedback import FEEDBACK_SUPPLEMENT_ACTION, current_feedback_citation, feedback_events
+from .feedback import current_feedback_citation, feedback_cycle
 from .ollama_embeddings import OllamaEmbeddings
 from .source_policy import ai_evidence_filters
 
@@ -83,8 +83,7 @@ def _eligible_sources():
 def _context(db: Session, case: Feedback) -> ReviewContext:
     context = db.get(FeedbackCitationContext, case.id)
     snapshot = context.snapshot if context else {}
-    latest_reply = db.scalar(feedback_events(case.id).with_only_columns(func.max(OperationLog.id)).where(
-        OperationLog.action == FEEDBACK_SUPPLEMENT_ACTION))
+    latest_reply = feedback_cycle(db, case.id) or None
     target = {"source_id": case.target_id, "citation_no": snapshot.get("citation_no"),
               "source_version": snapshot.get("source_version"), "course_id": snapshot.get("source_course_id"),
               "requested_course_id": snapshot.get("requested_course_id"), "requested_term": snapshot.get("requested_term"),
@@ -287,7 +286,22 @@ def status(feedback_id: FeedbackID, response: Response, db: Session = Depends(ge
     report = db.scalar(select(FeedbackVerificationReport).where(
         FeedbackVerificationReport.feedback_id == case.id).order_by(FeedbackVerificationReport.id.desc()).limit(1))
     response.headers["Cache-Control"] = "private, no-store"
-    return {"report": _view(report, _context(db, case)) if report else None}
+    return {"report": _response(db, report, _context(db, case)) if report else None}
+
+
+def _response(db, report, context):
+    return _view(report, context) | {"governance": feedback_governance.receipts(db, report.id)}
+
+
+def _complete(db, case, report, context):
+    feedback_governance.apply(db, case, report, context, RECOMMENDATIONS)
+    db.commit()
+    # A reconciliation can make an old citation unavailable within this transaction.
+    # Evaluate display against the committed source state before returning quotations.
+    if any(row["action"] == "suspend" for row in feedback_governance.receipts(db, report.id)):
+        db.expire_all()
+        context = _context(db, db.get(Feedback, case.id))
+    return _response(db, report, context)
 
 
 def _audit(db, actor, report, action):
@@ -304,11 +318,14 @@ async def run(feedback_id: FeedbackID, response: Response, db: Session = Depends
     response.headers["Cache-Control"] = "private, no-store"
     if case.status not in REVIEWABLE:
         raise HTTPException(409, "已结案反馈不能重新发起试点复核。")
+    waiting = feedback_governance.waiting_report(db, case)
+    if waiting is not None:
+        return _response(db, waiting, context)
     prior = db.scalar(select(FeedbackVerificationReport).where(
         FeedbackVerificationReport.feedback_id == case.id, FeedbackVerificationReport.fingerprint == context.fingerprint,
     ))
     if prior:
-        return _view(prior, context)
+        return _complete(db, case, prior, context) if prior.state == "completed" else _response(db, prior, context)
     report = FeedbackVerificationReport(feedback_id=case.id, fingerprint=context.fingerprint, requested_by=actor.id,
                                         policy=POLICY, state="running", result={})
     db.add(report)
@@ -336,5 +353,4 @@ async def run(feedback_id: FeedbackID, response: Response, db: Session = Depends
         state, result = "stale", {}
     report.state, report.result = state, result
     _audit(db, actor, report, "feedback_verification.result")
-    db.commit()
-    return _view(report, final)
+    return _complete(db, case, report, final)

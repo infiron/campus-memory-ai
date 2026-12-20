@@ -13,13 +13,29 @@ if TEST_DB.exists():
 os.environ["DATABASE_URL"] = f"sqlite:///{TEST_DB.as_posix()}"
 os.environ["APP_ENV"] = "test"
 os.environ["SEED_DEMO_DATA"] = "true"
-os.environ.update(LLM_PROVIDER="openai_compatible", LLM_BASE_URL="", LLM_API_KEY="", LLM_MODEL="",
-                  QA_EMBEDDING_MODEL="", EMBEDDING_PROVIDER="none", AI_REVIEW_VERIFY_GLM="false", AI_REVIEW_ACTION_MODE="recommend",
-                  AI_REVIEW_MIXED="false", AI_COURSE_REVIEW="false", AI_FEEDBACK_REVIEW="false", AI_COURSE_AUTO_EXECUTION="false", AI_REVIEW_CREDIBILITY="false", AI_REVIEW_VERIFY_LLM="false",
-                  LLM_PRIMARY_BASE_URL="", LLM_PRIMARY_API_KEY="", LLM_PRIMARY_MODEL="",
-                  LLM_PRIMARY_ID="", LLM_PRIMARY_ADAPTER="", LLM_PRIMARY_REVISION="", LLM_PRIMARY_PRICES="",
-                  LLM_SECONDARY_BASE_URL="", LLM_SECONDARY_API_KEY="", LLM_SECONDARY_MODEL="",
-                  LLM_DAILY_COST_MICRO_CNY="0", LLM_REVIEW_COST_MICRO_CNY="0")
+# The app's dotenv loader only fills unset values. Set the complete routing
+# and embedding baseline before importing the app so local provider settings
+# cannot change mock identities, circuit breakers, fallback or budgets.
+os.environ.update(
+    LLM_PROVIDER="openai_compatible", LLM_BASE_URL="", LLM_API_KEY="", LLM_MODEL="",
+    AI_BASE_URL="", AI_API_KEY="", AI_MODEL="", AI_TIMEOUT_SECONDS="10",
+    LLM_PRIMARY_BASE_URL="", LLM_PRIMARY_API_KEY="", LLM_PRIMARY_MODEL="",
+    LLM_PRIMARY_ID="", LLM_PRIMARY_ADAPTER="", LLM_PRIMARY_REVISION="",
+    LLM_PRIMARY_QUOTA_GROUP="", LLM_PRIMARY_PRICES="", LLM_PRIMARY_TIMEOUT_SECONDS="10",
+    LLM_SECONDARY_BASE_URL="", LLM_SECONDARY_API_KEY="", LLM_SECONDARY_MODEL="",
+    LLM_SECONDARY_ID="secondary", LLM_SECONDARY_ADAPTER="openai", LLM_SECONDARY_REVISION="",
+    LLM_SECONDARY_QUOTA_GROUP="", LLM_SECONDARY_PRICES="", LLM_SECONDARY_TIMEOUT_SECONDS="10",
+    LLM_MAX_CONCURRENCY="2", LLM_REQUESTS_PER_MINUTE="30", LLM_BREAKER_SECONDS="90",
+    LLM_STAGE_SECONDS="20", LLM_REVIEW_MAX_REQUESTS="12", LLM_DAILY_COST_MICRO_CNY="0",
+    LLM_REVIEW_COST_MICRO_CNY="0", LLM_REVIEW_FALLBACK="true", LLM_REVIEW_APPROVED_PRIMARY="",
+    QA_EMBEDDING_BASE_URL="", QA_EMBEDDING_API_KEY="", QA_EMBEDDING_MODEL="", QA_EMBEDDING_TIMEOUT_SECONDS="20",
+    EMBEDDING_PROVIDER="none", EMBEDDING_ENDPOINT="http://localhost:11434/api/embed",
+    EMBEDDING_MODEL="bge-m3:latest", EMBEDDING_DIMENSIONS="1024", EMBEDDING_TIMEOUT_SECONDS="15",
+    AI_REVIEW_VERIFY_GLM="false", AI_REVIEW_VERIFY_LLM="false", AI_REVIEW_SHADOW="false",
+    AI_REVIEW_ACTION_MODE="recommend", AI_REVIEW_MIXED="false", AI_REVIEW_CREDIBILITY="false",
+    AI_COURSE_REVIEW="false", AI_COURSE_AUTO_EXECUTION="false", AI_FEEDBACK_REVIEW="false",
+    AI_FEEDBACK_AUTO_GOVERNANCE="false",
+)
 
 import pytest
 from fastapi.testclient import TestClient

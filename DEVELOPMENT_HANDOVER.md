@@ -2,7 +2,7 @@
 
 **Handover date** 2026-12-16, Asia/Shanghai\
 **Branch and working tree** `rey`, with AI-1 and AI-2 changes on the Phase 4.1 baseline `8727709`.\
-**Resume point** AI-7.2 advisory feedback revalidation is implemented for a synthetic pilot. Pause for review before AI-7.3. Qwen's initial capped live integration passed. Full GLM live acceptance, real cross-provider failover, pinned-model quality evaluation, automatic publication model approval and real-user automation remain open. See [section 6](#6-exact-continuation-point).
+**Resume point** AI-7.3 controlled synthetic feedback governance is implemented and locally checked. Pause for review before AI-8. Qwen's initial capped live integration passed. Full GLM live acceptance, real cross-provider failover, pinned-model quality evaluation, automatic publication model approval and real-user automation remain open. See [section 6](#6-exact-continuation-point).
 
 [Completed work](#2-implementation-progress) · [Confirmed decisions](#4-confirmed-decisions) · [Phase 4 continuation](#6-exact-continuation-point) · [Verification](#8-actual-verification) · [Local setup](#9-repository-and-environment) · [Requirement matrix](#appendix-a-v12-requirement-level-traceability) · [Acceptance ledger](#appendix-b-acceptance-case-ledger)
 
@@ -137,14 +137,17 @@ AI-7.2 uses the existing reviewer feedback queue and a default-off `AI_FEEDBACK_
 
 Reports preserve source revisions, policy, category, exact offsets and provider provenance. Current views reconstruct only authorized quotations. Private user text stays outside prompts. Local topic/term matching and exact citations support a bounded review. The pilot cannot verify relevance to the original private question. Cases with an unknown source version, a missing span or no eligible comparable evidence remain advisory holds.
 
-### Proposed AI-7.3 implementation
+AI-7.3 adds `feedback_governance_executions` and the default-off `AI_FEEDBACK_AUTO_GOVERNANCE` switch. A staff verification can execute one server-approved request per synthetic case and latest accepted reply event. An accepted reply requeues that case for another staff-triggered run. Entries record the target revision, policy, report, execution key, result, and supporting evidence references. The action, receipt and audit share the catalog transaction. The existing dependency evaluator governs scoped suspension. An administrator must record a basis to restore an AI-7.3 suspension.
 
-1. Seek separate approval for a default-off synthetic action gate. Start with a targeted evidence request for an unambiguous current report, at most once per case and reply cycle. Reuse the existing request, supplement, reply and requeue paths. Leave unresolved disputes and restoration with authorized staff.
-2. Under the catalog lock, revalidate current target, version, scope, authorization, report policy and case revision. Record a unique action receipt and audit in the same transaction. Hold unavailable, stale or ambiguous cases. Treat expiry and similarity as maintenance signals.
-3. Preserve the existing eligibility and publication-dependency invalidation paths. Consider automatic suspension only after the backend independently proves an existing eligibility failure. Reuse score recalculation, public retrieval filters and historical masking. Keep original student experiences, official course data and history intact.
-4. Test duplicate actions, rollback, reactivation, evidence changes during execution and dependent visibility before widening the synthetic scope.
+Test setup pins routing and embedding values before importing the application. Use pytest `--basetemp` with a disposable writable Windows directory. Production provider profiles and routing are unchanged.
 
-AI-7.3, AI-8, public AI credibility, ordinary Q&A integration, complete GLM live acceptance, live failover, pinned-model quality, real-user automation, formal comparative evaluation and Huawei Cloud deployment remain open. Reserve January 1–2 for documentation, screenshots, rehearsal and demo-blocking fixes.
+### Proposed AI-8 implementation
+
+1. Audit FR-05/10/16/17/19 and propose a permission matrix for contributor, reviewer, administrator, and system actions. Identify the routine actions supported by the accepted AI-4, AI-6 and AI-7 synthetic workflows.
+2. Start with a default-off synthetic workflow for routing routine cases and showing exceptions, evidence and escalation in the current queues. Preserve existing roles, account provisioning, role grants, ownership checks, self-review restrictions and administrator appeals until separately approved.
+3. Verify role boundaries, stale state, duplicate actions, appeals and permission changes. Ask for approval before changing role defaults or granting real-user automation.
+
+AI-8, public AI credibility, ordinary Q&A integration, complete GLM live acceptance, real cross-provider failover, pinned-model quality, automatic publication model approval, real-user automation, formal comparative evaluation and Huawei Cloud deployment remain open. Reserve January 1–2 for documentation, screenshots, rehearsal and demo-blocking fixes.
 
 ## 7. Roadmap and dependencies
 
@@ -165,7 +168,7 @@ AI-7.3, AI-8, public AI credibility, ordinary Q&A integration, complete GLM live
 | Competition AI-6.2 | Synthetic approval, targeted returns, duplicate protection, rollback, revocation and administrator restoration checked locally with mocks. See [TEST_REPORT.md](TEST_REPORT.md). |
 | Competition AI-7.1 | Structured citation feedback, owner validation, metadata-only fallback and deletion detachment verified locally. |
 | Competition AI-7.2 | Staff-triggered synthetic advisory feedback revalidation with mocked providers. |
-| Competition AI-7.3 | Controlled synthetic governance awaits separate approval. |
+| Competition AI-7.3 | Default-off synthetic evidence requests and deterministic linked-publication suspension verified locally. |
 | 5 Permissions, shared UI and user experience | FR-10/16/18. Resolve guest and dashboard policies, verify activation/reset/roles/session rules, then complete error/loading/empty states, duplicate handling, navigation, keyboard and responsive behavior. |
 | 6 Full functional acceptance | Run applicable AT-01–52 for P0/P1/P2 and every workflow, permission, exception and relevant browser case. Record each outcome. |
 | 7 Non-functional and delivery | NFR-01–11, CR-01–08. Complete local performance, security, maintainability, portability and browser evidence. Obtain approved data/provider and two human reviewers for actual AI quality. Validate real deployment, cloud resources, license, backups/restore, official CodeArts records and HTTPS separately. |

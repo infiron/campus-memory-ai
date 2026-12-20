@@ -38,13 +38,14 @@ from .services.ai_review_decision import (
     close_publication, latest_decision_report, reconcile_publications, suspend_invalid_publications,
 )
 from .services.publication import experience_metadata as _experience_metadata, make_internal_source
+from .services.automatic_publication import requires_governance_restore
 from .services.claim_review import (
     ClaimMatches, ClaimReviewInput, ClaimReviewUpdate, claim_review_record, review_suggestions, score_eligibility_reason,
 )
 from .services.feedback import (
-    CitationReference, FeedbackID, FEEDBACK_HANDLE_ACTION, FEEDBACK_SUPPLEMENT_ACTION, LEGACY_CONTEXT_MARKER,
+    CitationReference, FeedbackID, FEEDBACK_SUPPLEMENT_ACTION, LEGACY_CONTEXT_MARKER,
     TARGET_UNAVAILABLE, citation_feedback_view, citation_snapshot, current_feedback_citation, feedback_digest,
-    feedback_history, matching_supplement, needs_resolution, resolution_records, verified_citation,
+    feedback_history, matching_supplement, needs_resolution, record_handling, resolution_records, verified_citation,
 )
 from .services.input_policy import privacy_warnings as _privacy_warnings, validate_source_url as _validate_source_url
 from .services.permission_records import (
@@ -908,6 +909,11 @@ def create_app() -> FastAPI:
                 raise HTTPException(status_code=409, detail=blocked)
         if body.action in {"approve", "request_evidence"} and not exp.confirmed:
             raise HTTPException(status_code=409, detail="贡献者尚未确认抽取字段")
+        governed_restore = body.action == "approve" and requires_governance_restore(db, exp.id)
+        if governed_restore and not has_role(user, "admin"):
+            raise HTTPException(403, "治理暂停的经验须由管理员审核恢复。")
+        if governed_restore and (len(reason) < 2 or _privacy_warnings(reason)):
+            raise HTTPException(422, "请填写人工恢复依据，并移除私人联系方式。")
         if body.action == "approve":
             if not exp.course or not exp.course.active:
                 raise HTTPException(status_code=409, detail="课程已停用，无法发布经验")
@@ -940,6 +946,8 @@ def create_app() -> FastAPI:
         if changed.rowcount != 1:
             raise HTTPException(status_code=409, detail="记录状态已变化，请刷新后重试")
         details = {"reason": reason, "claim_group": body.claim_group}
+        if governed_restore:
+            details["governance_restoration"] = True
         if body.action == "approve" and synthetic_policy and body.conflict_resolution.strip():
             details["conflict_resolution"] = body.conflict_resolution.strip()
         if body.action in {"approve", "unpublish"}:
@@ -1847,17 +1855,11 @@ def create_app() -> FastAPI:
             raise HTTPException(status_code=422, detail="当前处理状态无需关联处理记录")
         elif body.status == "withdrawn":
             raise HTTPException(status_code=409, detail="此反馈的目标没有可执行下架的记录")
-        saved = db.execute(update(Feedback).where(
-            Feedback.id == feedback.id, Feedback.status == feedback.status, Feedback.handled_at == feedback.handled_at
-        ).values(status=body.status, handling_note=note, handled_by=user.id, handled_at=utcnow(),
-                 resolution_log_id=resolution_id))
-        if saved.rowcount != 1:
+        if not record_handling(db, feedback, status=body.status, note=note,
+                               actor_id=user.id, resolution_id=resolution_id):
             raise HTTPException(status_code=409, detail="反馈已更新，请刷新后重试")
         if feedback.target_type == "experience":
             db.add(ReviewLog(reviewer_id=user.id, experience_id=feedback.target_id, action=f"feedback.{body.status}", reason=body.handling_note.strip()))
-        _record_operation(db, user.id, FEEDBACK_HANDLE_ACTION, "feedback", feedback.id, details={
-            "status": body.status, "note": note, "resolution_log_id": resolution_id,
-        })
         db.commit()
         db.refresh(feedback)
         return {"id": feedback.id, "status": feedback.status, "handling_note": feedback.handling_note,

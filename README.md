@@ -203,13 +203,19 @@ Open **课程管理** in the administrator view to inspect official evidence for
 
 On a citation card, choose **报告引用问题**. When the answer is yours, the report is linked to that exact citation in either the live result or **历史问答**. From a guest answer, sign in to submit a source-level report. The feedback form preserves the reason and description separately from verified context. Reviewers keep using the existing feedback queue, supplements and resolution history.
 
-If a cited source changes or loses authorization, an existing citation reference can still be submitted as metadata-only feedback. The case shows that the citation is unavailable. Masked saved answers keep their citation cards hidden. Deleting the answer detaches its citations while keeping the feedback case. Older saved citations may have an unknown source version. AI-7.1 makes no AI-provider calls for feedback. AI-7.2 is described below. AI-7.3 synthetic governance remains planned. See [TEST_REPORT.md](TEST_REPORT.md).
+If a cited source changes or loses authorization, an existing citation reference can still be submitted as metadata-only feedback. The case shows that the citation is unavailable. Masked saved answers keep their citation cards hidden. Deleting the answer detaches its citations while keeping the feedback case. Older saved citations may have an unknown source version. AI-7.1 makes no AI-provider calls for feedback. AI-7.2 is described below. AI-7.3 synthetic governance is described below. See [TEST_REPORT.md](TEST_REPORT.md).
 
 ### AI-7.2 synthetic feedback revalidation
 
 For a disposable seeded development or test installation, set `AI_FEEDBACK_REVIEW=true` and use a trusted fixture with `Feedback.demo_review` set by the server. An administrator or reviewer opens **反馈与纠错** and chooses **运行复核**. The report shows applicable evidence and can fill a suggested supplement reason. The reviewer must submit that request through the existing form. A reply lets staff review the new context.
 
 The pilot works with eligible synthetic course evidence and loopback providers. Use the mocked tests to exercise routing and BGE-M3 without cloud quota. Cloud profiles for existing features stay configured separately from this pilot. Legacy or unavailable citations produce a hold. See [TEST_REPORT.md](TEST_REPORT.md).
+
+### AI-7.3 controlled synthetic feedback governance
+
+For seeded development or test fixtures, set `AI_FEEDBACK_REVIEW=true` and `AI_FEEDBACK_AUTO_GOVERNANCE=true`. The case needs the server-only synthetic marker. Run the existing staff review. An eligible report issues one request during the current feedback cycle. The reporter replies in **反馈与纠错**, then staff can verify the requeued case. The review panel shows the execution receipt and masks stale findings.
+
+Suspension is limited to linked synthetic publications whose existing backend dependency check fails. Experience text and history are preserved. An administrator must record a basis when approving restoration. Both flags default to false. See [TEST_REPORT.md](TEST_REPORT.md).
 
 ## AI 问答的适用范围
 

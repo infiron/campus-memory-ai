@@ -25,19 +25,21 @@ function bindFeedbackVerification(host) {
     const buttons = [...panel.querySelectorAll("button")];
     const path = `/feedback/${id}/verification`;
     function render(report) {
+      const actions = (report?.governance || []).map(receipt => receipt.action === "request_evidence"
+        ? "已自动发送补证请求。" : "发布依赖已失效，相关经验已暂停公开。").join(" ");
       if (!report || report.state !== "completed") {
         const messages = {stale: "复核依据已变更，请刷新后重试。", running: "复核进行中。",
           unavailable: "复核暂不可用，请继续人工处理。"};
-        result.textContent = report ? messages[report.state] : "暂无复核报告。";
+        result.textContent = report ? [messages[report.state], actions].filter(Boolean).join(" ") : "暂无复核报告。";
         return;
       }
-      result.innerHTML = `<p><strong>${esc(labels[report.finding] || report.finding)}</strong>
+      result.innerHTML = `${actions ? `<p>${esc(actions)}</p>` : ""}<p><strong>${esc(labels[report.finding] || report.finding)}</strong>
         ${report.target.source_term ? ` · 来源适用学期 ${esc(report.target.source_term)}` : ""}</p>
         ${report.comparisons?.map(claim => `<div><p>${esc(labels[claim.finding] || claim.finding)}
           ${claim.shared_origin_warning ? " · 可能同源" : ""}</p>
           ${claim.evidence.filter(row => row.quote).map(row => `<p>来源 #${esc(row.source_id)} · ${esc(row.term)}
           · ${esc(row.quote)}</p>`).join("")}</div>`).join("") || ""}
-        ${report.recommendation ? `<p>${esc(report.recommendation)}</p>
+        ${report.recommendation && !actions ? `<p>${esc(report.recommendation)}</p>
           <button class="btn btn-ghost btn-inline" type="button" data-copy-feedback-recommendation>填入补证理由</button>` : ""}`;
       result.querySelector("[data-copy-feedback-recommendation]")?.addEventListener("click", () => {
         const card = panel.closest("[data-feedback-id]");

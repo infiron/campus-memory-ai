@@ -470,6 +470,25 @@ class FeedbackVerificationReport(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
+class FeedbackGovernanceExecution(Base):
+    __tablename__ = "feedback_governance_executions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    feedback_id: Mapped[int] = mapped_column(ForeignKey("feedback.id"), index=True)
+    report_id: Mapped[int] = mapped_column(ForeignKey("feedback_verification_reports.id"), index=True)
+    publication_id: Mapped[int | None] = mapped_column(ForeignKey("ai_publications.id"), index=True)
+    cycle: Mapped[int] = mapped_column(Integer)
+    execution_key: Mapped[str] = mapped_column(String(64), unique=True)
+    action: Mapped[str] = mapped_column(String(32))
+    policy: Mapped[str] = mapped_column(String(40))
+    target_type: Mapped[str] = mapped_column(String(24))
+    target_id: Mapped[int] = mapped_column(Integer)
+    target_version: Mapped[str] = mapped_column(String(64))
+    result: Mapped[str] = mapped_column(String(24))
+    evidence: Mapped[list[dict]] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
 class OperationLog(Base):
     __tablename__ = "operation_logs"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)

@@ -106,11 +106,16 @@ The default-off pilot permits a reviewer or administrator to revalidate a server
 
 Feedback prose, supplements, private questions and deleted answer text stay outside provider inputs. The review stores scope, policy, provenance and reference offsets. It reconstructs quotations only from current authorized revisions. Provider failures hold the case, and an identical context reuses its report. Requests, evidence changes and supplement revisions are rechecked under the catalog lock. This milestone uses mocked transport and restricts feedback provider dispatch to loopback endpoints.
 
+## AI-7.3 controlled synthetic feedback governance
+
+With both feedback flags enabled in a seeded development or test environment, staff verification may issue an evidence request for a trusted synthetic case. The gate requires a current completed report, verified factual evidence and a server-approved recommendation. A retry returns the existing receipt. An accepted reporter reply begins another cycle on the same feedback case.
+
+Suspension reuses the existing backend publication dependency check. The cited source must be a synthetic publication source or a recorded witness for a synthetic publication in the same course. The action, receipt, and system audit commit together. Search, Q&A, credibility and historical-answer visibility keep their shared eligibility checks. Restoration requires administrator approval with a recorded basis. Model judgments and report frequency cannot suspend knowledge.
+
 ## Proposed changes for later phases
 
 | Phase | Proposal and affected V1.2 requirements |
 |---|---|
-| AI-7.3 | After AI-7.2 acceptance, propose default-off synthetic governance. Prioritize a targeted evidence request. Limit suspension to backend eligibility or publication-dependency failures and reuse existing invalidation paths. |
 | AI-8 | Amend role dependencies in FR-05/10/16/17/19 after the automated workflows pass acceptance. Preserve restricted administration and appeals. |
 
 The competition evaluation remains planned. Use at least 60 submissions with independent double annotation, comparing rules, direct model review and evidence-driven review. Measure precision, recall, F1, erroneous approvals, supplementation and failure handling. Keep the 30-question Q&A comparison and human citation-support measurement separate. AI-1 and AI-2 evidence covers synthetic local tests and Chrome. The Ollama integration is verified locally. Broader GLM review quality, device acceptance, production database behavior and Huawei Cloud acceptance remain pending.

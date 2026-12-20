@@ -14,7 +14,7 @@ from .ai import FIELDS
 from .ai_review_claims import canonical_term
 from .ai_review_mixed import privacy_risk
 from .automatic_publication import MINIMUM_INDEPENDENT_ORIGINS, invalid_automatic_publication
-from .automatic_publication import open_automatic_publication
+from .automatic_publication import open_automatic_publication, requires_governance_restore
 from .claim_review import independent_groups, score_eligibility_reason
 from .input_policy import privacy_warnings
 from .permission_records import current_permission_evidence
@@ -214,6 +214,8 @@ def _log(db: Session, exp: Experience, action: str, reason: str, *, policy: str 
 
 
 def apply_decision(db: Session, exp: Experience, report: AIReviewReport, decision: Decision, mode: str) -> None:
+    if mode == "synthetic" and decision.action == "publish" and requires_governance_restore(db, exp.id):
+        decision = Decision("hold", "administrator_restore_required")
     executed = mode == "synthetic" and decision.action != "hold"
     mixed = (report.claim_payload or {}).get("schema_version") == 2
     policy = MIXED_DECISION_POLICY if mixed else POLICY_VERSION
@@ -294,12 +296,14 @@ def reconcile_publications(sessions) -> None:
         suspend_invalid_publications(db)
 
 
-def suspend_invalid_publications(db: Session) -> int:
+def suspend_invalid_publications(db: Session, *, publication_ids: list[int] | None = None) -> int:
     db.flush()
-    publications = db.scalars(select(AIPublication).where(
-        AIPublication.closed_at.is_(None), AIPublication.suspended_at.is_(None),
-        invalid_automatic_publication(),
-    ).order_by(AIPublication.id).limit(100)).all()
+    statement = select(AIPublication).where(
+        AIPublication.closed_at.is_(None), AIPublication.suspended_at.is_(None), invalid_automatic_publication(),
+    )
+    if publication_ids is not None:
+        statement = statement.where(AIPublication.id.in_(publication_ids))
+    publications = db.scalars(statement.order_by(AIPublication.id).limit(100)).all()
     for publication in publications:
         publication.suspended_at = utcnow()
         exp = db.get(Experience, publication.experience_id)
