@@ -22,7 +22,7 @@ from .course_management import router as course_router, initialize_catalog_lock,
 from .maintenance import router as maintenance_router
 from .database import Base, engine, get_db, SessionLocal, ensure_schema_compatibility
 from .models import (AIAutomatedEvidenceRequest, User, Course, Experience, ExperienceEvidenceReply, SourcePermissionEvidence, SourceRecord, AnswerRecord, EvidenceLink,
-                     ReviewLog, Feedback, OperationLog, SystemSetting, utcnow)
+                     ReviewLog, Feedback, FeedbackCitationContext, OperationLog, SystemSetting, utcnow)
 from .security import (
     DEMO_SUPER_ADMIN_USERNAME, RoleName, can_manage_account_status, demo_super_admin_enabled,
     editable_roles_for, get_current_user, hash_password,
@@ -42,8 +42,9 @@ from .services.claim_review import (
     ClaimMatches, ClaimReviewInput, ClaimReviewUpdate, claim_review_record, review_suggestions, score_eligibility_reason,
 )
 from .services.feedback import (
-    FEEDBACK_HANDLE_ACTION, FEEDBACK_SUPPLEMENT_ACTION, feedback_history, matching_supplement,
-    needs_resolution, resolution_records,
+    CitationReference, FeedbackID, FEEDBACK_HANDLE_ACTION, FEEDBACK_SUPPLEMENT_ACTION, LEGACY_CONTEXT_MARKER,
+    TARGET_UNAVAILABLE, citation_feedback_view, citation_snapshot, current_feedback_citation, feedback_digest,
+    feedback_history, matching_supplement, needs_resolution, resolution_records, verified_citation,
 )
 from .services.input_policy import privacy_warnings as _privacy_warnings, validate_source_url as _validate_source_url
 from .services.permission_records import (
@@ -257,10 +258,14 @@ class QuestionRequest(BaseModel):
     term: str | None = Field(default=None, max_length=80)
 
 class FeedbackCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
     target_type: Literal["experience", "answer", "source"]
-    target_id: int
+    target_id: FeedbackID
     category: Literal["outdated", "incorrect", "irrelevant_citation", "privacy", "other"]
     description: str = Field(min_length=5, max_length=3000)
+    citation: CitationReference | None = None
+    request_id: UUID | None = None
 
 class FeedbackSupplement(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
@@ -1525,27 +1530,35 @@ def create_app() -> FastAPI:
                               note="; ".join(sorted({item.get("scope_note", "") for item in evidence if item.get("scope_note")})), model_mode=model_mode)
         if user_id is not None and used and score_run is not None:
             answer.score_replay = capture_score_replay(score_run, used, conflicts)
+        links = []
         try:
             db.add(answer)
             db.flush()
+            sources = {source.id: source for source in db.scalars(select(SourceRecord).where(
+                SourceRecord.id.in_([item["id"] for item in used])))} if used else {}
             for item in used:
                 timeliness = item["timeliness"]
                 score_date = datetime.fromisoformat(timeliness["reference_date"]) if timeliness else None
-                db.add(EvidenceLink(
-                    answer_id=answer.id, source_id=item["id"], claim=citation_excerpt(item),
+                quote = citation_excerpt(item)
+                link = EvidenceLink(
+                    answer_id=answer.id, source_id=item["id"], claim=quote,
+                    citation_snapshot=citation_snapshot(sources[item["id"]], quote),
                     stance=item["stance"],
                     citation_use=item["citation_use"], scope_note=item.get("scope_note"), relevance_score=item.get("relevance", 0), score_a=item["score_a"], score_s=item["score_s"],
                     score_t=item["score_t"], score_d=item["score_d"], credibility_score=item["score"],
                     credibility_grade=item["grade"], rule_version=item["rule_version"], score_reference_date=score_date,
                     timeliness=timeliness, quality_breakdown=item.get("quality_breakdown"),
-                ))
+                )
+                links.append(link)
+                db.add(link)
             db.commit()
         except SQLAlchemyError as error:
             db.rollback()
             raise HTTPException(503, "回答和引用未保存，请稍后重试。") from error
         citations = []
-        for item in used:
-            citations.append({"id": item["id"], "source_code": item["source_code"], "title": item["title"], "author": item.get("author"),
+        for item, link in zip(used, links, strict=True):
+            citations.append({"id": item["id"], "evidence_link_id": link.id if user_id is not None else None,
+                              "source_code": item["source_code"], "title": item["title"], "author": item.get("author"),
                               "source_type": item["source_type"], "url": item.get("url"), "school": item.get("school"),
                               "course_name": item.get("course_name"), "term": item.get("term"),
                               "score": item.get("score"), "grade": item.get("grade"),
@@ -1622,7 +1635,8 @@ def create_app() -> FastAPI:
                     formulas[link.rule_version] = None
             fallback_status = "unscored" if link.credibility_score is None else "missing"
             citations.append({
-                "source_id": link.source_id, "source_code": link.source.source_code, "title": link.source.title,
+                "source_id": link.source_id, "evidence_link_id": link.id,
+                "source_code": link.source.source_code, "title": link.source.title,
                 "claim": link.claim, "stance": link.stance, "citation_use": link.citation_use,
                 "scope_note": link.scope_note, "relevance_score": link.relevance_score,
                 "credibility_score": link.credibility_score, "credibility_grade": link.credibility_grade,
@@ -1641,6 +1655,7 @@ def create_app() -> FastAPI:
         if not 1 <= answer_id <= 2**63 - 1:
             raise HTTPException(status_code=404, detail=unavailable)
         now = utcnow()
+        lock_catalog(db)
         # Reserve the ID so SQLite cannot reuse it for an answer referenced by earlier feedback.
         erased = db.execute(update(AnswerRecord).where(
             AnswerRecord.id == answer_id, AnswerRecord.user_id == user.id, AnswerRecord.deleted_at.is_(None),
@@ -1649,52 +1664,88 @@ def create_app() -> FastAPI:
                  score_replay=None, deleted_at=now))
         if erased.rowcount != 1:
             raise HTTPException(status_code=404, detail=unavailable)
+        db.execute(update(Feedback).where(Feedback.id.in_(
+            select(FeedbackCitationContext.feedback_id).where(FeedbackCitationContext.answer_id == answer_id),
+        )).values(submission_digest=None))
+        db.execute(update(FeedbackCitationContext).where(FeedbackCitationContext.answer_id == answer_id)
+                   .values(answer_id=None, evidence_link_id=None, snapshot={}))
         db.execute(delete(EvidenceLink).where(EvidenceLink.answer_id == answer_id))
         db.commit()
         return Response(status_code=204, headers={"Cache-Control": "private, no-store"})
 
     @app.post("/api/feedback")
     def submit_feedback(body: FeedbackCreate, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-        target_model = {"experience": Experience, "answer": AnswerRecord, "source": SourceRecord}[body.target_type]
-        target = db.get(target_model, body.target_id)
-        if not target or (body.target_type == "answer" and target.user_id != user.id):
-            raise HTTPException(status_code=404, detail="反馈目标不存在或不可访问")
-        if not has_role(user, "reviewer", "admin"):
-            if body.target_type == "source":
-                public_target = db.scalar(select(SourceRecord.id).where(
-                    SourceRecord.id == target.id, *public_source_filters()
-                ))
-            elif body.target_type == "experience" and target.submitter_id != user.id:
-                public_target = db.scalar(select(SourceRecord.id).where(
-                    SourceRecord.experience_id == target.id, *public_source_filters()
-                ))
-            else:
-                public_target = target.id
-            if not public_target:
-                raise HTTPException(status_code=404, detail="反馈目标不存在或不可访问")
-        if len(body.description.strip()) < 5:
-            raise HTTPException(status_code=422, detail="请填写至少 5 个字符的反馈描述")
-        code = f"FB-{uuid4().hex[:8].upper()}"
-        item = Feedback(feedback_code=code, user_id=user.id, target_type=body.target_type, target_id=body.target_id,
-                        category=body.category, description=body.description.strip(), status="pending")
-        db.add(item); db.commit(); db.refresh(item)
+        if _privacy_warnings(body.description) or LEGACY_CONTEXT_MARKER.strip() in body.description:
+            raise HTTPException(422, "反馈说明请勿包含私人联系方式或旧版引用上下文。")
+        if body.citation is not None and body.target_type != "source":
+            raise HTTPException(422, "引用反馈必须关联来源。")
+        lock_catalog(db)
+        context = None
+        if body.citation is not None:
+            context = verified_citation(db, user.id, body.citation, body.target_id)
+        else:
+            target_model = {"experience": Experience, "answer": AnswerRecord, "source": SourceRecord}[body.target_type]
+            target = db.get(target_model, body.target_id)
+            if not target or (body.target_type == "answer" and (target.user_id != user.id or target.deleted_at)):
+                raise HTTPException(404, TARGET_UNAVAILABLE)
+            if body.target_type == "source" and body.category == "irrelevant_citation":
+                if not db.scalar(select(SourceRecord.id).where(SourceRecord.id == target.id, *ai_evidence_filters())):
+                    raise HTTPException(404, TARGET_UNAVAILABLE)
+            elif not has_role(user, "reviewer", "admin"):
+                filters = public_source_filters()
+                if body.target_type == "source":
+                    accessible = db.scalar(select(SourceRecord.id).where(SourceRecord.id == target.id, *filters))
+                elif body.target_type == "experience" and target.submitter_id != user.id:
+                    accessible = db.scalar(select(SourceRecord.id).where(SourceRecord.experience_id == target.id, *filters))
+                else:
+                    accessible = target.id
+                if not accessible:
+                    raise HTTPException(404, TARGET_UNAVAILABLE)
+        digest = feedback_digest(body.target_type, body.target_id, body.category, body.description, body.citation,
+                                 body.request_id.hex if body.request_id else None)
+        item = (db.scalar(select(Feedback).where(Feedback.user_id == user.id, Feedback.submission_digest == digest))
+                if digest is not None else None)
+        if item is None:
+            item = Feedback(feedback_code=f"FB-{uuid4().hex[:8].upper()}", user_id=user.id,
+                            target_type=body.target_type, target_id=body.target_id, category=body.category,
+                            description=body.description, status="pending", submission_digest=digest)
+            db.add(item)
+            db.flush()
+            if context is not None:
+                context.feedback_id = item.id
+                db.add(context)
+            db.commit()
         return {"feedback_id": item.id, "feedback_code": item.feedback_code, "status": item.status,
                 "message": "反馈已记录；审核确认前不会直接改写知识库。此功能属于P1。"}
 
     @app.get("/api/feedback")
-    def list_feedback(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    def list_feedback(response: Response, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
         can_review = has_role(user, "admin", "reviewer")
-        statement = select(Feedback).order_by(Feedback.created_at.desc(), Feedback.id.desc())
+        statement = (select(Feedback, FeedbackCitationContext)
+                     .outerjoin(FeedbackCitationContext, FeedbackCitationContext.feedback_id == Feedback.id)
+                     .order_by(Feedback.created_at.desc(), Feedback.id.desc()))
         if not can_review:
             statement = statement.where(Feedback.user_id == user.id)
-        return {"results": [
-            {"id": f.id, "feedback_code": f.feedback_code, "target_type": f.target_type, "target_id": f.target_id,
-             "category": f.category, "description": f.description, "status": f.status,
-             "handling_note": f.handling_note, "created_at": _iso(f.created_at), "handled_at": _iso(f.handled_at),
-             "can_supplement": f.user_id == user.id and f.status == "needs_more_evidence",
-             **({"resolution_log_id": f.resolution_log_id} if can_review else {})}
-            for f in db.scalars(statement)
-        ]}
+        rows = db.execute(statement).all()
+        source_ids = {feedback.target_id for feedback, context in rows if context and context.answer_id is not None}
+        sources = {source.id: source for source in db.scalars(select(SourceRecord).where(
+            SourceRecord.id.in_(source_ids), *ai_evidence_filters()))} if source_ids else {}
+        response.headers["Cache-Control"] = "private, no-store"
+        results = []
+        for feedback, context in rows:
+            description, marker, _ = feedback.description.partition(LEGACY_CONTEXT_MARKER)
+            results.append({
+                "id": feedback.id, "feedback_code": feedback.feedback_code, "target_type": feedback.target_type,
+                "target_id": feedback.target_id, "category": feedback.category, "description": description,
+                "status": feedback.status, "handling_note": feedback.handling_note,
+                "created_at": _iso(feedback.created_at), "handled_at": _iso(feedback.handled_at),
+                "can_supplement": feedback.user_id == user.id and feedback.status == "needs_more_evidence",
+                **({"resolution_log_id": feedback.resolution_log_id} if can_review else {}),
+                **({"legacy_citation_context": True} if marker else {}),
+                **({"citation_context": citation_feedback_view(db, feedback, context, sources.get(feedback.target_id), user.id)}
+                   if context is not None else {}),
+            })
+        return {"results": results}
 
     @app.get("/api/feedback/{feedback_id}/source")
     def read_feedback_source(
@@ -1706,6 +1757,11 @@ def create_app() -> FastAPI:
         ).where(Feedback.id == feedback_id))
         if not source:
             raise HTTPException(404, "反馈的关联来源不可用。")
+        context = db.get(FeedbackCitationContext, feedback_id)
+        if context is not None:
+            eligible = db.scalar(select(SourceRecord.id).where(SourceRecord.id == source.id, *ai_evidence_filters()))
+            if not eligible or not current_feedback_citation(db, db.get(Feedback, feedback_id), context, source):
+                raise HTTPException(404, "原引用依据已变更或不可用。")
         response.headers["Cache-Control"] = "private, no-store"
         return source_dict(db, source)
 

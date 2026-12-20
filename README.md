@@ -199,6 +199,12 @@ For a disposable seeded development or test database with mocked providers, set 
 
 Open **课程管理** in the administrator view to inspect official evidence for a synthetic admission. Revoking its last supporting record suspends that course. Register fresh, independently verified and authorized evidence there, then explicitly enable the existing course to restore the same ID. Startup adds the admission table. Keep both pilot flags disabled for ordinary use. See [TEST_REPORT.md](TEST_REPORT.md).
 
+### AI-7.1 structured citation feedback
+
+On a citation card, choose **报告引用问题**. When the answer is yours, the report is linked to that exact citation in either the live result or **历史问答**. From a guest answer, sign in to submit a source-level report. The feedback form preserves the reason and description separately from verified context. Reviewers keep using the existing feedback queue, supplements and resolution history.
+
+If a cited source changes or loses authorization, an existing citation reference can still be submitted as metadata-only feedback. The case shows that the citation is unavailable. Masked saved answers keep their citation cards hidden. Deleting the answer detaches its citations while keeping the feedback case. Older saved citations may have an unknown source version. AI-7.1 makes no AI-provider calls for feedback. AI-7.2 revalidation and AI-7.3 synthetic governance are planned. See [TEST_REPORT.md](TEST_REPORT.md).
+
 ## AI 问答的适用范围
 
 课程事实的适用范围不明确时，在当前表单选择学校、课程或学期后继续。已核查的一般建议可以作为范围明确的复习参考，不能证明特定学期的安排。低于 60 分、无法核实适用范围或用于考察旧资料是否仍有效的内容出现在「补充参考」。仅有补充资料时，页面显示「证据不足」并说明限制。已审核的冲突来源按适用范围并列查看。

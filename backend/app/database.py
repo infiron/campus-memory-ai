@@ -140,11 +140,19 @@ def ensure_schema_compatibility() -> None:
         if "resolution_log_id" not in feedback_columns:
             with engine.begin() as connection:
                 connection.execute(text("ALTER TABLE feedback ADD COLUMN resolution_log_id INTEGER REFERENCES operation_logs(id)"))
+        if "user_id" in feedback_columns:
+            with engine.begin() as connection:
+                if "submission_digest" not in feedback_columns:
+                    connection.execute(text("ALTER TABLE feedback ADD COLUMN submission_digest VARCHAR(64)"))
+                connection.execute(text(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS uq_feedback_user_submission "
+                    "ON feedback (user_id, submission_digest)"
+                ))
     if "evidence_links" in tables:
         evidence_columns = {column["name"] for column in inspect(engine).get_columns("evidence_links")}
         with engine.begin() as connection:
             optional = {"timeliness": "JSON", "quality_breakdown": "JSON",
-                        "citation_use": "VARCHAR(20)", "scope_note": "TEXT"}
+                        "citation_use": "VARCHAR(20)", "scope_note": "TEXT", "citation_snapshot": "JSON"}
             for column, definition in optional.items():
                 if column not in evidence_columns:
                     connection.execute(text(f"ALTER TABLE evidence_links ADD COLUMN {column} {definition}"))

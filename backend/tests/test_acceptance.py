@@ -503,8 +503,9 @@ def test_feature1_final_frontend_guards_and_reviewer_source_lookup():
     assert "Number.isSafeInteger(sourceId)" in app_js
     assert 'category: "irrelevant_citation"' in app_js
     assert 'target_type: "source"' in app_js
-    assert "FEEDBACK_CONTEXT_MARKER" in app_js
-    assert "function splitFeedbackDescription(description)" in app_js
+    assert "body.citation = activeDraft.citation" in app_js
+    assert "body.description = userDescription" in app_js
+    assert "buildFeedbackDescription" not in app_js
     assert "feedbackCategoryLabels[feedback.category]" in app_js
     assert "feedbackTargetLabels[feedback.target_type]" in app_js
     assert 'data-feedback-source="${feedback.target_id}"' in app_js

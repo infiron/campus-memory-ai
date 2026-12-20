@@ -1,5 +1,18 @@
 # 本地验证记录
 
+## AI-7.1 structured citation feedback
+
+Verified locally on 2026-12-20 from `rey` commit `5236b37` using synthetic SQLite data and offline Q&A. Feedback performs no model dispatch.
+
+| Check | Result |
+| --- | --- |
+| Focused backend | 54 passed across citation feedback, supplements, saved answers, acceptance, source governance, maintenance and the V1.1 legacy feedback migration. |
+| Full backend | 351 passed and three opt-in Ollama checks skipped. The existing Starlette/AnyIO deprecation warning remains. |
+| SQLite upgrade | Passed. Migrated a database created by AI-6.2 and booted it twice. Preserved one legacy feedback record, one saved answer, five evidence links, four courses and 32 sources. Existing scoring snapshots, permission records and publication dependencies were checked for unchanged values. Verified that a legacy citation can receive structured feedback with an unknown original source version. |
+| Chrome desktop and mobile | Passed at 1280×900 and 390×844. Verified distinct citation prefill, cancellation and reset, live and saved citation submission, guest login hand-off, reviewer privacy and deletion detachment. |
+
+Original citation versions remain unknown for pre-migration links. An exact source span is recorded only for a unique verbatim excerpt. AI-7.2 evidence revalidation and AI-7.3 governance remain planned. Complete GLM live acceptance, real provider failover, pinned-model evaluation, automatic publication model approval, real-user automation, public AI credibility, ordinary Q&A integration and Huawei Cloud deployment remain open.
+
 ## AI-6.2 controlled synthetic course approval
 
 Verified locally on 2026-12-20 with synthetic fixtures and mocked providers. The default configuration leaves automatic course execution off.
@@ -11,7 +24,7 @@ Verified locally on 2026-12-20 with synthetic fixtures and mocked providers. The
 | SQLite upgrade | Passed. Booted an existing AI-6.1 seeded database twice with the new code. The additive admission table has three unique references. All four original courses and all 29 published experience links were preserved. |
 | Chrome desktop and mobile | Passed at 1280×900 and 390×844. Verified the targeted return, automatic admission receipt, contributor privacy, semantic duplicate hold, evidence revocation, denied restoration without fresh evidence and successful manual restoration of the same course ID. |
 
-Qwen's initial three-call live integration remains passed. Complete GLM-4.7-Flash live acceptance, real cross-provider failover, pinned-model quality evaluation, automatic publication model approval, real-user automation and production database acceptance remain open. AI-7 has not started.
+Qwen's initial three-call live integration remains passed. Complete GLM-4.7-Flash live acceptance, real cross-provider failover, pinned-model quality evaluation, automatic publication model approval, real-user automation and production database acceptance remain open. See the AI-7.1 section for the later feedback milestone.
 
 ## AI-6.1 course verification recommendations
 
@@ -26,7 +39,7 @@ Verified on 2026-12-20 using disposable SQLite and mocked providers.
 | Desktop and mobile Chrome | Passed at 1280×900 and 390×844. Verified suggested supplementation, official evidence registration, recommendation, existing manual confirmation, potential duplicate, contributor privacy and stale-report masking after revocation. |
 | Provider scope | LLM and embeddings were mocked. No external requests or paid usage. GLM remains primary and Qwen remains secondary. |
 
-The pilot accepts one independently verified authorized official record for a complete new identity. It distinguishes incomplete and conflicting information, exact and potential duplicates, stale evidence and unavailable providers. Linked recommendations are rechecked inside the existing manual confirmation transaction. AI-6.2 synthetic execution is covered in the section above. Production database acceptance, pinned-model quality, real-provider failover and AI-7 remain open.
+The pilot accepts one independently verified authorized official record for a complete new identity. It distinguishes incomplete and conflicting information, exact and potential duplicates, stale evidence and unavailable providers. Linked recommendations are rechecked inside the existing manual confirmation transaction. AI-6.2 synthetic execution and AI-7.1 are covered above. Production database acceptance, pinned-model quality, real-provider failover and the remaining AI-7 milestones are open.
 
 ## AI-5 reviewer credibility pilot
 

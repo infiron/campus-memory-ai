@@ -81,7 +81,7 @@ function mountAnswerHistory(host) {
       ? `<p class="notice warning" role="status">${esc(answer.answer)}</p>`
       : `<div class="qa-answer">${esc(answer.answer)}</div>`}
     ${answer.citations.length ? `<h3 class="subsection-title">引用来源</h3>
-      <ul class="qa-history-citations">${answer.citations.map(citation => `<li>
+      <ul class="qa-history-citations">${answer.citations.map((citation, index) => `<li>
         <button class="btn btn-link" type="button" data-history-source="${citation.source_id}">
           ${esc(citation.title)} · ${esc(citation.source_code)}
         </button>
@@ -92,6 +92,7 @@ function mountAnswerHistory(host) {
         ${citation.timeliness ? `<div class="small muted">T ${citation.score_t} · ${esc(timelinessText(citation.timeliness))}</div>`
           : citation.score_t != null ? `<div class="small muted">T ${citation.score_t} · 日期依据未保存</div>` : ""}
         ${qualityScoreDetails(citation.quality_breakdown)}
+        <button class="btn btn-ghost btn-inline" type="button" data-history-report="${index}">报告引用问题</button>
       </li>`).join("")}</ul>` : ""}
     <div class="result-actions">
       <button class="btn btn-primary" type="button" data-use-history-question>使用原问题</button>
@@ -104,6 +105,9 @@ function mountAnswerHistory(host) {
       deleteError.textContent = "";
       confirmation.showModal();
     });
+    body.querySelectorAll("[data-history-report]").forEach(button => button.addEventListener("click", () => {
+      if (current(request)) reportCitationIssue(answer, Number(button.dataset.historyReport));
+    }));
     body.querySelectorAll("[data-history-source]").forEach(button => button.addEventListener("click", async () => {
       try {
         const source = await api(`/sources/${button.dataset.historySource}`);

@@ -18,7 +18,6 @@ const statusLabels = { draft: "草稿", pending_review: "待审核", returned: "
 const permissionLabels = { link_only: "仅可展示链接", abstract_allowed: "允许摘要用于生成", full_text_allowed: "允许全文用于生成", pending: "待确认", prohibited: "禁止使用" };
 const feedbackCategoryLabels = { outdated: "资料过时", incorrect: "内容错误", irrelevant_citation: "引用不相关", privacy: "隐私问题", other: "其他" };
 const feedbackTargetLabels = { experience: "课程经验", answer: "AI回答", source: "来源" };
-const FEEDBACK_CONTEXT_MARKER = "\n\n--- CAMPUS_CITATION_REPORT_CONTEXT_V1 ---\n";
 const linkStatusLabels = { unchecked: "链接待核验", verified: "链接已核验", invalid: "链接失效", demo_placeholder: "演示占位链接", not_applicable: "内部记录" };
 
 function esc(v) { return String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c])); }
@@ -74,6 +73,7 @@ function setUser(user, token) {
   if (state.user?.id !== user?.id) {
     if ($("detail-dialog").open) $("detail-dialog").close();
     $("detail-content").replaceChildren();
+    if (state.feedbackDraft?.citation) state.feedbackDraft = null;
     $("qa-history-delete-dialog")?.remove();
     $("qa-history-dialog")?.remove();
     $("qa-result")?.replaceChildren();
@@ -543,15 +543,18 @@ async function renderQA(host, filters) {
   });
 }
 
-// Feature 1: report a problem with one citation of an AI answer.
-// Reuses POST /api/feedback; no new endpoint or database migration is required.
+// Reuse the existing source feedback flow for both live and saved citations.
 function reportCitationIssue(result, index) {
   const citation = result && Array.isArray(result.citations) ? result.citations[index] : null;
-  const sourceId = citation ? Number(citation.id) : NaN;
-  if (!citation || !Number.isSafeInteger(sourceId) || sourceId <= 0) {
+  const sourceId = Number(citation?.source_id ?? citation?.id);
+  if (!Number.isSafeInteger(sourceId) || sourceId <= 0) {
     toast("无法读取该引用的有效来源编号，请重新提问后再试。", true);
     return;
   }
+  const answerId = Number(result.answer_id ?? result.id);
+  const linkId = Number(citation.evidence_link_id);
+  const exact = state.user && Number.isSafeInteger(answerId) && answerId > 0
+    && Number.isSafeInteger(linkId) && linkId > 0;
   state.feedbackDraft = {
     target_type: "source",
     target_id: sourceId,
@@ -559,48 +562,30 @@ function reportCitationIssue(result, index) {
     source_code: citation.source_code || "",
     source_title: citation.title || "",
     citation_no: index + 1,
-    question: result.question || "",
-    answer_id: result.answer_id != null && Number.isSafeInteger(Number(result.answer_id)) && Number(result.answer_id) > 0 ? Number(result.answer_id) : null
+    citation: exact ? {answer_id: answerId, evidence_link_id: linkId} : null
   };
   navigate("feedback");
 }
 
-function citationFeedbackContext(draft) {
-  return [
-    `引用序号：[${draft.citation_no}]`,
-    `来源编号：${draft.source_code || "未提供"}`,
-    `来源标题：${draft.source_title || "未提供"}`,
-    `来源 ID：${draft.target_id}`,
-    `AI 回答 ID：${draft.answer_id == null ? "未返回" : draft.answer_id}`,
-    `原始问题：${draft.question || "未记录"}`
-  ].join("\n");
-}
-
-function feedbackDescriptionLimit(draft) {
-  if (!draft) return 3000;
-  // FeedbackCreate.description is capped at 3000 characters by the existing API.
-  const reserved = FEEDBACK_CONTEXT_MARKER.length + citationFeedbackContext(draft).length;
-  return Math.max(5, 3000 - reserved);
-}
-
-function buildFeedbackDescription(userDescription, draft) {
-  const cleanDescription = String(userDescription || "").trim();
-  if (!draft) return cleanDescription;
-  return `${cleanDescription}${FEEDBACK_CONTEXT_MARKER}${citationFeedbackContext(draft)}`;
-}
-
-function splitFeedbackDescription(description) {
-  const text = String(description || "");
-  const markerIndex = text.lastIndexOf(FEEDBACK_CONTEXT_MARKER);
-  if (markerIndex < 0) return { userDescription: text, citationContext: "" };
-  return {
-    userDescription: text.slice(0, markerIndex).trim(),
-    citationContext: text.slice(markerIndex + FEEDBACK_CONTEXT_MARKER.length).trim()
-  };
-}
-
 function feedbackPrefillNotice(draft) {
-  return `<div class="notice" id="feedback-prefill-notice" style="margin-bottom:14px"><span class="notice-icon">⚑</span><div><strong>已从 AI 问答带入引用 [${esc(draft.citation_no)}]</strong><br>来源：${esc(draft.source_code || "—")} · ${esc(draft.source_title || "未命名来源")}（来源 ID ${esc(draft.target_id)}）<br>原始问题：${esc(draft.question || "未记录")}<br>目标来源和问题类型「引用不相关」已锁定；提交后会将引用上下文一并提供给审核员。<div style="margin-top:8px"><button type="button" class="btn btn-ghost btn-inline" id="feedback-prefill-clear">清除预填，改为普通反馈</button></div></div></div>`;
+  const scope = draft.citation ? "系统会核对该引用与本人保存回答的关联。"
+    : "此反馈将关联来源。";
+  return `<div class="notice" id="feedback-prefill-notice" style="margin-bottom:14px"><span class="notice-icon">⚑</span><div><strong>已从 AI 问答带入引用 [${esc(draft.citation_no)}]</strong><br>来源：${esc(draft.source_code || "—")} · ${esc(draft.source_title || "未命名来源")}（来源 ID ${esc(draft.target_id)}）<br>${scope}<div style="margin-top:8px"><button type="button" class="btn btn-ghost btn-inline" id="feedback-prefill-clear">清除预填，改为普通反馈</button></div></div></div>`;
+}
+
+function feedbackCitationSummary(feedback) {
+  const context = feedback.citation_context;
+  if (!context) return feedback.legacy_citation_context
+    ? "旧版引用关联未经核验。"
+    : "";
+  if (context.state === "detached") return "原回答已删除，保留反馈与处理记录。";
+  return [
+    `已核对引用 [${context.citation_no}]`,
+    context.requested_term && `提问学期 ${context.requested_term}`,
+    context.source_term && `来源适用学期 ${context.source_term}`,
+    !context.source_version && "原引用来源版本未记录",
+    context.state === "unavailable" && "原引用依据已变更或不可用"
+  ].filter(Boolean).join(" · ");
 }
 
 function experienceEditor(exp) {
@@ -976,33 +961,34 @@ async function renderFeedback(host) {
 
   const prefillTarget = draft ? draft.target_type : "";
   const prefillCategory = draft ? draft.category : "";
-  const descriptionLimit = feedbackDescriptionLimit(draft);
-
   const feedbackRows = data.results.length ? data.results.map(feedback => {
-    const descriptionParts = splitFeedbackDescription(feedback.description);
-    const sourceSummary = isReviewer && feedback.target_type === "source"
+    const citationSummary = feedbackCitationSummary(feedback);
+    const showSource = !feedback.citation_context || feedback.citation_context.state === "current";
+    const sourceSummary = isReviewer && feedback.target_type === "source" && showSource
       ? `<div class="policy-callout" style="margin-top:9px">关联来源 #${esc(feedback.target_id)}
           <button class="btn btn-ghost btn-inline" type="button" data-feedback-source="${feedback.target_id}"
             data-source-feedback-id="${feedback.id}">查看关联来源详情</button></div>`
       : "";
 
-    const contextBlock = descriptionParts.citationContext
-      ? `<div class="policy-callout" style="margin-top:9px;white-space:pre-wrap"><strong>AI 引用关联上下文（系统附加）</strong><br>${esc(descriptionParts.citationContext)}</div>`
+    const contextBlock = citationSummary
+      ? `<p class="policy-callout" data-citation-context>${esc(citationSummary)}</p>`
       : "";
 
-    return `<article class="result-item" data-feedback-id="${feedback.id}"><div class="result-top"><div><h3 class="result-title">${esc(feedback.feedback_code)} · ${esc(feedbackCategoryLabels[feedback.category] || feedback.category)}</h3><div class="result-meta">${esc(feedbackTargetLabels[feedback.target_type] || feedback.target_type)} #${esc(feedback.target_id)} · ${prettyDate(feedback.created_at)}</div></div><div data-feedback-current-state>${feedbackStatusTag(feedback.status)}</div></div><p class="result-excerpt">${esc(descriptionParts.userDescription)}</p>${contextBlock}${sourceSummary}${feedback.handling_note ? `<div class="policy-callout" style="margin-top:8px">最近处理意见：${esc(feedback.handling_note)}${feedback.handled_at ? `<div class="small muted">处理时间 ${esc(feedback.handled_at.replace("T", " ").slice(0, 16))}（UTC）</div>` : ""}${feedback.resolution_log_id ? `<div class="small muted">关联操作记录 #${esc(feedback.resolution_log_id)}</div>` : ""}</div>` : ""}${renderFeedbackFollowup(feedback)}${isReviewer && ["pending","needs_more_evidence"].includes(feedback.status) ? `<div class="result-actions" data-feedback-review-actions><select class="select" data-feedback-state="${feedback.id}" style="max-width:180px"><option value="maintained">维持原样</option><option value="updated">已更新</option><option value="disputed">标记争议</option><option value="withdrawn">下架</option><option value="needs_more_evidence">待补证</option></select><select class="select hidden" data-feedback-resolution="${feedback.id}" aria-label="关联处理记录" style="max-width:250px"></select><input class="input" data-feedback-note="${feedback.id}" aria-label="处理理由" placeholder="处理理由（必填）" style="max-width:240px"><button class="btn btn-primary btn-inline" data-handle-feedback="${feedback.id}">处理</button></div><p class="small muted hidden" role="status" data-feedback-resolution-hint="${feedback.id}"></p>` : ""}</article>`;
+    return `<article class="result-item" data-feedback-id="${feedback.id}"><div class="result-top"><div><h3 class="result-title">${esc(feedback.feedback_code)} · ${esc(feedbackCategoryLabels[feedback.category] || feedback.category)}</h3><div class="result-meta">${esc(feedbackTargetLabels[feedback.target_type] || feedback.target_type)} #${esc(feedback.target_id)} · ${prettyDate(feedback.created_at)}</div></div><div data-feedback-current-state>${feedbackStatusTag(feedback.status)}</div></div><p class="result-excerpt">${esc(feedback.description)}</p>${contextBlock}${sourceSummary}${feedback.handling_note ? `<div class="policy-callout" style="margin-top:8px">最近处理意见：${esc(feedback.handling_note)}${feedback.handled_at ? `<div class="small muted">处理时间 ${esc(feedback.handled_at.replace("T", " ").slice(0, 16))}（UTC）</div>` : ""}${feedback.resolution_log_id ? `<div class="small muted">关联操作记录 #${esc(feedback.resolution_log_id)}</div>` : ""}</div>` : ""}${renderFeedbackFollowup(feedback)}${isReviewer && ["pending","needs_more_evidence"].includes(feedback.status) ? `<div class="result-actions" data-feedback-review-actions><select class="select" data-feedback-state="${feedback.id}" style="max-width:180px"><option value="maintained">维持原样</option><option value="updated">已更新</option><option value="disputed">标记争议</option><option value="withdrawn">下架</option><option value="needs_more_evidence">待补证</option></select><select class="select hidden" data-feedback-resolution="${feedback.id}" aria-label="关联处理记录" style="max-width:250px"></select><input class="input" data-feedback-note="${feedback.id}" aria-label="处理理由" placeholder="处理理由（必填）" style="max-width:240px"><button class="btn btn-primary btn-inline" data-handle-feedback="${feedback.id}">处理</button></div><p class="small muted hidden" role="status" data-feedback-resolution-hint="${feedback.id}"></p>` : ""}</article>`;
   }).join("") : emptyState("暂无反馈记录", "有过时或引用不匹配的资料时，可在此提交给审核人员。", "◇");
 
   host.innerHTML = pageHeading("FEEDBACK LOOP", "反馈与纠错", titles.feedback[1]) +
-    `<div class="grid grid-2"><div class="card card-pad"><div class="section-title-row"><h2>${draft ? "报告 AI 引用问题" : "提交纠错反馈"}</h2>${tag("P1", "amber")}</div>${draft ? feedbackPrefillNotice(draft) : ""}<form id="feedback-form"><div class="form-grid"><div class="field"><label class="field-label">目标类型</label><select class="select" name="target_type" ${draft ? "disabled" : ""}><option value="experience" ${(!draft || prefillTarget === "experience") ? "selected" : ""}>课程经验</option><option value="answer" ${prefillTarget === "answer" ? "selected" : ""}>AI回答</option><option value="source" ${prefillTarget === "source" ? "selected" : ""}>外部来源</option></select>${draft ? `<input type="hidden" name="target_type" value="${esc(draft.target_type)}" data-prefill-hidden>` : ""}</div><div class="field"><label class="field-label">目标 ID</label><input class="input" name="target_id" type="number" min="1" required value="${draft ? esc(draft.target_id) : ""}" ${draft ? "readonly" : ""}></div><div class="field span-2"><label class="field-label">问题类型</label><select class="select" name="category" ${draft ? "disabled" : ""}><option value="outdated" ${(!draft || prefillCategory === "outdated") ? "selected" : ""}>资料过时</option><option value="incorrect" ${prefillCategory === "incorrect" ? "selected" : ""}>内容错误</option><option value="irrelevant_citation" ${prefillCategory === "irrelevant_citation" ? "selected" : ""}>引用不相关</option><option value="privacy" ${prefillCategory === "privacy" ? "selected" : ""}>隐私问题</option><option value="other" ${prefillCategory === "other" ? "selected" : ""}>其他</option></select>${draft ? `<input type="hidden" name="category" value="${esc(draft.category)}" data-prefill-hidden>` : ""}</div><div class="field span-2"><label class="field-label">描述</label><textarea class="textarea" name="description" required minlength="5" maxlength="${descriptionLimit}" placeholder="${draft ? "请说明该引用为何与问题不相关（至少5个字），审核员会据此核查。" : "说明哪里过时/错误、适用范围，以及可供审核的理由或出处。"}"></textarea>${draft ? `<div class="small muted" style="margin-top:5px">为保留原始问题和引用信息，补充说明最多可输入 ${descriptionLimit} 个字符。</div>` : ""}</div></div><div class="form-footer"><button class="btn btn-primary" type="submit">提交反馈</button></div></form><div class="policy-callout" style="margin-top:13px">反馈会生成 ID 与状态。未经审核的反馈不会直接修改内容；处理结果将留痕。</div></div><div class="card"><div class="card-header"><div><h2 class="card-title">${isReviewer ? "待处理反馈" : "我的反馈"}</h2><div class="card-subtitle">${data.results.length} 条记录</div></div></div><div class="result-list">${feedbackRows}</div></div></div>`;
+    `<div class="grid grid-2"><div class="card card-pad"><div class="section-title-row"><h2>${draft ? "报告 AI 引用问题" : "提交纠错反馈"}</h2>${tag("P1", "amber")}</div>${draft ? feedbackPrefillNotice(draft) : ""}<form id="feedback-form"><div class="form-grid"><div class="field"><label class="field-label">目标类型</label><select class="select" name="target_type" ${draft ? "disabled" : ""}><option value="experience" ${(!draft || prefillTarget === "experience") ? "selected" : ""}>课程经验</option><option value="answer" ${prefillTarget === "answer" ? "selected" : ""}>AI回答</option><option value="source" ${prefillTarget === "source" ? "selected" : ""}>外部来源</option></select>${draft ? `<input type="hidden" name="target_type" value="${esc(draft.target_type)}" data-prefill-hidden>` : ""}</div><div class="field"><label class="field-label">目标 ID</label><input class="input" name="target_id" type="number" min="1" required value="${draft ? esc(draft.target_id) : ""}" ${draft ? "readonly" : ""}></div><div class="field span-2"><label class="field-label">问题类型</label><select class="select" name="category" ${draft ? "disabled" : ""}><option value="outdated" ${(!draft || prefillCategory === "outdated") ? "selected" : ""}>资料过时</option><option value="incorrect" ${prefillCategory === "incorrect" ? "selected" : ""}>内容错误</option><option value="irrelevant_citation" ${prefillCategory === "irrelevant_citation" ? "selected" : ""}>引用不相关</option><option value="privacy" ${prefillCategory === "privacy" ? "selected" : ""}>隐私问题</option><option value="other" ${prefillCategory === "other" ? "selected" : ""}>其他</option></select>${draft ? `<input type="hidden" name="category" value="${esc(draft.category)}" data-prefill-hidden>` : ""}</div><div class="field span-2"><label class="field-label">描述</label><textarea class="textarea" name="description" required minlength="5" maxlength="3000" placeholder="${draft ? "请说明该引用为何与问题不相关（至少5个字），审核员会据此核查。" : "说明哪里过时/错误、适用范围，以及可供审核的理由或出处。"}"></textarea></div></div><div class="form-footer"><button class="btn btn-primary" type="submit">提交反馈</button></div></form><div class="policy-callout" style="margin-top:13px">反馈会生成 ID 与状态。未经审核的反馈不会直接修改内容；处理结果将留痕。</div></div><div class="card"><div class="card-header"><div><h2 class="card-title">${isReviewer ? "待处理反馈" : "我的反馈"}</h2><div class="card-subtitle">${data.results.length} 条记录</div></div></div><div class="result-list">${feedbackRows}</div></div></div>`;
 
   bindFeedbackFollowups(host);
 
+  let lastRequest;
   const clearPrefill = $("feedback-prefill-clear");
   if (clearPrefill) {
     clearPrefill.addEventListener("click", () => {
       state.feedbackDraft = null;
       activeDraft = null;
+      lastRequest = null;
       const form = $("feedback-form");
       form.querySelectorAll("[data-prefill-hidden]").forEach(input => input.remove());
       form.elements.target_type.disabled = false;
@@ -1035,11 +1021,15 @@ async function renderFeedback(host) {
       return;
     }
     body.target_id = Number(body.target_id);
-    body.description = buildFeedbackDescription(userDescription, activeDraft);
+    body.description = userDescription;
+    if (activeDraft?.citation) body.citation = activeDraft.citation;
     if (!Number.isSafeInteger(body.target_id) || body.target_id <= 0) {
       toast("目标 ID 必须是有效的正整数。", true);
       return;
     }
+    const payload = JSON.stringify(body);
+    if (lastRequest?.payload !== payload) lastRequest = {payload, id: createRequestId()};
+    body.request_id = lastRequest.id;
     const submitButton = form.querySelector('button[type="submit"]');
     submitButton.disabled = true;
     try {

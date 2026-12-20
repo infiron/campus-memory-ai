@@ -1,8 +1,96 @@
-from sqlalchemy import and_, or_, select
+from hashlib import sha256
+import json
+import re
+from typing import Annotated
+
+from fastapi import HTTPException
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
-from ..models import Experience, Feedback, OperationLog, SourceRecord
-from .source_policy import VISIBLE_PERMISSIONS, public_source_filters
+from ..models import AnswerRecord, EvidenceLink, Experience, Feedback, FeedbackCitationContext, OperationLog, SourceRecord
+from .ai_review import _source_version
+from .source_policy import VISIBLE_PERMISSIONS, ai_evidence_filters, public_source_filters
+
+
+LEGACY_CONTEXT_MARKER = "\n\n--- CAMPUS_CITATION_REPORT_CONTEXT_V1 ---\n"
+TARGET_UNAVAILABLE = "反馈目标不存在或不可访问"
+FeedbackID = Annotated[int, Field(strict=True, ge=1, le=2**63 - 1)]
+
+
+class CitationReference(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    answer_id: FeedbackID
+    evidence_link_id: FeedbackID
+
+
+def citation_snapshot(source: SourceRecord, excerpt: str) -> dict:
+    original = source.content_excerpt
+    start = original.find(excerpt) if excerpt else -1
+    span = {"start": start, "end": start + len(excerpt)} if start >= 0 and original.find(excerpt, start + 1) < 0 else None
+    return {
+        "source_version": _source_version(source),
+        "source_course_id": source.course_id,
+        "source_term": source.term if re.fullmatch(r"20[0-9]{2}[春夏秋冬]", source.term) else None,
+        "source_excerpt_span": span,
+    }
+
+
+def verified_citation(db: Session, user_id: int, reference: CitationReference, source_id: int) -> FeedbackCitationContext:
+    row = db.execute(select(AnswerRecord, EvidenceLink)
+                     .join(EvidenceLink, EvidenceLink.answer_id == AnswerRecord.id)
+                     .join(SourceRecord, SourceRecord.id == EvidenceLink.source_id)
+                     .where(AnswerRecord.id == reference.answer_id, AnswerRecord.user_id == user_id,
+                            AnswerRecord.deleted_at.is_(None), EvidenceLink.id == reference.evidence_link_id,
+                            EvidenceLink.source_id == source_id)).one_or_none()
+    if row is None:
+        raise HTTPException(404, TARGET_UNAVAILABLE)
+    answer, link = row
+    position = db.scalar(select(func.count(EvidenceLink.id)).where(
+        EvidenceLink.answer_id == answer.id, EvidenceLink.id <= link.id))
+    return FeedbackCitationContext(
+        answer_id=answer.id, evidence_link_id=link.id,
+        snapshot={"citation_no": position, "requested_course_id": answer.course_id,
+                  "requested_term": answer.term, "source_version": None, "source_course_id": None,
+                  "source_term": None, **(link.citation_snapshot or {})},
+    )
+
+
+def feedback_digest(target_type: str, target_id: int, category: str, description: str,
+                    reference: CitationReference | None, request_id: str | None) -> str | None:
+    if reference is None and request_id is None:
+        return None
+    identity = reference.model_dump() if reference is not None else request_id
+    payload = [target_type, target_id, category, description, identity]
+    return sha256(json.dumps(payload, ensure_ascii=False).encode("utf-8")).hexdigest()
+
+
+def current_feedback_citation(db: Session, feedback: Feedback, context: FeedbackCitationContext,
+                              source: SourceRecord | None) -> bool:
+    if source is None or context.answer_id is None or context.evidence_link_id is None:
+        return False
+    version = context.snapshot.get("source_version")
+    current = db.scalar(select(AnswerRecord.id).join(EvidenceLink, EvidenceLink.answer_id == AnswerRecord.id).where(
+        AnswerRecord.id == context.answer_id, AnswerRecord.user_id == feedback.user_id,
+        AnswerRecord.deleted_at.is_(None), EvidenceLink.id == context.evidence_link_id,
+        EvidenceLink.source_id == feedback.target_id, AnswerRecord.created_at >= source.updated_at,
+    ))
+    return current is not None and (version is None or version == _source_version(source))
+
+
+def citation_feedback_view(db: Session, feedback: Feedback, context: FeedbackCitationContext,
+                           source: SourceRecord | None, user_id: int) -> dict:
+    if context.answer_id is None:
+        return {"state": "detached"}
+    current = current_feedback_citation(db, feedback, context, source)
+    result = {"state": "current" if current else "unavailable", **context.snapshot}
+    # The reviewers see scope metadata, while the owner retains access to their own citation references.
+    if feedback.user_id == user_id:
+        result.update(answer_id=context.answer_id, evidence_link_id=context.evidence_link_id)
+    if not current:
+        result.pop("source_excerpt_span", None)
+    return result
 
 
 def needs_resolution(feedback: Feedback, status: str) -> bool:

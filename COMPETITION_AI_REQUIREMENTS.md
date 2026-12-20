@@ -94,11 +94,18 @@ A deterministic missing code, missing authorized official record or missing code
 
 Real-user automation, full AI-7 governance, AI-8 role migration, public AI credibility, ordinary Q&A integration, formal evaluations and cloud deployment remain open.
 
+## AI-7.1 structured citation feedback
+
+FR-11 citation reports use the existing feedback workflow. The server verifies that the submitter owns the saved answer, that the selected evidence link belongs to it, and that the link points to the reported source. The private context record holds identifiers, the cited source version, course and term scope, and unique verbatim offsets when available. The case keeps its category and original user description. Guest clients can continue with a source report after login. Existing supplements, requeue, and operation-linked resolution remain available.
+
+Legacy descriptions stay in storage and their appended context remains unverified and hidden. Existing citation rows retain an unknown original source version. Evidence changes leave a metadata-only case. Answer deletion clears the structured association and retry fingerprint in the same transaction. Current, revoked and deleted states never copy private questions or saved scores into feedback. No provider dispatch or knowledge mutation is introduced by this milestone.
+
 ## Proposed changes for later phases
 
 | Phase | Proposal and affected V1.2 requirements |
 |---|---|
-| AI-7 | Complete structured citation feedback first. Add feedback revalidation, governed correction and maintenance under FR-11–15. Preserve existing authorization and historical-answer masking. |
+| AI-7.2 | After AI-7.1 acceptance, add staff-triggered synthetic evidence revalidation and targeted recommendations with current scope, citation and provider checks. |
+| AI-7.3 | After AI-7.2 acceptance, propose default-off synthetic governance. Prioritize a targeted evidence request. Limit suspension to backend eligibility or publication-dependency failures and reuse existing invalidation paths. |
 | AI-8 | Amend role dependencies in FR-05/10/16/17/19 after the automated workflows pass acceptance. Preserve restricted administration and appeals. |
 
 The competition evaluation remains planned. Use at least 60 submissions with independent double annotation, comparing rules, direct model review and evidence-driven review. Measure precision, recall, F1, erroneous approvals, supplementation and failure handling. Keep the 30-question Q&A comparison and human citation-support measurement separate. AI-1 and AI-2 evidence covers synthetic local tests and Chrome. The Ollama integration is verified locally. Broader GLM review quality, device acceptance, production database behavior and Huawei Cloud acceptance remain pending.

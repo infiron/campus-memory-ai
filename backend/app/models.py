@@ -407,6 +407,7 @@ class EvidenceLink(Base):
     credibility_grade: Mapped[str] = mapped_column(String(40), default="暂不评分")
     rule_version: Mapped[str] = mapped_column(String(40), default="V1.0")
     score_reference_date: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    citation_snapshot: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
     answer: Mapped[AnswerRecord] = relationship(back_populates="evidence")
     source: Mapped[SourceRecord] = relationship()
 
@@ -428,6 +429,7 @@ class ExperienceEvidenceReply(Base):
 
 class Feedback(Base):
     __tablename__ = "feedback"
+    __table_args__ = (Index("uq_feedback_user_submission", "user_id", "submission_digest", unique=True),)
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     feedback_code: Mapped[str] = mapped_column(String(32), unique=True, index=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
@@ -441,6 +443,16 @@ class Feedback(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     handled_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     resolution_log_id: Mapped[int | None] = mapped_column(ForeignKey("operation_logs.id"), nullable=True)
+    submission_digest: Mapped[str | None] = mapped_column(String(64), nullable=True)
+
+class FeedbackCitationContext(Base):
+    __tablename__ = "feedback_citation_contexts"
+
+    feedback_id: Mapped[int] = mapped_column(ForeignKey("feedback.id"), primary_key=True)
+    answer_id: Mapped[int | None] = mapped_column(ForeignKey("answer_records.id"), index=True)
+    evidence_link_id: Mapped[int | None] = mapped_column(ForeignKey("evidence_links.id"))
+    snapshot: Mapped[dict] = mapped_column(JSON)
+
 
 class OperationLog(Base):
     __tablename__ = "operation_logs"

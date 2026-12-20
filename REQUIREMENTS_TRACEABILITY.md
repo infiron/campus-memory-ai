@@ -179,6 +179,15 @@ Verified on 2026-12-13 with synthetic SQLite data and targeted headless Chrome c
 | NFR-01–11 and CR-01–08 | Preserve the granular baseline acceptance below and in the handover. Provider-quality evaluation, broader browser and performance evidence, real failover, deployment and formal delivery remain open. |
 | P0/P1/P2 and competition amendments | Prioritize core workflow and end-to-end presentation acceptance. Keep deferred feedback governance, role transformation and public score/Q&A integration visible in their original requirement rows. |
 
+## AI-7.1 structured citation feedback acceptance
+
+| V1.2 scope | Verification and remaining work |
+|---|---|
+| FR-11-01–09 and AT-14/34–35 | Existing feedback ownership, reviewer history, supplements, requeue and resolution guards remain. Exact retries reuse the same case. New structured feedback and context commit together. AI-driven review and new dispute rules are deferred. |
+| FR-11-11–17 and AT-33 | Live and saved citation cards report a server-verified answer and evidence link for the owner. Guest login keeps a generic source prefill. Legacy context remains in storage and separate from validated fields. Current or unavailable scope is rendered without private question text. |
+| FR-12/13 and AT-17 | Existing authorization and history visibility are reapplied. Revocation or source revision masks old evidence and answer deletion detaches the case context. Original feedback, case history and operation records survive. |
+| FR-14/15 and AT-18/38 | Voting, aggregate metrics and manual maintenance are preserved. AI-7.2 feedback revalidation and AI-7.3 synthetic governance remain planned. |
+
 ## Competition AI-4 decision policy
 
 | V1.2 linkage | AI-4 increment | Acceptance |
