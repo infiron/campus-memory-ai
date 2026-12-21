@@ -668,7 +668,10 @@ def create_app() -> FastAPI:
             raise HTTPException(status_code=404, detail="经验记录不存在")
         if exp.submitter_id != user.id and not has_role(user, "reviewer", "admin"):
             raise HTTPException(status_code=403, detail="只能查看自己的未发布记录")
-        return _experience_dict(exp)
+        result = _experience_dict(exp)
+        if exp.status == "published" and exp.source and exp.source.demo_data:
+            result["credibility"] = source_dict(db, exp.source, include_content=False)
+        return result
 
     @app.get("/api/experiences/{experience_id}/ai-review")
     def get_experience_ai_review(
@@ -707,6 +710,17 @@ def create_app() -> FastAPI:
     ):
         exp = _credibility_experience(db, experience_id, user)
         result = ai_credibility.confirm(db, exp, user, claim_id, body)
+        db.commit()
+        response.headers["Cache-Control"] = "private, no-store"
+        return result
+
+    @app.post("/api/experiences/{experience_id}/ai-credibility/activation")
+    def activate_ai_credibility(
+        experience_id: Annotated[int, ApiPath(ge=1, le=2**63 - 1)], body: ai_credibility.ActivationInput,
+        response: Response, db: Session = Depends(get_db), user: User = Depends(require_roles("reviewer", "admin")),
+    ):
+        exp = _credibility_experience(db, experience_id, user)
+        result = ai_credibility.activate(db, exp, user, body)
         db.commit()
         response.headers["Cache-Control"] = "private, no-store"
         return result
@@ -1294,14 +1308,22 @@ def create_app() -> FastAPI:
                 "legacy": proof.legacy}
 
     @app.get("/api/sources/{source_id}")
-    def get_source_detail(source_id: SourceID, db: Session = Depends(get_db)):
+    def get_source_detail(source_id: SourceID, response: Response, db: Session = Depends(get_db),
+                          user: User | None = Depends(get_optional_user)):
         source = db.scalar(
             select(SourceRecord).options(joinedload(SourceRecord.experience), joinedload(SourceRecord.duplicate_of))
             .where(SourceRecord.id == source_id, *public_source_filters())
         )
         if not source:
             raise HTTPException(status_code=404, detail="来源不存在或当前不可公开访问")
-        return source_dict(db, source)
+        result = source_dict(db, source)
+        if (user and has_role(user, "reviewer", "admin") and source.experience
+                and source.experience.submitter_id != user.id and result["score"] is not None
+                and ai_credibility.settings.ai_public_credibility and ai_credibility.enabled(source.experience)
+                and source.demo_data):
+            result["credibility_activation_available"] = True
+            response.headers["Cache-Control"] = "private, no-store"
+        return result
 
     @app.put("/api/sources/{source_id}/permission")
     def update_source_permission(source_id: SourceID, body: PermissionUpdate, db: Session = Depends(get_db), user: User = Depends(require_roles("admin"))):
@@ -1444,7 +1466,7 @@ def create_app() -> FastAPI:
         if course_id and course_school:
             rows = [item for item in rows if bool(item.school) and item.school == course_school]
         weights, version = get_score_config(db)
-        scored = score_sources(rows, weights, version)
+        scored = score_sources(rows, weights, version, db=db)
         return {"results": scored, "weights": weights, "rule_version": version, "formula": score_formula(weights),
                 "note": "分数用于提示证据质量，不是事实为真的概率。转载不计为独立来源；‘最可信参考’是当前候选内的相对排序。"}
 
@@ -1517,7 +1539,8 @@ def create_app() -> FastAPI:
             except SQLAlchemyError as error:
                 db.rollback()
                 raise HTTPException(503, "回答和引用未保存，请稍后重试。") from error
-            if len(current_ids) != len(evidence):
+            if (len(current_ids) != len(evidence)
+                    or not ai_credibility.qa_scores_current(db, score_run, evidence)):
                 answer_text = "原资料的引用资格已变更，请重新提问。"
                 model_mode, used_ids, evidence = "insufficient", [], []
         evidence_by_id = {item["id"]: item for item in evidence}

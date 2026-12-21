@@ -1,5 +1,19 @@
 # Campus Memory AI development handover
 
+## FI-1 continuation point
+
+FI-1 adds the `ai_credibility_activations` table and replay snapshot v2 for comparison groups affected by an activation. Start the app to create the table. The demo requires `AI_PUBLIC_CREDIBILITY=true` with the existing synthetic review and credibility flags. The reviewer opens an eligible published source's detail dialog, views its claim confirmations and activates the assessment. Public views show current or stale status. The original audit and v1 replay remain available. The local annotated fallback tag `demo-ai8-accepted` targets `31d08d4`.
+
+### Proposed FI-2 sequence
+
+1. Take a lexical parity baseline. Factor the current authorized passage selection so eligibility, course, school, semester, privacy and lexical support are applied before reranking. Preserve existing limits, exact-human-readable quotes, and legacy Q&A embedding configuration.
+2. Add default-off synthetic BGE-M3 reranking through the existing Ollama provider and bounded in-memory cache. Bind cached passages to current authorized source versions. Preserve lexical/semantic weights and lexical fallback on short, malformed, timed-out or unavailable responses.
+3. Connect validated claim spans to ordinary retrieval. Resolve factual applicability and origin before assigning primary or supporting status. Preserve historical changes and advice as labeled context. Present comparable conflicts alongside their eligible opposing claims, with an explicit insufficient-evidence response when coverage is missing.
+4. Preserve deterministic quote assembly and revalidate citation IDs, spans, permission and versions at save. If existing citation snapshots need extra claim references, use nullable additive metadata and preserve legacy history masking.
+5. Run the focused and full suites, startup/migration checks, desktop/mobile checks and positive/negative citation journeys with mocks. Pause for review before FI-3.
+
+The 12 paired synthetic cases are in [evidence/fi1_preliminary_pairs.json](evidence/fi1_preliminary_pairs.json). They contain expected outcomes and no measured results. Keep the formal 60 independently double-annotated cases and separate Q&A/human citation-support evaluation. Reserve January 1–2 for preparation and rehearsal. GLM live acceptance, real failover, pinned quality, automatic publication approval, real-user rollout, full V1.2 acceptance, formal experiments, performance and security acceptance, and Huawei Cloud deployment remain open.
+
 **Handover date** 2026-12-16, Asia/Shanghai\
 **Branch and working tree** `rey`, with AI-1 and AI-2 changes on the Phase 4.1 baseline `8727709`.\
 **Resume point** AI-8.2 and AI-8.3 synthetic orchestration are implemented. Pause for review before Final Integration. Qwen's initial capped live integration passed. Full GLM live acceptance, real cross-provider failover, pinned-model quality evaluation, automatic publication model approval and real-user automation remain open. See [section 6](#6-exact-continuation-point).

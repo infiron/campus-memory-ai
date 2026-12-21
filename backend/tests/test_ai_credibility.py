@@ -199,3 +199,128 @@ def test_automatically_published_source_cannot_become_a_witness(credibility, mon
     view = state(credibility, exp_id)
     assert auto_id not in view["claims"][0]["support_ids"]
     request(credibility, exp_id, view, 1, [auto_id], expected=422)
+
+
+def test_public_activation_keeps_conflict_warning_after_evidence_changes(credibility, monkeypatch):
+    from app.models import SourceRecord
+
+    client, sessions, roles = credibility
+    monkeypatch.setattr(ai_credibility, "settings", replace(ai_credibility.settings, ai_public_credibility=True))
+    exp_id, ids = verified_submission(credibility, f"{EXAM}。{GRADE}。", passages=(
+        EXAM_SOURCES + GRADE_SOURCES + [witness("期末考试采用开卷笔试", "opposing-fi1")]))
+    run()
+    first = request(credibility, exp_id, state(credibility, exp_id), 1, outcome="conflict")
+    request(credibility, exp_id, first, 2, ids[2:4])
+    approval = client.post(f"/api/experiences/{exp_id}/review", headers=roles["reviewer"],
+                           json={"action": "approve", "claim_group": "合成 FI-1 可信度"})
+    assert approval.status_code == 200, approval.text
+    view = state(credibility, exp_id)
+    body = {"report_id": view["report_id"], **view["activation"]}
+    endpoint = route(exp_id) + "/activation"
+    assert client.post(endpoint, json=body).status_code == 401
+    from sqlalchemy import event
+    from app.models import AICredibilityActivation
+
+    def fail_activation(session, *_):
+        if any(isinstance(item, AICredibilityActivation) for item in session.new):
+            raise RuntimeError("FI-1 rollback fixture")
+
+    event.listen(sessions, "before_flush", fail_activation)
+    try:
+        with pytest.raises(RuntimeError, match="FI-1 rollback fixture"):
+            client.post(endpoint, json=body, headers=roles["reviewer"])
+    finally:
+        event.remove(sessions, "before_flush", fail_activation)
+    with sessions() as db:
+        assert db.scalar(select(func.count(AICredibilityActivation.id))) == 0
+        assert db.scalar(select(func.count(OperationLog.id)).where(
+            OperationLog.action == "ai_credibility.activate")) == 0
+    activated = client.post(endpoint, json=body, headers=roles["reviewer"])
+    assert activated.status_code == 200, activated.text
+    assert client.post(endpoint, json=body, headers=roles["reviewer"]).status_code == 409
+    with sessions() as db:
+        source_id = db.get(Experience, exp_id).source.id
+
+    def row():
+        return next(item for item in client.get("/api/credibility").json()["results"]
+                    if item["source_id"] == source_id)
+
+    current = row()
+    assert current["score_a"] == 20 and current["agreement"]["ai_assessment"] == "current"
+    assert not current["most_credible"]
+    with monkeypatch.context() as disabled:
+        disabled.setattr(ai_credibility, "settings",
+                         replace(ai_credibility.settings, ai_public_credibility=False))
+        assert row()["agreement"]["unresolved_conflict"] and not row()["most_credible"]
+
+    reviewed = request(credibility, exp_id, state(credibility, exp_id), 1, ids[:2],
+                       outcome="dismissed_conflict")
+    assert row()["agreement"]["ai_assessment"] == "pending_revalidation"
+    assert not row()["most_credible"]
+    response = client.post(endpoint, json={"report_id": reviewed["report_id"], **reviewed["activation"]},
+                           headers=roles["reviewer"])
+    assert response.status_code == 200, response.text
+    assert row()["agreement"]["ai_conflict_resolved"]
+    assert not row()["agreement"]["unresolved_conflict"]
+
+    conflict = request(credibility, exp_id, state(credibility, exp_id), 1, outcome="conflict")
+    response = client.post(endpoint, json={"report_id": conflict["report_id"], **conflict["activation"]},
+                           headers=roles["reviewer"])
+    assert response.status_code == 200, response.text
+    with sessions.begin() as db:
+        db.get(SourceRecord, ids[-1]).permission = "prohibited"
+    stale = row()
+    assert stale["score_a"] == 50
+    assert stale["agreement"]["ai_assessment"] == "evidence_unavailable"
+    assert stale["agreement"]["unresolved_conflict"] and not stale["most_credible"]
+    assert stale["ranking"]["badge_reason"] == "conflict"
+
+
+def test_public_activation_is_used_in_detail_search_and_replay(credibility, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from app.models import AnswerRecord
+
+    client, sessions, roles = credibility
+    monkeypatch.setattr(ai_credibility, "settings", replace(ai_credibility.settings, ai_public_credibility=True))
+    exp_id, ids = verified_submission(credibility, f"{EXAM}。{GRADE}。", passages=EXAM_SOURCES + GRADE_SOURCES)
+    run()
+    first = request(credibility, exp_id, state(credibility, exp_id), 1, ids[:2])
+    request(credibility, exp_id, first, 2, ids[2:3])
+    approval = client.post(f"/api/experiences/{exp_id}/review", headers=roles["reviewer"],
+                           json={"action": "approve", "claim_group": "期末考核方式"})
+    assert approval.status_code == 200, approval.text
+    view = state(credibility, exp_id)
+    assert view["score_a"] == 50 and view["activation"]
+    body = {"report_id": view["report_id"], **view["activation"]}
+    endpoint = route(exp_id) + "/activation"
+    owner = roles["contributor"]
+    assert client.post(endpoint, json=body, headers=owner).status_code in (403, 404)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        outcomes = list(pool.map(lambda _: client.post(endpoint, json=body, headers=roles["reviewer"]), range(2)))
+    assert sorted(response.status_code for response in outcomes) == [200, 409]
+    with sessions() as db:
+        exp = db.get(Experience, exp_id)
+        source_id, course_id, term = exp.source.id, exp.course_id, exp.term
+    detail = client.get(f"/api/sources/{source_id}", headers=owner).json()
+    assert detail["score_a"] == 50 and detail["agreement"]["ai_assessment"] == "current"
+    exp_detail = client.get(f"/api/experiences/{exp_id}", headers=owner).json()
+    assert exp_detail["credibility"]["score"] == detail["score"]
+    listing = client.get("/api/sources", params={"course_id": course_id}, headers=owner).json()["results"]
+    assert next(row for row in listing if row["id"] == source_id)["score"] == detail["score"]
+
+    async def cite(question, evidence):
+        assert any(row["id"] == source_id and row["score_a"] == 50 for row in evidence)
+        return "期末考试采用闭卷笔试。[1]", "evidence-template", [source_id]
+
+    monkeypatch.setattr(main, "answer_from_evidence", cite)
+    answer = client.post("/api/qa", json={"course_id": course_id, "term": term, "question": EXAM},
+                         headers=owner)
+    assert answer.status_code == 200, answer.text
+    response = answer.json()
+    assert response["citations"][0]["score"] == detail["score"]
+    with sessions() as db:
+        snapshot = db.get(AnswerRecord, response["answer_id"]).score_replay
+        assert snapshot["calculation_version"] == 2
+        assert len(snapshot["groups"][0]["rows"]) > 1
+    historic = client.get(f"/api/answers/{response['answer_id']}", headers=owner).json()
+    assert historic["citations"][0]["replay_status"] == "verified"

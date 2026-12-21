@@ -1,5 +1,11 @@
 # 校园集体记忆 AI 传承助手
 
+## FI-1 synthetic public credibility pilot
+
+Set `AI_PUBLIC_CREDIBILITY=true` in seeded development/test alongside `AI_REVIEW_SHADOW` and `AI_REVIEW_CREDIBILITY`, with the applicable mixed-review settings. The switch defaults to false. Start the app to create the additive activation table. An authorized reviewer opens the published synthetic source detail, reviews its saved claim confirmations, and selects 启用公开可信度评估. If evidence becomes unavailable, the live number uses the ordinary scorer and the page marks the assessment for revalidation. Previously confirmed unresolved conflicts continue to block the badge.
+
+New Q&A saves replay v2 when a saved comparison group includes an activated assessment. Existing history retains its recorded score and current source masking. The local annotated tag `demo-ai8-accepted` preserves the previous demo baseline. See [TEST_REPORT.md](TEST_REPORT.md).
+
 **项目形态：** 可在本地运行的 Web 原型（FastAPI + SQLAlchemy + SQLite），前端为独立 HTML/CSS/JavaScript 静态资源。核心 API 已按模块拆分，并预留 OpenAI-compatible 模型与向量嵌入服务接口。项目以 V1.2 规格为需求基线，适用范围及验收进度见 [需求追踪](REQUIREMENTS_TRACEABILITY.md)。
 
 > **请先阅读：** 数据库预置的课程、学生经验、M1–M4 评分样例和外部链接均为合成演示数据。`example.org` URL 是占位地址。不能把这些记录称作真实校内调查、真实学生经验或已经获得授权的真实外部资料。正式演示前请替换为获准资料，或持续显示“演示数据”标记。

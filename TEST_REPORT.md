@@ -1,5 +1,21 @@
 # 本地验证记录
 
+## FI-1 public credibility acceptance
+
+Baseline `rey` at `31d08d4`. The annotated local fallback tag is `demo-ai8-accepted`. Verification used synthetic fixtures, mocked providers, isolated SQLite databases, and unique writable Windows pytest `--basetemp` directories.
+
+| Check | Observed result |
+|---|---|
+| Focused regression | 52 passed, including all 10 provider-routing tests, with one existing Starlette/AnyIO deprecation warning. |
+| Full backend regression | 401 distinct cases passed and 3 opt-in Ollama cases skipped. The first unified run passed 401. The exact final unified run passed 400 and failed the admin bootstrap case because the test copy lacked the baseline scripts directory. After restoring that directory, the full super-admin module passed all 5 cases, including the bootstrap case. Each run emitted the existing Starlette/AnyIO deprecation warning. |
+| Additive SQLite migration | Two startups upgraded an AI-8 SQLite database with a saved answer and five citation links. Startup added only `ai_credibility_activations`. Sampled accounts, source and experience records, answers, citations, jobs and audit rows were unchanged. Foreign-key checks passed. |
+| Desktop Chrome, 1046 px | Reviewer opened the published source, viewed the saved confirmations, activated the assessment and observed A = 20 plus the confirmed material conflict in source detail. |
+| Chrome at 390 px | After authorized revocation in the disposable database, a reader observed ordinary fallback A = 50, revalidation status and the retained conflict, without a most-credible badge, staff controls or horizontal overflow. |
+
+Regression coverage combines AI-5 claim and authorization cases with FI-1 activation, rollback, concurrent writes, scoring consistency across detail, search and citation snapshots, replay v1/v2, and conflict hold and release. The activation flag remains default-off, and turning it off in the synthetic environment retains existing unresolved conflict safeguards. Historical quotations remain subject to current eligibility masking.
+
+The 12 paired cases in [evidence/fi1_preliminary_pairs.json](evidence/fi1_preliminary_pairs.json) define synthetic inputs and expected outcomes. No comparison results were generated and no cloud quota was used. FI-2 and FI-3, live GLM acceptance and real failover, pinned-model quality, automatic publication approval, real-user rollout, complete V1.2 acceptance, formal experiments, human citation support, performance and security acceptance, and Huawei Cloud delivery remain open.
+
 ## AI-8.2 and AI-8.3 controlled synthetic acceptance
 
 Baseline `rey` at `dc2c152`. Windows SQLite with writable pytest `--basetemp` directories, synthetic fixtures and mocked providers. No cloud API quota used.

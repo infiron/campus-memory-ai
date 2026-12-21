@@ -291,8 +291,11 @@ async def retrieve_evidence(
         item = source_dict(db, source, score_run=score_run)
         citation_use, note = _citation_scope(source, item, term, historical)
         scope = source_scope(source)
+        agreement = item.get("agreement") or {}
+        conflict = source.unresolved_conflict or bool(agreement.get("ai_assessment") and
+                                                     agreement.get("unresolved_conflict"))
         item.update(answer_excerpt=passage, relevance=round(relevance, 3), citation_use=citation_use,
-                    scope_note=note, unresolved_conflict=source.unresolved_conflict,
+                    scope_note=note, unresolved_conflict=conflict,
                     comparison_scope=(source.school, source.course_id, scope) if scope else None,
                     independent_origin=origins.get(source.id))
         (primary if citation_use == "primary" else supplements).append(item)

@@ -501,6 +501,12 @@ function renderCredibilityCandidate(result) {
       <button class="btn btn-ghost btn-inline" type="submit">保存主张确认</button>
       <p data-confirm-error role="alert"></p></fieldset></form>`;
   }
+  if (result.activation) {
+    html += `<form data-activate-credibility data-ids="${esc(result.activation.confirmation_ids.join(","))}"
+      data-prior="${result.activation.prior_id || ""}">
+      <button type="submit" class="btn btn-primary btn-inline">启用公开可信度评估</button>
+      <p data-confirm-error role="alert"></p></form>`;
+  }
   return html;
 }
 
@@ -527,7 +533,7 @@ function bindCredibilityCandidate(host, experienceId, token) {
     }
   });
   content.addEventListener("submit", async event => {
-    const form = event.target.closest("[data-confirm-credibility]");
+    const form = event.target.closest("[data-confirm-credibility], [data-activate-credibility]");
     if (!form || !active()) return;
     event.preventDefault();
     const fields = new FormData(form);
@@ -536,6 +542,15 @@ function bindCredibilityCandidate(host, experienceId, token) {
     save.disabled = true;
     note.textContent = "";
     try {
+      if (form.hasAttribute("data-activate-credibility")) {
+        await api(endpoint + "/activation", {method: "POST", body: {
+          report_id: Number(content.dataset.report), prior_id: Number(form.dataset.prior) || null,
+          confirmation_ids: form.dataset.ids.split(",").map(Number),
+        }});
+        const updated = await api(endpoint);
+        if (active() && form.isConnected) show(updated, true);
+        return;
+      }
       const result = await api(endpoint + "/" + form.dataset.confirmCredibility, {method: "PUT", body: {
         report_id: Number(content.dataset.report), prior_id: Number(form.dataset.prior) || null,
         material: fields.has("material"), outcome: fields.get("outcome"), basis: fields.get("basis"),

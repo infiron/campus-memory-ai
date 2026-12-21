@@ -6,7 +6,9 @@ function agreementText(details) {
   const scope = details.scope === "general_advice" ? claimScopeLabels.general_advice : details.term;
   const origin = details.origin_status === "independent"
     ? `已核实的独立来源 ${details.verified_origins} 项` : claimOriginLabels[details.origin_status];
-  return [details.claim, scope, origin, details.merged_origin ? "同源合计一项" : "",
+  const assessment = {current: "已核查的 AI 可信度评估", pending_revalidation: "AI 评估待重新核查",
+    evidence_unavailable: "AI 评估依据已失效，等待重新核查"}[details.ai_assessment];
+  return [details.claim, scope, origin, assessment, details.ai_conflict_resolved ? "已复核冲突处理依据" : "", details.merged_origin ? "同源合计一项" : "",
     details.official_fact ? "有效官方事实" : "",
     details.unresolved_conflict ? "存在实质性冲突" : ""].filter(Boolean).join(" · ");
 }

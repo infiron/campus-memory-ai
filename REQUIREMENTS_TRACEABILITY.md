@@ -1,5 +1,15 @@
 # 需求追踪与实现状态（基线：项目需求规格说明书 V1.2，2026-12-07）
 
+## FI-1 cross-workflow acceptance
+
+| Scope | Implementation |
+|---|---|
+| FR-01, FR-07–09 and NFR-11 | Source and experience detail, search, rankings and ordinary citation score snapshots use the shared scorer. Replay v2 captures resolved agreement and conflict inputs for every comparison row and uses the existing ranking function. V1 history stays readable. |
+| FR-05, FR-10, FR-12–13 and NFR-09 | Role-gated synthetic activation under the catalog lock binds exact confirmations, report, target revision, evidence versions, scoring rule and audit actor. Source eligibility and current evidence checks remain authoritative. |
+| FR-06 and FR-11 | Existing answers retain current access masking. The FI-1 transaction rechecks pilot comparison inputs before saving. Claim-level Q&A retrieval and governed end-to-end acceptance are separate FI-2 and FI-3 gates. |
+
+See [TEST_REPORT.md](TEST_REPORT.md) for observed FI-1 checks.
+
 ## AI-8 synthetic orchestration and exceptions
 
 | Requirement | Implementation and acceptance |

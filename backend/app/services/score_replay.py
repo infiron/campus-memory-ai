@@ -27,6 +27,13 @@ class ComparisonInput(BaseModel):
     recognized_type: StrictBool
 
 
+class ResolvedComparisonInput(ComparisonInput):
+    agreement_band: Literal[20, 50, 80, 100]
+    unresolved_conflict: StrictBool
+    independent_candidates: Index
+    ai_current: StrictBool
+
+
 class ComparisonGroup(BaseModel):
     conflict: StrictBool
     rows: list[ComparisonInput] = Field(min_length=1)
@@ -47,6 +54,15 @@ class ReplaySnapshot(BaseModel):
     answer_conflict: StrictBool
     groups: list[ComparisonGroup]
     citations: dict[str, CitationPosition]
+
+
+class ResolvedComparisonGroup(ComparisonGroup):
+    rows: list[ResolvedComparisonInput] = Field(min_length=1)
+
+
+class ResolvedReplaySnapshot(ReplaySnapshot):
+    calculation_version: Literal[2]
+    groups: list[ResolvedComparisonGroup]
 
 
 def citation_rank(row: dict, answer_conflict: bool) -> dict:
@@ -71,6 +87,7 @@ def capture_score_replay(run: ScoreRun, citations: list[dict], answer_conflict: 
         return None
     groups = []
     positions = {}
+    resolved = False
     for group in run.groups.values():
         if not any(row["source_id"] in cited for row in group.rows):
             continue
@@ -83,7 +100,12 @@ def capture_score_replay(run: ScoreRun, citations: list[dict], answer_conflict: 
             local_origin = local_origins.setdefault(origin, len(local_origins)) if origin is not None else None
             timeliness = row["timeliness"]
             traceability = row["quality_breakdown"]["traceability"]
+            resolved |= "ai_assessment" in row["agreement"]
             inputs.append({
+                "agreement_band": int(row["score_a"]),
+                "unresolved_conflict": row["agreement"]["unresolved_conflict"],
+                "independent_candidates": row["independent_candidates"],
+                "ai_current": row["agreement"].get("ai_assessment") == "current",
                 "origin": local_origin, "s": row["score_s"], "d": row["score_d"],
                 "date": timeliness["date"], "reference_date": timeliness["reference_date"],
                 "major_course_change": timeliness["major_course_change"],
@@ -95,7 +117,11 @@ def capture_score_replay(run: ScoreRun, citations: list[dict], answer_conflict: 
                 shown_row = row | {"citation_use": cited[source_id].get("citation_use")}
                 positions[str(source_id)] = {"group": len(groups), "row": index, **_saved_rank(shown_row, answer_conflict)}
         groups.append({"conflict": group.conflict, "rows": inputs})
-    return {"calculation_version": CALCULATION_VERSION, "rule_version": run.version, "weights": run.weights,
+    if not resolved:
+        for group in groups:
+            for row in group["rows"]:
+                del row["agreement_band"], row["unresolved_conflict"], row["independent_candidates"], row["ai_current"]
+    return {"calculation_version": 2 if resolved else CALCULATION_VERSION, "rule_version": run.version, "weights": run.weights,
             "answer_conflict": answer_conflict, "groups": groups, "citations": positions}
 
 
@@ -105,14 +131,20 @@ def _replay_group(group: ComparisonGroup, weights: dict) -> dict[int, dict]:
     rows = []
     for index, row in enumerate(group.rows):
         independent_count = origin_count if index in origins else 0
-        a = _agreement_points(independent_count, row.official_fact, group.conflict)
+        conflict = group.conflict
+        a = _agreement_points(independent_count, row.official_fact, conflict)
+        ai_current = False
+        if isinstance(row, ResolvedComparisonInput):
+            a, conflict = row.agreement_band, row.unresolved_conflict
+            independent_count, ai_current = row.independent_candidates, row.ai_current
         months = _full_months_between(row.date, row.reference_date) if row.date is not None else None
         t = _timeliness_points(months, row.major_course_change)
         total = _weighted_total(weights, a, row.s, t, row.d)
         rows.append({
             "source_id": index, "independent_candidates": independent_count,
+            "agreement": {"ai_assessment": "current" if ai_current else None},
             "score_a": a, "score_s": row.s, "score_t": t, "score_d": row.d, "score": total,
-            "grade": _credibility_grade(total, independent_count, row.official_fact, group.conflict),
+            "grade": _credibility_grade(total, independent_count, row.official_fact, conflict),
             "timeliness": {"date": row.date.isoformat() if row.date else None},
             "reference_date": row.reference_date,
             "quality_breakdown": {"traceability": {
@@ -127,7 +159,8 @@ def replay_citations(db: Session, saved: dict | None, links: list[EvidenceLink])
     if saved is None:
         return {}
     try:
-        snapshot = ReplaySnapshot.model_validate(saved)
+        schema = ResolvedReplaySnapshot if saved.get("calculation_version") == 2 else ReplaySnapshot
+        snapshot = schema.model_validate(saved)
         weights, _ = get_score_config(db, snapshot.rule_version)
         if not valid_score_weights(snapshot.weights) or snapshot.weights != weights:
             raise ValueError("Saved weights differ from their archived rule")

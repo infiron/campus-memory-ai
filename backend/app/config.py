@@ -65,6 +65,7 @@ class Settings:
     embedding_timeout_seconds: float = float(os.getenv("EMBEDDING_TIMEOUT_SECONDS", "15"))
     ai_course_review: bool = os.getenv("AI_COURSE_REVIEW", "false").lower() in {"1", "true", "yes", "on"}
     ai_feedback_review: bool = os.getenv("AI_FEEDBACK_REVIEW", "false").lower() in {"1", "true", "yes", "on"}
+    ai_public_credibility: bool = os.getenv("AI_PUBLIC_CREDIBILITY", "false").lower() in {"1", "true", "yes", "on"}
     ai_workflow_orchestration: bool = os.getenv("AI_WORKFLOW_ORCHESTRATION", "false").lower() in {"1", "true", "yes", "on"}
     ai_feedback_auto_governance: bool = os.getenv("AI_FEEDBACK_AUTO_GOVERNANCE", "false").lower() in {"1", "true", "yes", "on"}
     ai_course_auto_execution: bool = os.getenv("AI_COURSE_AUTO_EXECUTION", "false").lower() in {"1", "true", "yes", "on"}

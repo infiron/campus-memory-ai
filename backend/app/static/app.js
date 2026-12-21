@@ -358,8 +358,14 @@ function showSourceDetail(item) {
   ${credibilityBadge(item)}${credibilityRank(item)}
   <div class="subsection-title">内容 / 摘要</div><div class="policy-callout" style="white-space:pre-wrap">${esc(item.content_excerpt || item.content_unavailable_reason || "未登记正文")}</div>
   <div class="subsection-title">来源与范围</div><div class="policy-callout">作者：${esc(item.author || "未注明")}<br>学校 / 课程：${esc(item.school || "未注明")} / ${esc(item.course_name || "未指定")}<br>适用学期：${esc(item.term || "未注明")}<br>可信度：${item.score == null ? "不计分" : Number(item.score).toFixed(1) + "（" + esc(item.grade) + "）"}<br>链接状态：${esc(item.link_status_note || linkStatusLabels[item.link_status] || "未记录")}<br>限制：${esc((item.limitations || []).join("；") || "未记录")}<br>${item.url ? `原始链接：<a href="${esc(item.url)}" target="_blank" rel="noopener noreferrer">${esc(item.url)}</a>` : "内部记录以稳定记录 ID 定位。"}</div>
+  ${item.credibility_activation_available ? `<section data-public-credibility>
+    <button class="btn btn-ghost btn-inline" type="button" data-open-credibility>查看可信度评估</button>
+    <div data-credibility-content></div></section>` : ""}
   <div class="form-footer"><button class="btn btn-primary" data-close-detail>关闭</button></div>`;
-  $("detail-dialog").showModal(); $("detail-content").querySelectorAll("[data-close-detail]").forEach(b => b.addEventListener("click", () => $("detail-dialog").close()));
+  if (!$("detail-dialog").open) $("detail-dialog").showModal();
+  $("detail-content").querySelectorAll("[data-close-detail]").forEach(b => b.addEventListener("click", () => $("detail-dialog").close()));
+  const assessment = $("detail-content").querySelector("[data-public-credibility]");
+  if (assessment) bindCredibilityCandidate(assessment, item.experience_id, state.token);
 }
 
 function bindTermOptions(courseSelect, termSelect, filters) {

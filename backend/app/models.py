@@ -225,6 +225,19 @@ class AIClaimScoreReview(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
+class AICredibilityActivation(Base):
+    __tablename__ = "ai_credibility_activations"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    source_id: Mapped[int] = mapped_column(ForeignKey("source_records.id"), index=True)
+    report_id: Mapped[int] = mapped_column(ForeignKey("ai_review_reports.id"))
+    actor_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    audit_id: Mapped[int] = mapped_column(ForeignKey("operation_logs.id"), unique=True)
+    rule_version: Mapped[str] = mapped_column(String(80))
+    inputs: Mapped[dict] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
 class AIAutomatedEvidenceRequest(Base):
     __tablename__ = "ai_automated_evidence_requests"
     __table_args__ = (UniqueConstraint("experience_id", "cycle"),)

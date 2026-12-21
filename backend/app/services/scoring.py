@@ -220,6 +220,8 @@ def _badge_blocker(row: dict, origins: dict[int, int]) -> str | None:
     traceability = row["quality_breakdown"]["traceability"]
     if row["source_id"] not in origins:
         return "origin_unverified"
+    if row.get("agreement", {}).get("ai_assessment") == "current" and row["independent_candidates"] < 2:
+        return "too_few_origins"
     if not traceability["locator"]["points"]:
         return "locator_unverified"
     if not row["timeliness"]["date"]:
@@ -229,7 +231,9 @@ def _badge_blocker(row: dict, origins: dict[int, int]) -> str | None:
     return None
 
 
-def _score_group(sources: list[SourceRecord], weights: dict, rule_version: str, now: datetime) -> ScoredGroup:
+def _score_group(db: Session | None, sources: list[SourceRecord], weights: dict, rule_version: str, now: datetime) -> ScoredGroup:
+    from .ai_credibility import resolve_public
+
     origins = independent_groups([source for source in sources if
                                   (source.claim_review or {}).get("origin") == "independent"])
     origin_sizes = Counter(origins.values())
@@ -240,8 +244,28 @@ def _score_group(sources: list[SourceRecord], weights: dict, rule_version: str, 
         rows.append(_score_row(source, weights, rule_version, now, len(origin_sizes) if origin is not None else 0,
                                origin_sizes[origin] > 1, conflict))
 
-    _rank_rows(rows, origins, conflict, _group_key(sources[0]))
-    return ScoredGroup(rows, origins, conflict)
+    badge_conflict = conflict
+    for row, source in zip(rows, sources):
+        resolved = resolve_public(db, source, rule_version) if db is not None else None
+        if resolved is None:
+            continue
+        row["agreement"]["ai_assessment"] = resolved["state"]
+        row["agreement"]["ai_conflict_resolved"] = resolved.get("conflict_resolved", False)
+        row_conflict = conflict or resolved["unresolved_conflict"]
+        badge_conflict |= row_conflict
+        row["agreement"]["unresolved_conflict"] = row_conflict
+        a = resolved["score_a"]
+        if a is not None:
+            row["independent_candidates"] = resolved["independent_candidates"]
+            row["agreement"]["verified_origins"] = resolved["independent_candidates"]
+            row["agreement"]["official_fact"] = resolved["official_fact"]
+            if not conflict:
+                row["score_a"] = a
+                row["score"] = _weighted_total(weights, a, row["score_s"], row["score_t"], row["score_d"])
+        row["grade"] = _credibility_grade(row["score"], row["independent_candidates"],
+                                          row["agreement"]["official_fact"], row_conflict)
+    _rank_rows(rows, origins, badge_conflict, _group_key(sources[0]))
+    return ScoredGroup(rows, origins, badge_conflict)
 
 
 def _rank_rows(rows: list[dict], origins: dict[int, int], conflict: bool, group_key: tuple | None) -> None:
@@ -315,13 +339,14 @@ def score_source(
         sources.extend(row for row in db.scalars(statement)
                        if source_scope(row) == scope and score_eligibility_reason(row) is None)
 
-    group = _score_group(sources, weights or DEFAULT_WEIGHTS, rule_version, now)
+    group = _score_group(db, sources, weights or DEFAULT_WEIGHTS, rule_version, now)
     if groups is not None:
         groups[group_key] = group
     return next(row for row in group.rows if row["source_id"] == source.id)
 
 
-def score_sources(sources: list[SourceRecord], weights: dict, rule_version: str) -> list[dict]:
+def score_sources(sources: list[SourceRecord], weights: dict, rule_version: str,
+                  *, db: Session | None = None) -> list[dict]:
     groups = defaultdict(list)
     unscored = []
     for source in sources:
@@ -334,5 +359,5 @@ def score_sources(sources: list[SourceRecord], weights: dict, rule_version: str)
     now = datetime.now(timezone.utc).replace(tzinfo=None)
     result = []
     for key in sorted(groups):
-        result.extend(_score_group(groups[key], weights, rule_version, now).rows)
+        result.extend(_score_group(db, groups[key], weights, rule_version, now).rows)
     return result + sorted(unscored, key=lambda row: row["source_code"] or "")

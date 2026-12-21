@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session, joinedload
 
 from ..config import settings
 from ..course_management import lock_catalog
-from ..models import AIClaimScoreReview, AIPublication, AIReviewJob, Experience, OperationLog, SourceRecord, User
+from ..models import AICredibilityActivation, AIClaimScoreReview, AIPublication, AIReviewJob, Experience, OperationLog, SourceRecord, User
 from . import ai_review
 from .ai_review_claims import canonical_term
 from .claim_review import independent_groups, reviewed_official_fact, score_eligibility_reason, source_scope
@@ -36,6 +36,12 @@ class ClaimScoreInput(BaseModel):
         if privacy_warnings(value):
             raise ValueError("请移除私人联系方式")
         return value
+
+
+class ActivationInput(BaseModel):
+    report_id: PositiveId
+    confirmation_ids: list[PositiveId] = Field(min_length=1, max_length=24)
+    prior_id: PositiveId | None = None
 
 
 @dataclass
@@ -219,10 +225,149 @@ def _view(db: Session, ctx: Assessment) -> dict:
             current = {key: scored[key] for key in ("score_a", "score_s", "score_t", "score_d", "score", "rule_version")}
             if score_a is not None:
                 total = _weighted_total(DEFAULT_WEIGHTS, score_a, current["score_s"], current["score_t"], current["score_d"])
-    return {"state": state, "report_id": ctx.report_id, "policy_version": POLICY_VERSION,
+    activation = None
+    if settings.ai_public_credibility and exp.source:
+        inputs, _ = _activation_inputs(db, exp.source)
+        if inputs:
+            prior = _latest_activation(db, exp.source.id)
+            activation = {"prior_id": prior.id if prior else None, "confirmation_ids": inputs["confirmation_ids"]}
+    return {"state": state, "activation": activation, "report_id": ctx.report_id, "policy_version": POLICY_VERSION,
             "claims": claims, "quality_blocked": _quality_blocked(ctx), "score_a": score_a, "score": total,
             "current": current, "shared_origins": payload["quality"]["shared_origins"],
             "suggestions": {"locator": bool(exp.source), "authorization_recorded": bool(exp.publication_authorized_at),
                             "term": exp.term, "reported_terms": sorted(terms),
                             "submitted_date": exp.experience_date.isoformat() if exp.experience_date else None,
                             "scenario_quotes": scenarios, "actionable_quotes": steps}}
+
+
+def _latest_activation(db, source_id):
+    return db.scalar(select(AICredibilityActivation).where(
+        AICredibilityActivation.source_id == source_id,
+    ).order_by(AICredibilityActivation.id.desc()).limit(1))
+
+
+def _activation_inputs(db, source):
+    exp = source.experience
+    if exp is None or not (source.demo_data and enabled(exp) and exp.status == "published"):
+        return None, "ineligible"
+    if score_eligibility_reason(source) is not None or source.major_course_change:
+        return None, "ineligible"
+    ctx, reason = _assessment(db, exp)
+    if ctx is None:
+        return None, reason
+    facts = [claim for claim in ctx.payload["claims"] if claim["kind"] == "fact"]
+    if (_quality_blocked(ctx) or any(claim["kind"] == "uncertain" for claim in ctx.payload["claims"])
+            or not facts):
+        return None, "incomplete"
+    confirmations, conflicts, dismissals, bands, evidence = [], [], [], [], {}
+    support_counts, official_facts = [], []
+    for claim in facts:
+        entry = ctx.confirmed.get(claim["id"])
+        if entry is None or entry.inputs["outcome"] == "unresolved":
+            return None, "incomplete"
+        saved = entry.inputs
+        try:
+            current = _basis(ctx, claim, ClaimScoreInput(report_id=ctx.report_id, prior_id=entry.id,
+                support_ids=saved["support_ids"], material=saved["material"],
+                outcome=saved["outcome"], basis=saved["basis"]))
+        except HTTPException:
+            return None, "stale"
+        if current != saved:
+            return None, "stale"
+        confirmations.append(entry.id)
+        evidence.update(saved["evidence_versions"])
+        if saved["material"]:
+            quote = exp.raw_text[slice(*claim["span"])]
+            scope = saved["scope"]
+            key = ai_review._digest(quote, exp.course_id, scope["term"], scope["offering"])
+            if saved["outcome"] == "conflict":
+                conflicts.append(key)
+            elif saved["outcome"] == "dismissed_conflict":
+                dismissals.append(key)
+            count = len(saved["origin_groups"])
+            support_counts.append(count)
+            official_facts.append(saved["official_fact"])
+            bands.append(_agreement_points(count, saved["official_fact"], saved["outcome"] == "conflict"))
+    if not bands:
+        return None, "no_material_fact"
+    return {
+        "report_id": ctx.report_id, "confirmation_ids": sorted(confirmations),
+        "revision": exp.ai_review_revision, "submission_version": ai_review._submission_version(exp),
+        "target_version": ai_review._source_version(source), "policy": POLICY_VERSION,
+        "evidence_versions": evidence, "score_a": min(bands),
+        "independent_candidates": min(support_counts), "official_fact": all(official_facts),
+        "conflicts": sorted(set(conflicts)), "dismissals": sorted(set(dismissals)),
+    }, "current"
+
+
+def activate(db, exp, actor, body):
+    if not settings.ai_public_credibility or exp.submitter_id == actor.id:
+        raise HTTPException(404, "可信度评分试点不可访问")
+    lock_catalog(db)
+    db.refresh(exp)
+    source = exp.source
+    inputs, _ = _activation_inputs(db, source) if source else (None, "ineligible")
+    if (inputs is None or inputs["report_id"] != body.report_id
+            or inputs["confirmation_ids"] != sorted(body.confirmation_ids)):
+        raise HTTPException(409, "当前主张、依据或确认记录不符合启用条件")
+    if db.scalar(select(SourceRecord.id).where(
+        SourceRecord.id.in_([int(key) for key in inputs["evidence_versions"]]),
+        SourceRecord.experience.has(Experience.submitter_id == actor.id),
+    ).limit(1)) is not None:
+        raise HTTPException(403, "不能启用涉及本人来源的可信度评估")
+    prior = _latest_activation(db, source.id)
+    if (prior.id if prior else None) != body.prior_id:
+        raise HTTPException(409, "已有更新的启用记录，请刷新")
+    previous_conflicts = set(prior.inputs["unresolved_conflicts"]) if prior else set()
+    inputs["unresolved_conflicts"] = sorted((previous_conflicts - set(inputs["dismissals"])) | set(inputs["conflicts"]))
+    _, version = get_score_config(db)
+    audit = OperationLog(actor_id=actor.id, action="ai_credibility.activate", target_type="experience",
+                         target_id=str(exp.id), details={"source_id": source.id, "report_id": body.report_id,
+                         "confirmation_ids": inputs["confirmation_ids"], "rule_version": version})
+    db.add(audit)
+    db.flush()
+    saved = AICredibilityActivation(source_id=source.id, report_id=body.report_id, actor_id=actor.id,
+                                    audit_id=audit.id, rule_version=version, inputs=inputs)
+    db.add(saved)
+    db.flush()
+    return {"id": saved.id}
+
+
+def qa_scores_current(db, run, evidence):
+    if not settings.ai_public_credibility or not ai_review.pilot_enabled():
+        return True
+    groups = {}
+    for item in evidence:
+        source = db.get(SourceRecord, item["id"])
+        if source is None:
+            return False
+        score_source(db, source, run.weights, run.version, run.now, groups=groups)
+    return all(run.groups.get(key) == group for key, group in groups.items())
+
+
+def resolve_public(db, source, rule_version):
+    if (not source.demo_data or source.experience_id is None or not settings.seed_demo_data
+            or settings.app_env.lower() not in {"development", "test"}):
+        return None
+    saved = _latest_activation(db, source.id)
+    if saved is None:
+        return None
+    conflict = bool(saved.inputs["unresolved_conflicts"])
+    if not settings.ai_public_credibility or not ai_review.pilot_enabled():
+        if conflict:
+            return {"state": "pending_revalidation", "unresolved_conflict": True, "score_a": None}
+        return None
+    current, reason = _activation_inputs(db, source)
+    valid = (current is not None and saved.rule_version == rule_version
+             and all(saved.inputs.get(key) == value for key, value in current.items()))
+    if not valid:
+        same_target = (source.experience is not None
+                       and saved.inputs["target_version"] == ai_review._source_version(source)
+                       and saved.inputs["submission_version"] == ai_review._submission_version(source.experience))
+        state = "evidence_unavailable" if reason == "stale" and same_target else "pending_revalidation"
+        return {"state": state, "unresolved_conflict": conflict, "score_a": None}
+    # An unmatched historical contradiction cannot be cleared by omitting or replacing its claim.
+    if conflict and not current["conflicts"]:
+        return {"state": "pending_revalidation", "unresolved_conflict": True, "score_a": None}
+    return {key: current[key] for key in ("score_a", "independent_candidates", "official_fact")} | {
+            "state": "current", "unresolved_conflict": conflict, "conflict_resolved": bool(current["dismissals"] and not conflict)}

@@ -1,5 +1,13 @@
 # 跨学期课程经验可信评估与 AI 溯源问答平台
 
+## FI-1 public credibility pilot
+
+An authorized reviewer can activate a complete set of current AI-5 confirmations for a published, eligible synthetic source. AI findings retain exact claim and evidence references. The backend recomputes the established agreement bands and uses the lowest material band, including A = 20 for confirmed unresolved conflict. The same formula, S/T/D fields, independent-origin requirements and ranking rules apply. Personal experiences and non-factual advice remain under the ordinary policy. An embedded material fact requires its own verified assessment.
+
+A stale activation falls back to ordinary numeric scoring and shows a pending or unavailable-evidence status. A previously confirmed material conflict stays visible and blocks the group's most-credible badge. A currently comparable, explicitly documented dismissal is required for that same factual claim to clear the hold. No old quotation is presented as current evidence. Activation does not authorize publication, restoration or permission changes.
+
+Reviewer activation is a synthetic acceptance safeguard. The competition target remains AI-first scoring through validated evidence and deterministic policy, subject to model-quality, authorization and rollout approval.
+
 ## AI-8 controlled synthetic workflow
 
 The approved synthetic amendments cover FR-05 automatic revalidation and deterministic execution, FR-11 targeted supplementation and decision-linked owner appeals, FR-13 separate human initiation and system execution attribution, FR-16/17 AI-first progress, and FR-19 automatic course readiness checks. FR-10 authorization, FR-12/20 eligibility and FR-14/15 analytics and maintenance boundaries continue to apply. Existing role assignments and production defaults are retained.
