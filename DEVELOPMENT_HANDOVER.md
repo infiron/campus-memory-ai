@@ -1,5 +1,20 @@
 # Campus Memory AI development handover
 
+## FI-2 continuation point
+
+Set `AI_QA_CLAIM_EVIDENCE=true` only on a seeded development/test instance. Use the existing `EMBEDDING_PROVIDER=ollama` settings for optional local reranking. Keep the existing synthetic review and FI-1 flags enabled for confirmed factual claims. The pilot scans up to 160 eligible synthetic candidates, reranks up to 21 lexical candidates in batches of at most seven passages plus the query, limits concurrency to two and uses a three-second total deadline. The cache is bounded and checks endpoint, model digest, dimensions, source version, exact span and text digest. An unavailable or slow Ollama falls back to lexical ordering.
+
+Citation snapshots use the existing JSON column. New snapshots retain source revision, span and validated claim references where available. A newer source version masks affected new historical answers. Old records keep their prior masking and replay behavior. There is no schema change or backfill.
+
+### Proposed FI-3 acceptance sequence
+
+1. Freeze a reproducible synthetic seed and use mocked providers. Run course submission through official evidence and admission, then experience intake through mixed review, eligible publication and reviewer-scored credibility.
+2. Carry the same record into search, ordinary claim-grounded Q&A, saved replay and structured citation feedback. Assert exact quote, school, course, term, outcome, origin and scoring consistency throughout.
+3. Exercise targeted supplementation and reply, dependency revocation, masked history, administrator exception and owner appeal. Verify written resolution and a separately authorized restoration with fresh evidence.
+4. Repeat with unauthorized or stale actions, mocked provider failure, shared-origin evidence and replay across restarts. Record the applicable FR and AT outcomes and run a single full regression, additive compatibility checks and desktop/mobile Chrome before review.
+
+The six [Q&A fixtures](evidence/fi2_qa_cases.json) are separate from the 12 verification pairs. Full V1.2 acceptance, formal experiments and human citation review, complete GLM acceptance, real failover, pinned-model quality, automatic publication model approval, real-user rollout, performance/security acceptance, and Huawei Cloud remain open.
+
 ## FI-1 continuation point
 
 FI-1 adds the `ai_credibility_activations` table and replay snapshot v2 for comparison groups affected by an activation. Start the app to create the table. The demo requires `AI_PUBLIC_CREDIBILITY=true` with the existing synthetic review and credibility flags. The reviewer opens an eligible published source's detail dialog, views its claim confirmations and activates the assessment. Public views show current or stale status. The original audit and v1 replay remain available. The local annotated fallback tag `demo-ai8-accepted` targets `31d08d4`.

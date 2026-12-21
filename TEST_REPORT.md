@@ -1,5 +1,20 @@
 # 本地验证记录
 
+## FI-2 controlled synthetic Q&A acceptance
+
+Baseline `rey` at `92437ff` with the annotated `demo-ai8-accepted` tag still targeting `31d08d4`.
+
+| Check | Observed result |
+|---|---|
+| Focused regression | 58 passed, 3 opt-in Ollama tests skipped, one existing Starlette/AnyIO deprecation warning. |
+| Unified regression | 406 passed and 3 opt-in Ollama tests skipped in one pytest run, with one existing Starlette/AnyIO deprecation warning. |
+| Repeated SQLite startup | Two startups preserved the schema and sampled accounts, sources, answers and five existing citation links. Foreign-key checks were clean. FI-2 extends citation snapshot JSON in place and needs no schema migration. |
+| Desktop Chrome, 1048 px | Submitted a scoped grading question, saw the original grading quotation, three saved citations and structured citation-report controls. |
+| Mobile-width Chrome, 390 px | Opened the saved answer after source permission was revoked. The UI masked the answer and showed no citation controls, with no horizontal overflow. |
+| Controlled local reranking | BGE-M3 returned 1024 dimensions. First cold attempts hit the three-second deadline and returned lexical results. A separate warm-up took 4,323 ms. The three-passage lexical ordering step was below 1 ms. Warm Ollama rerank took 453 ms and a repeated run took 323 ms. These are point observations on synthetic text, excluding retrieval and answer generation. |
+
+The initial focused ordering exposed an existing dependency on prior database setup for the credibility-ranking cleanup fixture. That fixture now explicitly depends on the test client. No cloud calls were made. The six Q&A inputs have predefined expectations and are separate from the 12 verification pairs and the future comparative and human citation-support evaluations.
+
 ## FI-1 public credibility acceptance
 
 Baseline `rey` at `31d08d4`. The annotated local fallback tag is `demo-ai8-accepted`. Verification used synthetic fixtures, mocked providers, isolated SQLite databases, and unique writable Windows pytest `--basetemp` directories.

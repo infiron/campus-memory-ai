@@ -84,7 +84,9 @@ def citation_feedback_view(db: Session, feedback: Feedback, context: FeedbackCit
     if context.answer_id is None:
         return {"state": "detached"}
     current = current_feedback_citation(db, feedback, context, source)
-    result = {"state": "current" if current else "unavailable", **context.snapshot}
+    result = {"state": "current" if current else "unavailable", **{
+        key: value for key, value in context.snapshot.items() if key not in {"validated_claim", "fi2"}
+    }}
     # The reviewers see scope metadata, while the owner retains access to their own citation references.
     if feedback.user_id == user_id:
         result.update(answer_id=context.answer_id, evidence_link_id=context.evidence_link_id)

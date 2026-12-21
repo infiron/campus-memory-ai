@@ -1,5 +1,13 @@
 # 跨学期课程经验可信评估与 AI 溯源问答平台
 
+## FI-2 synthetic claim-grounded Q&A
+
+The default-off synthetic Q&A path selects exact lexical passages from authorized and eligible course sources, optionally reranks them with loopback BGE-M3, and uses the FI-1 credibility resolver. Existing keyword search and configuration for legacy Q&A remain available. Semantic similarity affects ordering only.
+
+Current confirmed factual claims can link to exact source spans and reviewed supporting or opposing evidence. Validated subjective experience and advice are context. Unresolved applicability and old-semester material are shown with limits. Missing or stale claim associations use eligible source-level excerpts. Confirmed opposition is kept within the existing primary and supplementary citation budgets. Public quotations are assembled from source text.
+
+The pilot uses offline answer assembly and rechecks current source and claim state before persistence. Existing authorization and governance still control eligibility. Production activation and external model calls require separate approval.
+
 ## FI-1 public credibility pilot
 
 An authorized reviewer can activate a complete set of current AI-5 confirmations for a published, eligible synthetic source. AI findings retain exact claim and evidence references. The backend recomputes the established agreement bands and uses the lowest material band, including A = 20 for confirmed unresolved conflict. The same formula, S/T/D fields, independent-origin requirements and ranking rules apply. Personal experiences and non-factual advice remain under the ordinary policy. An embedded material fact requires its own verified assessment.

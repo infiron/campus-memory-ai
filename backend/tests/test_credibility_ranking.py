@@ -18,7 +18,7 @@ QUALITY = {
 
 
 @pytest.fixture(autouse=True)
-def clear_ranking_records():
+def clear_ranking_records(client):
     yield
     with SessionLocal() as db:
         sources = db.scalars(select(SourceRecord.id).where(

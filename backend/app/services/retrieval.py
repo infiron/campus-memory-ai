@@ -249,7 +249,14 @@ async def retrieve_evidence(
     *, official_only: bool = False, historical: bool = False, score_run: ScoreRun | None = None,
     validate_candidates: Callable[[list[int]], set[int]] | None = None,
 ) -> list[dict]:
-    candidates = _query_base(db, for_ai=True)
+    from . import qa_claim_evidence
+
+    pilot = qa_claim_evidence.enabled()
+    if pilot:
+        validate_candidates = validate_candidates or (lambda ids: set(ids))
+        candidates = qa_claim_evidence.scan(db, course_id, term)
+    else:
+        candidates = _query_base(db, for_ai=True)
     course_school = _course_school(db, course_id)
     eligible = []
     for source in candidates:
@@ -275,14 +282,16 @@ async def retrieve_evidence(
 
     # Embeddings can reorder supported passages, but cannot supply textual support on their own.
     inputs = [(source.id, excerpt) for source, excerpt in eligible[:80]]
-    semantic_scores = await semantic_similarity_map(question, inputs) if inputs and not historical else {}
+    semantic_scores = await semantic_similarity_map(question, inputs) if inputs and not (historical or pilot) else {}
+    claim_hits = qa_claim_evidence.associations(db, eligible, question, term, historical, score_run) if pilot else {}
     origins = independent_groups([source for source, _ in eligible
                                   if (source.claim_review or {}).get("origin") == "independent"])
     primary = []
     supplements = []
     for source, excerpt in eligible:
         metadata = [source.course_name, source.term, course_school, source.school, term]
-        match = _best_passage(question, excerpt, metadata, historical)
+        claim = claim_hits.get(source.id)
+        match = (claim["quote"], claim["lexical"]) if claim else _best_passage(question, excerpt, metadata, historical)
         if match is None:
             continue
         passage, lexical = match
@@ -298,7 +307,11 @@ async def retrieve_evidence(
                     scope_note=note, unresolved_conflict=conflict,
                     comparison_scope=(source.school, source.course_id, scope) if scope else None,
                     independent_origin=origins.get(source.id))
-        (primary if citation_use == "primary" else supplements).append(item)
+        if pilot:
+            qa_claim_evidence.prepare(item, source, claim, lexical, question, term)
+        (primary if item["citation_use"] == "primary" else supplements).append(item)
+    if pilot:
+        return await qa_claim_evidence.order(question, primary + supplements, validate_candidates, limit)
     if re.search(r"(?:说法|建议|经验|资料).{0,8}(?:不同|相反|冲突|矛盾|分歧)", question):
         scoped_conflicts = {item["comparison_scope"] for item in primary + supplements
                             if item["unresolved_conflict"] and item["comparison_scope"]}

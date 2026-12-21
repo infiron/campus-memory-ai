@@ -15,7 +15,7 @@ MAX_INPUTS = 8
 CACHE_ENTRIES = 2048
 CACHE_TTL_SECONDS = 600
 
-CacheKey = tuple[str, int, str, int, int, str]
+CacheKey = tuple[str, str, str, int, int, str, int, int, str]
 
 
 def _text_digest(text: str) -> str:
@@ -26,6 +26,7 @@ class OllamaEmbeddings:
     def __init__(
         self, client: httpx.AsyncClient, endpoint: str, model: str, dimensions: int,
         *, cache_entries: int = CACHE_ENTRIES, cache_ttl: float = CACHE_TTL_SECONDS,
+        passage_cache: OrderedDict | None = None,
     ):
         url = urlsplit(endpoint)
         if (url.scheme not in {"http", "https"} or not url.hostname or url.username is not None
@@ -40,7 +41,7 @@ class OllamaEmbeddings:
         self.dimensions = dimensions
         self.cache_entries = cache_entries
         self.cache_ttl = cache_ttl
-        self._passages: OrderedDict[CacheKey, tuple[float, array]] = OrderedDict()
+        self._passages: OrderedDict[CacheKey, tuple[float, array]] = (OrderedDict() if passage_cache is None else passage_cache)
 
     async def model_digest(self) -> str:
         response = await self.client.get(self.tags_url)
@@ -121,7 +122,8 @@ class OllamaReviewEmbeddings:
         passage_keys = []
         for item in candidates:
             text_key = _text_digest(item.passage)
-            key = (model_digest, item.source_id, item.version, item.start, item.end, text_key)
+            key = (self.provider.endpoint, self.provider.model, model_digest, self.provider.dimensions,
+                   item.source_id, item.version, item.start, item.end, text_key)
             passage_keys.append((item.source_id, key))
             inputs[text_key] = item.passage
             cached = self.provider._get(key)

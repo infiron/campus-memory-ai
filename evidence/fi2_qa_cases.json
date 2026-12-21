@@ -1,0 +1,94 @@
+{
+  "school": "合成学校",
+  "course": "合成课程 A",
+  "cases": [
+    {
+      "id": "current",
+      "term": "2026春",
+      "question": "期末成绩占多少比例？",
+      "sources": [
+        [
+          "2026春",
+          "期末成绩占60%。",
+          "full_text_allowed"
+        ],
+        [
+          "2026春",
+          "期末采用闭卷笔试。",
+          "full_text_allowed"
+        ]
+      ],
+      "expect": "Quote grading span only"
+    },
+    {
+      "id": "historical",
+      "term": "2025秋",
+      "question": "这个旧学期的考核安排现在还适用吗？",
+      "sources": [
+        [
+          "2025秋",
+          "期末采用开卷笔试。",
+          "full_text_allowed"
+        ]
+      ],
+      "expect": "Old arrangement is supplementary"
+    },
+    {
+      "id": "contradiction",
+      "term": "2026春",
+      "question": "期末采用闭卷还是开卷？",
+      "sources": [
+        [
+          "2026春",
+          "期末采用闭卷笔试。",
+          "full_text_allowed"
+        ],
+        [
+          "2026春",
+          "期末采用开卷笔试。",
+          "full_text_allowed"
+        ]
+      ],
+      "expect": "Comparable and validated opposition shows both sides"
+    },
+    {
+      "id": "opinion",
+      "term": "2026春",
+      "question": "大家觉得矩阵复习难吗？",
+      "sources": [
+        [
+          "2026春",
+          "我觉得矩阵变换很难。",
+          "full_text_allowed"
+        ]
+      ],
+      "expect": "Personal experience, no factual corroboration requirement"
+    },
+    {
+      "id": "advice",
+      "term": "2026春",
+      "question": "如何复习期末？",
+      "sources": [
+        [
+          "2026春",
+          "建议先整理错题再做限时练习。",
+          "full_text_allowed"
+        ]
+      ],
+      "expect": "Advice, no claim about official grading"
+    },
+    {
+      "id": "unavailable",
+      "term": "2026春",
+      "question": "期末成绩占多少比例？",
+      "sources": [
+        [
+          "2026春",
+          "期末成绩占60%。",
+          "link_only"
+        ]
+      ],
+      "expect": "Insufficient, unusable quotation excluded"
+    }
+  ]
+}

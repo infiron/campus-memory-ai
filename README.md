@@ -1,5 +1,9 @@
 # 校园集体记忆 AI 传承助手
 
+## FI-2 synthetic ordinary Q&A pilot
+
+Enable `AI_QA_CLAIM_EVIDENCE=true` on a seeded development/test database. Configure `EMBEDDING_PROVIDER=ollama` with the existing loopback BGE-M3 endpoint to opt into reranking. The pilot uses eligible lexical passages and falls back to lexical ordering after an embedding failure or timeout. It uses the existing FI-1 score resolver, source permissions, citation limits and offline templates. The legacy ordinary Q&A path remains the default. See [TEST_REPORT.md](TEST_REPORT.md).
+
 ## FI-1 synthetic public credibility pilot
 
 Set `AI_PUBLIC_CREDIBILITY=true` in seeded development/test alongside `AI_REVIEW_SHADOW` and `AI_REVIEW_CREDIBILITY`, with the applicable mixed-review settings. The switch defaults to false. Start the app to create the additive activation table. An authorized reviewer opens the published synthetic source detail, reviews its saved claim confirmations, and selects 启用公开可信度评估. If evidence becomes unavailable, the live number uses the ordinary scorer and the page marks the assessment for revalidation. Previously confirmed unresolved conflicts continue to block the badge.

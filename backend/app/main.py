@@ -32,7 +32,7 @@ from .seed import seed_database
 from .services.account_setup import DEMO_USERNAMES, clear_setup_token, issue_setup_token, valid_password_link
 from .services.ai import extract_experience, answer_from_evidence, citation_excerpt, rule_based_extract
 from .services import llm
-from .services import ai_credibility
+from .services import ai_credibility, qa_claim_evidence
 from .services.ai_review import enqueue_confirmed, read_review
 from .services.ai_review_decision import (
     close_publication, latest_decision_report, reconcile_publications, suspend_invalid_publications,
@@ -1540,10 +1540,14 @@ def create_app() -> FastAPI:
                 db.rollback()
                 raise HTTPException(503, "回答和引用未保存，请稍后重试。") from error
             if (len(current_ids) != len(evidence)
-                    or not ai_credibility.qa_scores_current(db, score_run, evidence)):
+                    or not ai_credibility.qa_scores_current(db, score_run, evidence)
+                    or any(not qa_claim_evidence.still_current(db, item, score_run.version) for item in evidence)):
                 answer_text = "原资料的引用资格已变更，请重新提问。"
                 model_mode, used_ids, evidence = "insufficient", [], []
         evidence_by_id = {item["id"]: item for item in evidence}
+        if any(source_id not in evidence_by_id for source_id in used_ids) or len(set(used_ids)) > 6:
+            answer_text = "暂未找到足够资料支持结论，请重新提问。"
+            used_ids, model_mode = [], "insufficient"
         used = [evidence_by_id[source_id] for source_id in dict.fromkeys(used_ids)]
         primary = [item for item in used if item.get("citation_use") != "supplement"]
         has_conflict = any(item.get("unresolved_conflict") for item in evidence)
@@ -1583,7 +1587,8 @@ def create_app() -> FastAPI:
                 quote = citation_excerpt(item)
                 link = EvidenceLink(
                     answer_id=answer.id, source_id=item["id"], claim=quote,
-                    citation_snapshot=citation_snapshot(sources[item["id"]], quote),
+                    citation_snapshot=citation_snapshot(sources[item["id"]], quote) | (
+                        qa_claim_evidence.snapshot(item) if "_qa_span" in item else {}),
                     stance=item["stance"],
                     citation_use=item["citation_use"], scope_note=item.get("scope_note"), relevance_score=item.get("relevance", 0), score_a=item["score_a"], score_s=item["score_s"],
                     score_t=item["score_t"], score_d=item["score_d"], credibility_score=item["score"],
@@ -1607,6 +1612,9 @@ def create_app() -> FastAPI:
                               **citation_rank(item, conflicts),
                               "score_a": item.get("score_a"), "score_s": item.get("score_s"), "score_t": item.get("score_t"), "score_d": item.get("score_d"),
                               "timeliness": item["timeliness"], "agreement": item.get("agreement"),
+                              **({"claim_type": item["_qa_claim"]["kind"],
+                                  "claim_assessment": item["_qa_claim"]["assessment"]}
+                                 if "_qa_claim" in item else {}),
                               "quality_breakdown": item.get("quality_breakdown"),
                               "limitations": item.get("limitations", []), "citation_use": item["citation_use"],
                               "quote": citation_excerpt(item), "stance": item["stance"], "scope_note": item.get("scope_note", ""), "demo_data": item.get("demo_data", False)})
@@ -1661,7 +1669,8 @@ def create_app() -> FastAPI:
             .where(EvidenceLink.answer_id == answer_id, SourceRecord.updated_at <= answer.created_at,
                    *ai_evidence_filters())
         ))
-        if any(link.source_id not in current_source_ids for link in links):
+        if any(link.source_id not in current_source_ids or not qa_claim_evidence.historical_quote_current(link)
+               for link in links):
             return {**summary, "answer": "原回答的资料或引用资格已变更，请重新提问。",
                     "sufficiency": "insufficient", "evidence_unavailable": True, "citations": []}
         replays = replay_citations(db, answer.score_replay, links)

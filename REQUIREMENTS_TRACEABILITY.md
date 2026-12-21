@@ -1,5 +1,13 @@
 # 需求追踪与实现状态（基线：项目需求规格说明书 V1.2，2026-12-07）
 
+## FI-2 ordinary retrieval and citation integration
+
+| Scope | FI-2 synthetic coverage |
+|---|---|
+| FR-01, FR-06–09 and NFR-09 | Existing disabled-path keyword and lexical behavior, bounded authorized passage reranking, exact claim spans, FI-1 score and ranking inputs, and conflict or insufficient-evidence presentation. |
+| FR-10–13 and NFR-02/03/04/11 | Save-time source/claim revalidation, exact versioned citation snapshots, replay v1/v2, current historical masking, feedback compatibility, and fail-closed source changes. |
+| NFR-05/06 and CR-03 | Controlled loopback latency and mocked embeddings are scoped checks. Formal throughput, model quality, human citation support, and cloud acceptance remain open. |
+
 ## FI-1 cross-workflow acceptance
 
 | Scope | Implementation |
