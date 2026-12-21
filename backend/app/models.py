@@ -489,6 +489,46 @@ class FeedbackGovernanceExecution(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
+class AIWorkflowTask(Base):
+    __tablename__ = "ai_workflow_tasks"
+    __table_args__ = (
+        UniqueConstraint("kind", "target_id", "revision", "policy"),
+        Index("ix_ai_workflow_tasks_due", "state", "available_at", "lease_until"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    kind: Mapped[str] = mapped_column(String(20))
+    target_id: Mapped[int] = mapped_column(Integer, index=True)
+    revision: Mapped[str] = mapped_column(String(64))
+    policy: Mapped[str] = mapped_column(String(40))
+    initiated_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    state: Mapped[str] = mapped_column(String(20), default="queued")
+    reason: Mapped[str] = mapped_column(String(64), default="")
+    report_id: Mapped[int | None] = mapped_column(Integer)
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    available_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    lease_token: Mapped[str | None] = mapped_column(String(32))
+    lease_until: Mapped[datetime | None] = mapped_column(DateTime)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class WorkflowAppeal(Base):
+    __tablename__ = "workflow_appeals"
+    __table_args__ = (UniqueConstraint("owner_id", "decision_id"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    decision_id: Mapped[int] = mapped_column(ForeignKey("operation_logs.id"))
+    workflow: Mapped[str] = mapped_column(String(20))
+    target_id: Mapped[int] = mapped_column(Integer)
+    reason: Mapped[str] = mapped_column(Text)
+    outcome: Mapped[str | None] = mapped_column(String(24))
+    outcome_reason: Mapped[str | None] = mapped_column(Text)
+    resolved_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
 class OperationLog(Base):
     __tablename__ = "operation_logs"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)

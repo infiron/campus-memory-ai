@@ -161,7 +161,9 @@ def record_review(
     candidate_id: CandidateID, body: MaintenanceReview, db: Session = Depends(get_db),
     user: User = Depends(maintenance_role),
 ):
-    candidate, _ = current_candidate(db, candidate_id)
+    candidate, sources = current_candidate(db, candidate_id)
+    if any(source.experience and source.experience.submitter_id == user.id for source in sources):
+        raise HTTPException(403, "不能复核本人提交的经验。")
     log = OperationLog(
         actor_id=user.id, action=AUDIT_ACTION, target_type=AUDIT_TARGET, target_id=candidate_id,
         details={"candidate": candidate, **body.model_dump()},

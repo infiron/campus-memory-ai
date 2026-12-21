@@ -45,7 +45,7 @@ from .services.claim_review import (
 from .services.feedback import (
     CitationReference, FeedbackID, FEEDBACK_SUPPLEMENT_ACTION, LEGACY_CONTEXT_MARKER,
     TARGET_UNAVAILABLE, citation_feedback_view, citation_snapshot, current_feedback_citation, feedback_digest,
-    feedback_history, matching_supplement, needs_resolution, record_handling, resolution_records, verified_citation,
+    feedback_history, matching_supplement, needs_resolution, record_handling, resolution_records, self_review, verified_citation,
 )
 from .services.input_policy import privacy_warnings as _privacy_warnings, validate_source_url as _validate_source_url
 from .services.permission_records import (
@@ -60,6 +60,7 @@ from .services.scoring import (
     ACTIVE_SCORE_KEY, ARCHIVE_SCORE_PREFIX, DEFAULT_RULE_VERSION, RULE_VERSION_PATTERN, ScoreRuleError,
     ScoreRun, get_score_config, score_formula, score_sources, source_occurrence_date, valid_score_weights,
 )
+from .services import workflow_queue
 from .services.source_policy import ALLOWED_RAG_PERMISSIONS, VISIBLE_PERMISSIONS, ai_evidence_filters, public_source_filters
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -478,6 +479,8 @@ def create_app() -> FastAPI:
     app.include_router(course_router)
     app.include_router(course_verification_router)
     app.include_router(feedback_verification_router)
+    from .services.workflow_review import router as workflow_review_router
+    app.include_router(workflow_review_router)
     app.include_router(maintenance_router)
     app.include_router(insights_router)
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
@@ -1330,6 +1333,8 @@ def create_app() -> FastAPI:
         restoring = body.permission in VISIBLE_PERMISSIONS and (
             old_status != "active" or old_permission not in VISIBLE_PERMISSIONS
         )
+        if restoring and source.experience and source.experience.submitter_id == user.id:
+            raise HTTPException(403, "不能恢复本人提交经验的来源。")
         if body.permission in VISIBLE_PERMISSIONS and (restoring or old_permission != body.permission
                 or new_excerpt != old_excerpt or body.has_permission_evidence()):
             _check_source_reactivation(source, body.permission, new_excerpt)
@@ -1398,6 +1403,9 @@ def create_app() -> FastAPI:
         if _privacy_warnings(body.reason):
             raise HTTPException(422, "请先移除核验理由中的私人联系方式。")
         old_status = source.link_status
+        if (old_status == "invalid" and body.link_status != "invalid"
+                and source.experience and source.experience.submitter_id == user.id):
+            raise HTTPException(403, "不能恢复本人提交经验的来源。")
         details = {"old_status": old_status, "new_status": body.link_status, "reason": body.reason}
         if old_status == "invalid" and body.link_status != "invalid":
             if body.link_status != "verified" or body.restoration is None:
@@ -1724,6 +1732,11 @@ def create_app() -> FastAPI:
             if context is not None:
                 context.feedback_id = item.id
                 db.add(context)
+                if workflow_queue.trusted_demo_user(user):
+                    source = db.get(SourceRecord, item.target_id)
+                    item.demo_review = bool(source and source.demo_data)
+                    db.flush()
+                    workflow_queue.enqueue_feedback(db, item, user)
             db.commit()
         return {"feedback_id": item.id, "feedback_code": item.feedback_code, "status": item.status,
                 "message": "反馈已记录；审核确认前不会直接改写知识库。此功能属于P1。"}
@@ -1750,6 +1763,9 @@ def create_app() -> FastAPI:
                 "status": feedback.status, "handling_note": feedback.handling_note,
                 "created_at": _iso(feedback.created_at), "handled_at": _iso(feedback.handled_at),
                 "can_supplement": feedback.user_id == user.id and feedback.status == "needs_more_evidence",
+                "can_handle": can_review and not self_review(db, feedback, user.id),
+                **({"workflow_progress": workflow_queue.projection(workflow_queue.latest_task(db, "feedback", feedback.id))}
+                   if workflow_queue.enabled() and feedback.demo_review else {}),
                 **({"resolution_log_id": feedback.resolution_log_id} if can_review else {}),
                 **({"legacy_citation_context": True} if marker else {}),
                 **({"verification_pilot": True} if can_review and context is not None
@@ -1815,6 +1831,9 @@ def create_app() -> FastAPI:
                 "status": "pending", "previous_status": "needs_more_evidence",
                 "requested_at": _iso(requested_at), "description": body.description,
             })
+            db.flush()
+            case = db.get(Feedback, feedback_id, populate_existing=True)
+            workflow_queue.enqueue_feedback(db, case, user)
             db.commit()
             return {"id": feedback_id, "status": "pending"}
 
@@ -1842,6 +1861,8 @@ def create_app() -> FastAPI:
         feedback = db.get(Feedback, feedback_id)
         if not feedback:
             raise HTTPException(status_code=404, detail="反馈记录不存在")
+        if self_review(db, feedback, user.id):
+            raise HTTPException(403, "不能处理本人提交或涉及本人经验的反馈。")
         if feedback.status not in {"pending", "needs_more_evidence"}:
             raise HTTPException(status_code=409, detail="反馈已结案")
         note = body.handling_note.strip()

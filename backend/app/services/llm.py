@@ -123,6 +123,7 @@ class ReviewDispatch:
     authorize: Callable[[], str]
     course_report_id: int | None = None
     feedback_report_id: int | None = None
+    local_only: bool = False
 
 
 review_dispatch: ContextVar[ReviewDispatch | None] = ContextVar("llm_review_dispatch", default=None)
@@ -366,7 +367,7 @@ async def chat(messages: list[dict], temperature: float = 0.1, *, max_tokens: in
     loop = asyncio.get_running_loop()
     deadline = loop.time() + settings.llm_stage_seconds
     failures = []
-    local_feedback = dispatch is not None and dispatch.feedback_report_id is not None
+    local_feedback = dispatch is not None and (dispatch.feedback_report_id is not None or dispatch.local_only)
     for profile in (primary, secondary if dispatch and settings.llm_review_fallback else None):
         if profile is None or (local_feedback and urlsplit(profile.endpoint).hostname not in LOCAL_HOSTS):
             continue

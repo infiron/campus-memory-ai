@@ -185,7 +185,8 @@ def course_for_update(db, course_id, version):
 @router.post("/course-applications", status_code=201)
 def create_application(body: CourseFields, db: Session = Depends(get_db), user: User = Depends(applicant_role)):
     check_fields(body)
-    row = CourseApplication(applicant_id=user.id, **body.model_dump())
+    from .services.workflow_queue import trusted_demo_user
+    row = CourseApplication(applicant_id=user.id, demo_data=trusted_demo_user(user), **body.model_dump())
     db.add(row)
     db.commit()
     return application_view(row)
@@ -196,9 +197,24 @@ def list_mine(db: Session = Depends(get_db), user: User = Depends(application_hi
     query = (select(CourseApplication, Course).outerjoin(Course, Course.id == CourseApplication.course_id)
              .where(CourseApplication.applicant_id == user.id)
              .order_by(CourseApplication.updated_at.desc(), CourseApplication.id.desc()))
+    from .services import workflow_queue
+    def progress(row, course):
+        if not workflow_queue.enabled() or not row.demo_data:
+            return {}
+        current = workflow_queue.projection(workflow_queue.latest_task(db, "course_application", row.id))
+        if course and course.active:
+            restored = db.scalar(select(OperationLog.id).where(
+                OperationLog.target_type == "course", OperationLog.target_id == str(course.id),
+                OperationLog.action == "course.visibility",
+                OperationLog.details["application_id"].as_integer() == row.id,
+            ).limit(1))
+            if restored:
+                current = {"state": "restored", "reason": ""}
+        return {"workflow_progress": current}
+
     return {"results": [application_view(row) | {"linked_course": {
         "id": course.id, "name": course.name, "active": course.active,
-    } if course is not None else None} for row, course in db.execute(query)]}
+    } if course is not None else None} | progress(row, course) for row, course in db.execute(query)]}
 
 
 @router.get("/course-applications/queue")
@@ -274,6 +290,9 @@ def submit_application(application_id: int, body: Version,
     row.verification = row.decision_note = row.decision_stage = ""
     row.version += 1
     audit(db, user, "course_application.submit", "course_application", row.id, before=before, after=row.status)
+    from .services.workflow_queue import enqueue_course
+    db.flush()
+    enqueue_course(db, row, user)
     db.commit()
     return application_view(row)
 
@@ -433,6 +452,11 @@ def toggle_course(course_id: int, body: CourseToggle, db: Session = Depends(get_
     row = course_for_update(db, course_id, body.version)
     if row.active == body.active:
         return catalog_view(row)
+    if body.active and db.scalar(select(CourseApplication.id).where(
+        CourseApplication.course_id == row.id, CourseApplication.applicant_id == user.id,
+        CourseApplication.status == "approved",
+    ).limit(1)):
+        raise HTTPException(403, "不能恢复本人申请的课程。")
     if body.active and find_course(db, row, exclude=row.id):
         raise HTTPException(409, "目录中存在重复课程，请核查后再恢复")
     restoration = {}
@@ -446,4 +470,3 @@ def toggle_course(course_id: int, body: CourseToggle, db: Session = Depends(get_
           reason=reason, **restoration)
     db.commit()
     return catalog_view(row)
-

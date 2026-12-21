@@ -1,5 +1,21 @@
 # 本地验证记录
 
+## AI-8.2 and AI-8.3 controlled synthetic acceptance
+
+Baseline `rey` at `dc2c152`. Windows SQLite with writable pytest `--basetemp` directories, synthetic fixtures and mocked providers. No cloud API quota used.
+
+| Check | Observed result |
+|---|---|
+| Focused regression | 63 passed with one existing Starlette/AnyIO deprecation warning. All 10 provider-routing tests passed with their existing assertions. |
+| Full backend regression | 399 passed, 3 opt-in Ollama checks skipped across three isolated SQLite partitions. One existing Starlette/AnyIO deprecation warning per partition. The final focused run also exercised the maintenance fixture isolation added after the unpartitioned run exposed cross-test interference. |
+| Additive SQLite migration | Started the completed app twice against a database created at `dc2c152`. Only `ai_workflow_tasks` and `workflow_appeals` were added. Roles, existing feedback, evidence links, source and experience rows, and operation log samples were unchanged. Foreign-key checks passed. |
+| Desktop Chrome, 1044 px | Reporter saw the requested-evidence status, submitted a reply and opened an appeal against the original decision. |
+| Mobile-width Chrome, 390 px | Administrator saw the unchanged-gap exception with authorized evidence and history, then recorded a written appeal outcome. The reporter saw it and retained the original decision. Staff controls were absent in the reporter view and the page had no horizontal overflow. |
+
+The API and worker regression covers concurrent intake and reply deduplication, held course intake until authorized evidence exists, course approval, timeout and revocation, stale tasks, lease recovery, rollback, unchanged-gap escalation, the two-request cap and appeal ownership and attribution. Existing suites cover experience initiation and checkpoints, model overload and invalid responses, course restoration, role restrictions and manual workflow compatibility. Chrome checks cover the focused end-to-end feedback and appeal path.
+
+GLM-4.7-Flash remains primary. Qwen's initial capped live integration previously passed. Full GLM live acceptance, real cross-provider failover, pinned-model evaluation, automatic publication model approval, real-user rollout and the Final Integration gates remain open.
+
 ## AI-7.3 controlled synthetic governance
 
 Verified locally from `rey` commit `e8ebb71` using synthetic SQLite fixtures and mocked providers. The checkout owner recorded the prior AI-7.2 baseline of 377 passed, three skipped, and one warning.
@@ -25,7 +41,7 @@ Verified locally with synthetic SQLite data, mocked LLM responses, and mocked op
 | SQLite upgrade | Passed two startups from the AI-7.1 schema. The existing structured feedback case and five evidence links were retained, and the new review fields defaulted off. |
 | Chrome desktop and mobile | Passed at 1040×700 and 390×844. Verified the contradiction report, copying a recommendation, staff submission of the evidence request, reporter privacy, reply and requeue, stale report masking, and advisory rerun. |
 
-The acceptance scope covers term changes, subjective differences, advice premises, incorrect quotes, irrelevance, shared origins, unsupported evidence, invalid output, provider failures, concurrent retries, rollback, deletion and authorization changes. No live provider quota was used. AI-7.3 synthetic governance is covered above. AI-8 remains planned. Public AI credibility, ordinary Q&A integration, complete GLM live acceptance, real provider failover, pinned-model quality evaluation, real-user automation, formal comparative evaluation, and Huawei Cloud deployment remain open.
+The acceptance scope covers term changes, subjective differences, advice premises, incorrect quotes, irrelevance, shared origins, unsupported evidence, invalid output, provider failures, concurrent retries, rollback, deletion and authorization changes. No live provider quota was used. AI-7.3 synthetic governance is covered above. See the AI-8 synthetic acceptance results above. Public AI credibility, ordinary Q&A integration, complete GLM live acceptance, real provider failover, pinned-model quality evaluation, real-user automation, formal comparative evaluation, and Huawei Cloud deployment remain open.
 
 ## AI-7.1 structured citation feedback
 

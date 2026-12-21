@@ -974,7 +974,7 @@ async function renderFeedback(host) {
       ? `<p class="policy-callout" data-citation-context>${esc(citationSummary)}</p>`
       : "";
 
-    return `<article class="result-item" data-feedback-id="${feedback.id}"><div class="result-top"><div><h3 class="result-title">${esc(feedback.feedback_code)} · ${esc(feedbackCategoryLabels[feedback.category] || feedback.category)}</h3><div class="result-meta">${esc(feedbackTargetLabels[feedback.target_type] || feedback.target_type)} #${esc(feedback.target_id)} · ${prettyDate(feedback.created_at)}</div></div><div data-feedback-current-state>${feedbackStatusTag(feedback.status)}</div></div><p class="result-excerpt">${esc(feedback.description)}</p>${contextBlock}${sourceSummary}${feedback.handling_note ? `<div class="policy-callout" style="margin-top:8px">最近处理意见：${esc(feedback.handling_note)}${feedback.handled_at ? `<div class="small muted">处理时间 ${esc(feedback.handled_at.replace("T", " ").slice(0, 16))}（UTC）</div>` : ""}${feedback.resolution_log_id ? `<div class="small muted">关联操作记录 #${esc(feedback.resolution_log_id)}</div>` : ""}</div>` : ""}${renderFeedbackFollowup(feedback)}${feedback.verification_pilot ? feedbackVerificationPanel(feedback) : ""}${isReviewer && ["pending","needs_more_evidence"].includes(feedback.status) ? `<div class="result-actions" data-feedback-review-actions><select class="select" data-feedback-state="${feedback.id}" style="max-width:180px"><option value="maintained">维持原样</option><option value="updated">已更新</option><option value="disputed">标记争议</option><option value="withdrawn">下架</option><option value="needs_more_evidence">待补证</option></select><select class="select hidden" data-feedback-resolution="${feedback.id}" aria-label="关联处理记录" style="max-width:250px"></select><input class="input" data-feedback-note="${feedback.id}" aria-label="处理理由" placeholder="处理理由（必填）" style="max-width:240px"><button class="btn btn-primary btn-inline" data-handle-feedback="${feedback.id}">处理</button></div><p class="small muted hidden" role="status" data-feedback-resolution-hint="${feedback.id}"></p>` : ""}</article>`;
+    return `<article class="result-item" data-feedback-id="${feedback.id}"><div class="result-top"><div><h3 class="result-title">${esc(feedback.feedback_code)} · ${esc(feedbackCategoryLabels[feedback.category] || feedback.category)}</h3><div class="result-meta">${esc(feedbackTargetLabels[feedback.target_type] || feedback.target_type)} #${esc(feedback.target_id)} · ${prettyDate(feedback.created_at)}</div></div><div data-feedback-current-state>${feedbackStatusTag(feedback.status)}</div></div><p class="result-excerpt">${esc(feedback.description)}</p>${contextBlock}${sourceSummary}${workflowProgress(feedback.workflow_progress, feedback.workflow_progress && feedback.status === "needs_more_evidence" ? "需要补证" : "")}${feedback.handling_note ? `<div class="policy-callout" style="margin-top:8px">最近处理意见：${esc(feedback.handling_note)}${feedback.handled_at ? `<div class="small muted">处理时间 ${esc(feedback.handled_at.replace("T", " ").slice(0, 16))}（UTC）</div>` : ""}${feedback.resolution_log_id ? `<div class="small muted">关联操作记录 #${esc(feedback.resolution_log_id)}</div>` : ""}</div>` : ""}${renderFeedbackFollowup(feedback)}${feedback.verification_pilot ? feedbackVerificationPanel(feedback) : ""}${feedback.can_handle && ["pending","needs_more_evidence"].includes(feedback.status) ? `<div class="result-actions" data-feedback-review-actions><select class="select" data-feedback-state="${feedback.id}" style="max-width:180px"><option value="maintained">维持原样</option><option value="updated">已更新</option><option value="disputed">标记争议</option><option value="withdrawn">下架</option><option value="needs_more_evidence">待补证</option></select><select class="select hidden" data-feedback-resolution="${feedback.id}" aria-label="关联处理记录" style="max-width:250px"></select><input class="input" data-feedback-note="${feedback.id}" aria-label="处理理由" placeholder="处理理由（必填）" style="max-width:240px"><button class="btn btn-primary btn-inline" data-handle-feedback="${feedback.id}">处理</button></div><p class="small muted hidden" role="status" data-feedback-resolution-hint="${feedback.id}"></p>` : ""}</article>`;
   }).join("") : emptyState("暂无反馈记录", "有过时或引用不匹配的资料时，可在此提交给审核人员。", "◇");
 
   host.innerHTML = pageHeading("FEEDBACK LOOP", "反馈与纠错", titles.feedback[1]) +
@@ -982,6 +982,7 @@ async function renderFeedback(host) {
 
   bindFeedbackFollowups(host);
   bindFeedbackVerification(host);
+  mountWorkflowAppeals(host);
 
   let lastRequest;
   const clearPrefill = $("feedback-prefill-clear");
@@ -1262,6 +1263,7 @@ async function renderAdmin(host) {
     loadAuditLogs();
   });
   mountCourseCatalog(host);
+  mountWorkflowExceptions(host);
   mountMaintenance(host);
 }
 

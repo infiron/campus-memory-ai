@@ -48,7 +48,7 @@ def sources(monkeypatch):
         db.commit()
 
 
-def test_candidate_scope_date_precedence_and_similarity_boundary(client, tokens, sources):
+def test_candidate_scope_date_precedence_and_similarity_boundary(client, tokens, sources, monkeypatch):
     old = NOW - timedelta(days=730)
     recent = NOW - timedelta(days=729)
     common = ["marker", *(f"tok{i:02}" for i in range(10))]
@@ -60,6 +60,11 @@ def test_candidate_scope_date_precedence_and_similarity_boundary(client, tokens,
         {"permission": "link_only", "published_at": recent, "content_excerpt": " ".join(common)},
         {"course_name": "Other Course"},
     )
+    # Keep earlier fixtures from filling the bounded candidate list.
+    active_sources = maintenance.active_sources
+    fixture_ids = (left, exact, below, other_school, link_only, unknown)
+    monkeypatch.setattr(maintenance, "active_sources",
+                        lambda: active_sources().where(SourceRecord.id.in_(fixture_ids)))
     response = client.get(CANDIDATES, headers=tokens("reviewer_demo"))
     assert response.status_code == 200, response.text
     results = {item["candidate_id"]: item for item in response.json()["results"]}

@@ -211,6 +211,12 @@ For a disposable seeded development or test installation, set `AI_FEEDBACK_REVIE
 
 The pilot works with eligible synthetic course evidence and loopback providers. Use the mocked tests to exercise routing and BGE-M3 without cloud quota. Cloud profiles for existing features stay configured separately from this pilot. Legacy or unavailable citations produce a hold. See [TEST_REPORT.md](TEST_REPORT.md).
 
+### AI-8 synthetic AI-first workflow
+
+On a seeded development/test database, set `AI_WORKFLOW_ORCHESTRATION=true` alongside the existing review and execution flags for the domains you want to exercise. Start the app first so startup creates the additive task and appeal tables, then run the existing `python -m app.ai_review_worker` command from `backend`. The same worker processes existing experience reviews and eligible course and structured feedback tasks. The master flag defaults to false. Use synthetic fixtures and loopback mocks for the demo.
+
+Eligible course submissions wait for authorized official evidence. Structured citation reports and accepted replies enter the worker automatically. The Feedback screen includes the owner's decision-linked appeals. Administrators handle exceptions and record written appeal outcomes in the existing administration screen. Verify the separate publication or activation status on the underlying record. See [TEST_REPORT.md](TEST_REPORT.md).
+
 ### AI-7.3 controlled synthetic feedback governance
 
 For seeded development or test fixtures, set `AI_FEEDBACK_REVIEW=true` and `AI_FEEDBACK_AUTO_GOVERNANCE=true`. The case needs the server-only synthetic marker. Run the existing staff review. An eligible report issues one request during the current feedback cycle. The reporter replies in **反馈与纠错**, then staff can verify the requeued case. The review panel shows the execution receipt and masks stale findings.

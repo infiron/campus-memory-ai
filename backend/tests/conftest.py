@@ -34,7 +34,7 @@ os.environ.update(
     AI_REVIEW_VERIFY_GLM="false", AI_REVIEW_VERIFY_LLM="false", AI_REVIEW_SHADOW="false",
     AI_REVIEW_ACTION_MODE="recommend", AI_REVIEW_MIXED="false", AI_REVIEW_CREDIBILITY="false",
     AI_COURSE_REVIEW="false", AI_COURSE_AUTO_EXECUTION="false", AI_FEEDBACK_REVIEW="false",
-    AI_FEEDBACK_AUTO_GOVERNANCE="false",
+    AI_FEEDBACK_AUTO_GOVERNANCE="false", AI_WORKFLOW_ORCHESTRATION="false",
 )
 
 import pytest

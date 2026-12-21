@@ -93,6 +93,19 @@ def citation_feedback_view(db: Session, feedback: Feedback, context: FeedbackCit
     return result
 
 
+def self_review(db: Session, feedback: Feedback, actor_id: int) -> bool:
+    if feedback.user_id == actor_id:
+        return True
+    if feedback.target_type == "experience":
+        experience = db.get(Experience, feedback.target_id)
+    elif feedback.target_type == "source":
+        source = db.get(SourceRecord, feedback.target_id)
+        experience = source.experience if source else None
+    else:
+        experience = None
+    return experience is not None and experience.submitter_id == actor_id
+
+
 def needs_resolution(feedback: Feedback, status: str) -> bool:
     return feedback.target_type in {"experience", "source"} and status in {"updated", "withdrawn"}
 

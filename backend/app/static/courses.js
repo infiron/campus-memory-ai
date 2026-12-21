@@ -160,7 +160,7 @@ function courseApplicationDetails(item, showEvidence = false) {
   return `<div class="result-top"><div><h3 class="result-title">${esc(item.name || "未命名课程")}</h3>
     <div class="result-meta">${esc(item.application_code)} · ${esc(item.school || "学校未注明")} · ${esc(item.code || "编号未注明")} · ${prettyDate(item.updated_at)}</div>
     </div>${tag(courseStatuses[item.status] || "未知状态，请联系管理员", item.status === "approved" ? "green" : "gray")}</div>
-    ${courseProgress(item)}
+    ${courseProgress(item)}${workflowProgress(item.workflow_progress, item.linked_course?.active === false ? "来源已失效" : item.workflow_progress && item.status === "returned" ? "需要补证" : "")}
     <p class="small muted">${esc(item.department || "学院未注明")} · ${esc(item.default_term || "学期未注明")}</p>
     ${timeline.length ? `<p class="small muted">${timeline.join(" · ")}</p>` : ""}
     ${showEvidence ? evidence : `<details><summary>我的验证材料</summary>${evidence}</details>`}

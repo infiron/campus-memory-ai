@@ -1,5 +1,16 @@
 # 需求追踪与实现状态（基线：项目需求规格说明书 V1.2，2026-12-07）
 
+## AI-8 synthetic orchestration and exceptions
+
+| Requirement | Implementation and acceptance |
+|---|---|
+| FR-05, FR-19/20 | Shared worker retains existing experience jobs. Committed course intake, resubmission and official-evidence events create version-bound course tasks. Catalog execution still goes through the established evidence policy and eligibility checks. |
+| FR-10, FR-11, FR-15 | Backend checks reject reporter and author self-handling, conflicted appeals, self-restoration of approved courses and governance of a user's own linked student source, including duplicate maintenance comparisons. Structured feedback and its accepted replies create revision-bound work. |
+| FR-11, FR-13 | Existing reports, receipts and logs support the shared exception list, cap and deduplication. Appeals reference an original logged decision. Written administrator outcomes preserve the decision and existing restoration checks. |
+| FR-16/17 | Current course and feedback screens display safe progress. Administrators see authorized exception references and history. Chrome covered desktop reply and appeal creation plus mobile-width exception resolution and owner outcome. |
+
+AI-8 coverage is limited to the opted-in synthetic pilot. See [TEST_REPORT.md](TEST_REPORT.md).
+
 状态说明：**代码路径已实现** 不等于 **AT已通过**。实际验收需运行、留存结果并记录缺陷；凡涉及真实授权、模型质量、浏览器、性能或云端部署的要求，不能只凭源码判定通过。
 
 The V1.2 baseline includes P0, P1, P2 and the proposed FR-16–FR-20 scope. Historical tests and the V1.0 sample weights remain useful evidence for their stated scope.
@@ -202,7 +213,7 @@ Verified on 2026-12-13 with synthetic SQLite data and targeted headless Chrome c
 |---|---|
 | FR-11/13 and AT-33–35 | A current synthetic review can issue one evidence request per accepted reply cycle. The request, execution receipt and system audit are atomic. The existing reply and manual resolution flows remain available. |
 | FR-12 and FR-05/06/09 | Linked synthetic publication suspension uses the existing deterministic dependency check. Search, Q&A, history, and credibility retain their eligibility filters. Restoration requires administrator approval. |
-| FR-10/14/15 and FR-16–19 | AI-8 role transformation, ordinary Q&A integration and public AI credibility remain open. Synthetic execution does not confer real-user authority. |
+| FR-10/14/15 and FR-16–19 | Production reviewer role transformation, ordinary Q&A integration and public AI credibility remain open. Synthetic execution does not confer real-user authority. |
 
 ## Competition AI-4 decision policy
 

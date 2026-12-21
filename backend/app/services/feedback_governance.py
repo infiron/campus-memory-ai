@@ -9,6 +9,7 @@ from ..models import (
     AnswerRecord, EvidenceLink, Experience, Feedback, FeedbackCitationContext,
     FeedbackGovernanceExecution, FeedbackVerificationReport, OperationLog, SourceRecord,
 )
+from . import workflow_queue
 from .ai_review import _digest
 from .ai_review_decision import suspend_invalid_publications
 from .automatic_publication import invalid_automatic_publication
@@ -102,6 +103,13 @@ def _suspend(db: Session, source: SourceRecord, report: FeedbackVerificationRepo
                  version, references, publication_id=publication.id)
 
 
+def _gap(result: dict) -> str:
+    target = result.get("target") or {}
+    claims = [(row.get("kind"), row.get("category"), row.get("span"), row.get("finding"))
+              for row in result.get("comparisons", []) if row.get("kind") == "fact"]
+    return _digest(result.get("finding"), target.get("source_id"), target.get("source_term"), claims)
+
+
 def apply(db: Session, case: Feedback, report: FeedbackVerificationReport, context, recommendations) -> None:
     """Check the finalized report before writing. The caller owns the transaction."""
     if (not enabled(case) or case.status != "pending" or report.state != "completed"
@@ -129,6 +137,15 @@ def apply(db: Session, case: Feedback, report: FeedbackVerificationReport, conte
                 evidence.append({key: row[key] for key in ("source_id", "source_version", "span", "bucket")})
     if not evidence:
         return
+    if workflow_queue.enabled():
+        prior = list(db.scalars(select(FeedbackVerificationReport.result).join(FeedbackGovernanceExecution).where(
+            FeedbackGovernanceExecution.feedback_id == case.id,
+            FeedbackGovernanceExecution.action == "request_evidence",
+        )))
+        if len(prior) >= workflow_queue.MAX_REQUESTS or any(_gap(saved) == _gap(report.result) for saved in prior):
+            report.result = report.result | {"task_reason": "supplement_limit" if len(prior) >= workflow_queue.MAX_REQUESTS
+                                             else "supplement_unchanged"}
+            return
     key = _digest(POLICY, "request_evidence", case.id, cycle)
     if db.scalar(select(FeedbackGovernanceExecution.id).where(FeedbackGovernanceExecution.execution_key == key)):
         return

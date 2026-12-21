@@ -1,5 +1,11 @@
 # 跨学期课程经验可信评估与 AI 溯源问答平台
 
+## AI-8 controlled synthetic workflow
+
+The approved synthetic amendments cover FR-05 automatic revalidation and deterministic execution, FR-11 targeted supplementation and decision-linked owner appeals, FR-13 separate human initiation and system execution attribution, FR-16/17 AI-first progress, and FR-19 automatic course readiness checks. FR-10 authorization, FR-12/20 eligibility and FR-14/15 analytics and maintenance boundaries continue to apply. Existing role assignments and production defaults are retained.
+
+A course application or structured feedback case is one supplementation episode. Resubmission, accepted replies and retries retain that identity. A new episode requires a genuinely new application or citation case under the normal intake and duplicate checks. The course and feedback ceiling is two automatic requests per episode and one per eligible review cycle. Unchanged gaps escalate and provider failures do not consume an allowance. The existing experience policy retains its stricter one-request rule per logged human return or reopening episode.
+
 ## Competition requirements addendum v0.5
 
 V1.2 (2026-12-07) is the functional baseline. This addendum records the competition requirements and the approvals that affect the current implementation. The project remains focused on university course experience, term applicability, credibility and evidence-based Q&A.
@@ -92,7 +98,7 @@ The approved exception to FR-19-08 and FR-19-10 permits a staff-triggered backen
 
 A deterministic missing code, missing authorized official record or missing code in that record can return the application with a specific note. The same gap can trigger only one automatic return per application. A model's insufficient-evidence verdict remains advisory. Approval creates the stable course ID, links the application, persists report and support references, and records the system actor atomically. Revocation of the last supporting record suspends the course and preserves its links and history. An administrator can restore that ID after independently verifying fresh authorized evidence.
 
-Real-user automation, full AI-7 governance, AI-8 role migration, public AI credibility, ordinary Q&A integration, formal evaluations and cloud deployment remain open.
+Real-user automation, broader AI-7 governance, any removal of production reviewer dependencies, public AI credibility, ordinary Q&A integration, formal evaluations and cloud deployment remain open.
 
 ## AI-7.1 structured citation feedback
 

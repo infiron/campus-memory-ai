@@ -17,14 +17,14 @@ from ..database import SessionLocal, get_db
 from ..models import AIPublication, Course, EvidenceLink, Experience, Feedback, FeedbackCitationContext, FeedbackVerificationReport
 from ..models import OperationLog, SourceRecord, User, utcnow
 from ..security import has_role, user_can_sign_in
-from . import feedback_governance, llm
+from . import feedback_governance, llm, workflow_queue
 from .ai_review import MIXED_POLICY, _digest, _evidence_version
 from .ai_review_claims import canonical_term, classify, scope_term_hints
 from .ai_review_mixed import privacy_risk, segments
 from .ai_review_retrieval import RESULTS_PER_GROUP, rerank, shortlist
 from .ai_review_verification import assess, build_input, llm_verifier, validate_output
 from .claim_review import independent_groups
-from .feedback import current_feedback_citation, feedback_cycle
+from .feedback import current_feedback_citation, feedback_cycle, self_review
 from .ollama_embeddings import OllamaEmbeddings
 from .source_policy import ai_evidence_filters
 
@@ -60,15 +60,20 @@ class ReviewContext:
     target_source: SourceRecord | None = None
 
 
-def enabled(case: Feedback, user: User) -> bool:
+def eligible_case(case: Feedback) -> bool:
     return (settings.ai_feedback_review and settings.seed_demo_data and settings.app_env.lower() in {"test", "development"}
-            and has_role(user, "reviewer", "admin") and user_can_sign_in(user)
-            and case.demo_review and case.user_id != user.id and case.target_type == "source")
+            and case.demo_review and case.target_type == "source")
+
+
+def enabled(case: Feedback, user: User) -> bool:
+    return (eligible_case(case) and has_role(user, "reviewer", "admin")
+            and user_can_sign_in(user) and case.user_id != user.id)
 
 
 def _case(db: Session, feedback_id: int, actor: User) -> Feedback:
     case = db.get(Feedback, feedback_id)
-    if case is None or not enabled(case, actor) or db.get(FeedbackCitationContext, case.id) is None:
+    if (case is None or not enabled(case, actor) or self_review(db, case, actor.id)
+            or db.get(FeedbackCitationContext, case.id) is None):
         raise HTTPException(404, "反馈复核试点记录不存在或不可访问。")
     return case
 
@@ -155,7 +160,7 @@ def _authorize(report_id: int) -> str:
             return "evidence_changed"
         case = db.get(Feedback, report.feedback_id)
         actor = db.get(User, report.requested_by)
-        return ("ready" if case and actor and enabled(case, actor)
+        return ("ready" if case and actor and _allowed(db, case, actor, report.fingerprint)
                 and case.status in REVIEWABLE and _context(db, case).fingerprint == report.fingerprint
                 else "evidence_changed")
 
@@ -305,8 +310,17 @@ def _complete(db, case, report, context):
 
 
 def _audit(db, actor, report, action):
-    db.add(OperationLog(actor_id=actor.id, action=action, target_type="feedback", target_id=str(report.feedback_id),
-                        result="success", details={"report_id": report.id, "policy": report.policy, "state": report.state}))
+    managed = workflow_queue.active.get() is not None
+    db.add(OperationLog(actor_id=None if managed else actor.id, action=action, target_type="feedback",
+                        target_id=str(report.feedback_id), result="success",
+                        details={"report_id": report.id, "policy": report.policy, "state": report.state,
+                                 **({"initiated_by": actor.id, "actor_type": "system"} if managed else {})}))
+
+
+def _allowed(db, case, actor, revision):
+    if workflow_queue.active.get() is not None:
+        return eligible_case(case) and workflow_queue.still_claimed(db, revision)
+    return enabled(case, actor) and not self_review(db, case, actor.id)
 
 
 @router.post("/{feedback_id}/verification")
@@ -314,8 +328,28 @@ async def run(feedback_id: FeedbackID, response: Response, db: Session = Depends
               actor: User = Depends(reviewer_role)):
     lock_catalog(db)
     case = _case(db, feedback_id, actor)
-    context = _context(db, case)
     response.headers["Cache-Control"] = "private, no-store"
+    return await _run(db, case, actor, _context(db, case))
+
+
+async def run_task(db, case, actor, lease):
+    lock_catalog(db)
+    if case is not None:
+        db.refresh(case)
+    if not case or not eligible_case(case):
+        return {"state": "stale"}
+    if case.status != "pending":
+        committed = feedback_governance.waiting_report(db, case)
+        if committed and committed.fingerprint == lease.revision:
+            return {"state": "completed", "id": committed.id}
+        return {"state": "stale"}
+    context = _context(db, case)
+    if lease.revision != context.fingerprint or not _allowed(db, case, actor, context.fingerprint):
+        return {"state": "stale"}
+    return await _run(db, case, actor, context)
+
+
+async def _run(db, case, actor, context):
     if case.status not in REVIEWABLE:
         raise HTTPException(409, "已结案反馈不能重新发起试点复核。")
     waiting = feedback_governance.waiting_report(db, case)
@@ -324,11 +358,24 @@ async def run(feedback_id: FeedbackID, response: Response, db: Session = Depends
     prior = db.scalar(select(FeedbackVerificationReport).where(
         FeedbackVerificationReport.feedback_id == case.id, FeedbackVerificationReport.fingerprint == context.fingerprint,
     ))
-    if prior:
-        return _complete(db, case, prior, context) if prior.state == "completed" else _response(db, prior, context)
-    report = FeedbackVerificationReport(feedback_id=case.id, fingerprint=context.fingerprint, requested_by=actor.id,
-                                        policy=POLICY, state="running", result={})
-    db.add(report)
+    if prior and prior.state == "completed":
+        return _complete(db, case, prior, context)
+    if prior is not None:
+        if workflow_queue.active.get() is None:
+            return _response(db, prior, context)
+        if prior.state == "running" and prior.created_at + timedelta(seconds=RUN_SECONDS) > utcnow():
+            return {"state": "unavailable", "task_reason": "report_running"}
+        if prior.state not in {"running", "unavailable"}:
+            return _response(db, prior, context)
+        if prior.state == "unavailable" and prior.result.get("reason") not in workflow_queue.TRANSIENT:
+            return _response(db, prior, context)
+        report = prior
+        report.requested_by, report.created_at = actor.id, utcnow()
+        report.state, report.result = "running", {}
+    else:
+        report = FeedbackVerificationReport(feedback_id=case.id, fingerprint=context.fingerprint, requested_by=actor.id,
+                                            policy=POLICY, state="running", result={})
+        db.add(report)
     db.flush()
     _audit(db, actor, report, "feedback_verification.request")
     report_id = report.id
@@ -338,7 +385,7 @@ async def run(feedback_id: FeedbackID, response: Response, db: Session = Depends
             result = await _verify(report_id, context)
         state = "completed"
     except llm.Unavailable as error:
-        state, result = "unavailable", {"reason": error.reason}
+        state, result = "unavailable", {"reason": error.reason, "retry_after": error.delay}
     except TimeoutError:
         state, result = "unavailable", {"reason": "verification_timeout"}
     except (ValueError, TypeError):
@@ -347,9 +394,11 @@ async def run(feedback_id: FeedbackID, response: Response, db: Session = Depends
     # Refresh the identity map after asynchronous provider work. Final writes share the existing catalog lock.
     db.expire_all()
     lock_catalog(db)
-    case = db.get(Feedback, feedback_id)
+    case = db.get(Feedback, report.feedback_id)
     final = _context(db, case)
-    if not enabled(case, actor) or final.fingerprint != report.fingerprint:
+    if workflow_queue.active.get() is not None and not workflow_queue.still_claimed(db):
+        return {"state": "stale", "id": report_id}
+    if not _allowed(db, case, actor, report.fingerprint) or final.fingerprint != report.fingerprint:
         state, result = "stale", {}
     report.state, report.result = state, result
     _audit(db, actor, report, "feedback_verification.result")

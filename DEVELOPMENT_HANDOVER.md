@@ -2,7 +2,7 @@
 
 **Handover date** 2026-12-16, Asia/Shanghai\
 **Branch and working tree** `rey`, with AI-1 and AI-2 changes on the Phase 4.1 baseline `8727709`.\
-**Resume point** AI-7.3 controlled synthetic feedback governance is implemented and locally checked. Pause for review before AI-8. Qwen's initial capped live integration passed. Full GLM live acceptance, real cross-provider failover, pinned-model quality evaluation, automatic publication model approval and real-user automation remain open. See [section 6](#6-exact-continuation-point).
+**Resume point** AI-8.2 and AI-8.3 synthetic orchestration are implemented. Pause for review before Final Integration. Qwen's initial capped live integration passed. Full GLM live acceptance, real cross-provider failover, pinned-model quality evaluation, automatic publication model approval and real-user automation remain open. See [section 6](#6-exact-continuation-point).
 
 [Completed work](#2-implementation-progress) · [Confirmed decisions](#4-confirmed-decisions) · [Phase 4 continuation](#6-exact-continuation-point) · [Verification](#8-actual-verification) · [Local setup](#9-repository-and-environment) · [Requirement matrix](#appendix-a-v12-requirement-level-traceability) · [Acceptance ledger](#appendix-b-acceptance-case-ledger)
 
@@ -141,13 +141,29 @@ AI-7.3 adds `feedback_governance_executions` and the default-off `AI_FEEDBACK_AU
 
 Test setup pins routing and embedding values before importing the application. Use pytest `--basetemp` with a disposable writable Windows directory. Production provider profiles and routing are unchanged.
 
-### Proposed AI-8 implementation
+### Historical AI-8.1 planning
 
 1. Audit FR-05/10/16/17/19 and propose a permission matrix for contributor, reviewer, administrator, and system actions. Identify the routine actions supported by the accepted AI-4, AI-6 and AI-7 synthetic workflows.
 2. Start with a default-off synthetic workflow for routing routine cases and showing exceptions, evidence and escalation in the current queues. Preserve existing roles, account provisioning, role grants, ownership checks, self-review restrictions and administrator appeals until separately approved.
 3. Verify role boundaries, stale state, duplicate actions, appeals and permission changes. Ask for approval before changing role defaults or granting real-user automation.
 
-AI-8, public AI credibility, ordinary Q&A integration, complete GLM live acceptance, real cross-provider failover, pinned-model quality, automatic publication model approval, real-user automation, formal comparative evaluation and Huawei Cloud deployment remain open. Reserve January 1–2 for documentation, screenshots, rehearsal and demo-blocking fixes.
+Public AI credibility, ordinary Q&A integration, complete GLM live acceptance, real cross-provider failover, pinned-model quality, automatic publication model approval, real-user automation, formal comparative evaluation and Huawei Cloud deployment remain open. Reserve January 1–2 for documentation, screenshots, rehearsal and demo-blocking fixes.
+
+### AI-8.2 and AI-8.3 handover
+
+Start the app before running the existing worker. Startup creates the additive `ai_workflow_tasks` and `workflow_appeals` tables on existing databases. The default-off master switch and existing domain flags gate only trusted demo accounts on seeded development/test databases. Task identity combines workflow, target, revision and policy. The task records the initiating account, and execution logs attribute worker decisions to the system. AI-4.2 jobs and checkpoints retain their existing tables and entry points.
+
+Course applications and structured citation feedback each use a stable episode per case. Resubmission, replies, retries and worker restarts preserve the persisted cap. Existing V1.2 manual exceptions remain available. Appeal outcomes record administrative decisions and retain the original audit trail. The separate authorized restoration endpoints still validate fresh supporting evidence.
+
+### Proposed Final Integration — 系统整体联动
+
+1. Freeze the synthetic demo and keep January 1–2 for presentation preparation, rehearsal and demo-blocking fixes.
+2. Present the public credibility policy for approval. Connect confirmed claim-level A and AI-assisted S/T/D inputs to the existing backend formula only after policy approval. Exercise invalidation, score snapshots, ranking, ties and historical replay.
+3. Integrate authorized claim-level evidence and optional BGE-M3 reranking into ordinary Q&A. Verify citation accuracy, scope, lexical fallback and authorization on replay.
+4. Complete the capped GLM primary run, verify real cross-provider failover separately and evaluate pinned model revisions against the agreed quality criteria. Qwen's initial synthetic live integration has passed. Automatic publication model approval and real-user automation each require separate approval.
+5. Run full V1.2 functional acceptance and formal comparative experiments. Plan Huawei Cloud deployment after environment, data authorization, backups and rollout gates are approved.
+
+Pause after AI-8 for review of this plan.
 
 ## 7. Roadmap and dependencies
 
