@@ -1,5 +1,22 @@
 # 本地验证记录
 
+## FI-3 connected synthetic acceptance
+
+Authoritative baseline `5c48558` on `rey`, with 406 prior passes and three opt-in skips. The annotated AI-8 fallback tag remains at `31d08d4`.
+
+| Check | Observed result |
+|---|---|
+| Connected journey | The same admitted course, published experience, source and saved grading citation continued through activated credibility, answer replay, citation feedback, requeue, source revocation and masked history. A course appeal preserved the original suspension. Restoration required fresh verified evidence and left the ineligible experience hidden. |
+| Recovery | One mocked overload triggered provider cooldown without spending a supplement request. After the simulated cooldown, the expired lease was recovered and processing resumed. The harness initially attempted the retry before cooldown expiry and was corrected to advance the provider clock. No production safeguards were relaxed. |
+| Focused regression | 85 passed, one existing Starlette/AnyIO warning. The expanded connected journey was rerun separately and passed with and without local Ollama. |
+| Unified backend | 407 passed and 3 opt-in Ollama checks skipped in one pytest run, with one existing Starlette/AnyIO warning. The final added assertions on report fingerprints, post-revocation Q&A, and ranking were verified in the separate journey rerun. |
+| Existing-data startup | Two starts preserved the schema and sampled rows, including a saved answer with three citations, an activation, four workflow tasks, a feedback case and an appeal. Foreign-key checks passed. |
+| Desktop Chrome, 1048 px | On the answer checkpoint, submitted the grading question, saw the exact quotation and opened citation-prefilled feedback. Browser submit-to-citation observation was 692 ms on the lexical setup. |
+| Chrome, 390 px | On the governance checkpoint, saved history was visibly masked with zero citation controls. The contributor could view the written course-appeal outcome. Neither screen overflowed horizontally. |
+| Controlled local timings | First observed and repeat embeddings returned 1024 dimensions in 526 ms and 51 ms. No model unload was forced, so FI-3 did not establish a cold start. FI-2 recorded cold deadline fallback. Scoped lexical retrieval and retrieval plus local rerank took 314 ms and 608 ms. The separately instrumented semantic step scored three passages in 705 ms, then 319 ms on repeat. Complete HTTP Q&A took 352 ms lexical and 556 ms with warm Ollama. These are single observations on the synthetic demo, not load results. |
+
+The 12 verification pairs and six Q&A fixtures retain their original expected outcomes. No external model calls or comparative evaluations ran. Complete V1.2, live models and real failover, independently double-annotated experiments, human citation support, performance/security and cloud acceptance remain open.
+
 ## FI-2 controlled synthetic Q&A acceptance
 
 Baseline `rey` at `92437ff` with the annotated `demo-ai8-accepted` tag still targeting `31d08d4`.

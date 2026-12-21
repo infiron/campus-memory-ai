@@ -1,5 +1,30 @@
 # 校园集体记忆 AI 传承助手
 
+## FI-3 disposable synthetic presentation demo
+
+Run these commands from the repository root with the backend virtual environment active and its dependencies, including pytest, installed.
+
+```powershell
+python scripts/run_fi3_demo.py --stage answer --serve --port 18793
+python scripts/run_fi3_demo.py --stage complete --serve --port 18794
+```
+
+Run the two checkpoints in separate terminals. The harness prints the course, source, saved answer and, at the complete checkpoint, feedback and appeal IDs. Open the displayed loopback app and sign in with the built-in demo account chooser. The answer checkpoint demonstrates scoped search, grading Q&A and citation feedback. The complete checkpoint demonstrates masked history, the administrator exception flow and the contributor's written appeal outcome. Seeded inputs and live workflow decisions are detailed in the [handover](DEVELOPMENT_HANDOVER.md).
+
+The harness sets `APP_ENV=test` and `SEED_DEMO_DATA=true` and enables the synthetic workflow, course, feedback, mixed-review, credibility and claim-Q&A flags for that process. It steps the existing worker with mocked transports. To reset, stop the server and rerun the command. It prints a new disposable database path each time. Old run directories can be removed after their corresponding server stops. The normal database is outside this procedure.
+
+For optional local reranking, start your installed Ollama service and verify `bge-m3:latest` is present. Preload using only synthetic text:
+
+```powershell
+$demoBody = @{model='bge-m3:latest'; input='合成演示：期末成绩占六成。'} | ConvertTo-Json
+$result = Invoke-RestMethod -Uri 'http://localhost:11434/api/embed' -Method Post -ContentType 'application/json' -Body $demoBody
+$result.embeddings[0].Count
+ollama ps
+python scripts/run_fi3_demo.py --stage answer --serve --ollama
+```
+
+The probe should report 1024 dimensions and `ollama ps` should show the loaded model. The app keeps the three-second reranking deadline and lexical fallback.
+
 ## FI-2 synthetic ordinary Q&A pilot
 
 Enable `AI_QA_CLAIM_EVIDENCE=true` on a seeded development/test database. Configure `EMBEDDING_PROVIDER=ollama` with the existing loopback BGE-M3 endpoint to opt into reranking. The pilot uses eligible lexical passages and falls back to lexical ordering after an embedding failure or timeout. It uses the existing FI-1 score resolver, source permissions, citation limits and offline templates. The legacy ordinary Q&A path remains the default. See [TEST_REPORT.md](TEST_REPORT.md).

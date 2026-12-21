@@ -1,5 +1,19 @@
 # 需求追踪与实现状态（基线：项目需求规格说明书 V1.2，2026-12-07）
 
+## FI-3 integrated acceptance ledger
+
+| Requirement or case | Integrated evidence and remaining scope |
+|---|---|
+| FR-01–05, AT-01–03, AT-16, AT-20, AT-25–28 | Connected synthetic experience submission, mixed review, automatic publication, search and dependent exclusion verified. Full UI and provider-quality matrices remain partial. |
+| FR-06–09, AT-04–08, AT-11, AT-13, AT-21–24, AT-29–32, AT-36–37 | Exact grade quotation, authorized supports, shared public score, persisted claim reference and replay v2 carried through the same saved answer and later masking. Existing local regression covers historical terms, conflict bands, ties and replay v1. Human citation support, external license proof, and broader term and scoring matrices stay open. |
+| FR-10–13, AT-09–10, AT-12, AT-14, AT-17, AT-30, AT-33–35, AT-39, AT-52 | Cross-account citation attempt refused, overloaded task spent no supplement allowance, lease recovered, reply generated a new report, and permission and appeal controls held. Existing assisted regression covers targeted rollback and multi-role denial. Remaining role/session, failure UI and feedback target-type matrix remains partial. |
+| FR-14–18, AT-18–19, AT-25–27, AT-38–39 | Existing dashboard, maintenance and experience progress retain their recorded local status. FI-3 verifies the linked administrator exception and owner outcome. Broad dashboard and maintenance UI acceptance remains open. |
+| FR-19–20, AT-41–52 | Synthetic admission waits for verified official input, approval is recorded once, evidence revocation suspends eligibility, and only fresh authorized input restores the same course. Existing local catalog, edit, audit, return/reject and concurrency results remain separately recorded. |
+| NFR-01–04, NFR-07–09, NFR-11 | Scoped integration evidence for authorization, privacy, logs, restart/recovery, browser widths, evidence lifecycle and replay. Broader security, compatibility and reliability acceptance remains partial. |
+| NFR-05–06 and NFR-10, AT-15, AT-40, CR-01–08 | Local timing and startup checks are recorded. Formal performance and model quality are unverified. Online deployment, authenticated CodeArts and Huawei Cloud acceptance remain externally blocked or subject to separate approval, with Redis applicability and licensing still open. |
+
+This ledger supplements the detailed FR and AT rows in [DEVELOPMENT_HANDOVER.md](DEVELOPMENT_HANDOVER.md). The approved competition amendments are covered only for the named synthetic paths.
+
 ## FI-2 ordinary retrieval and citation integration
 
 | Scope | FI-2 synthetic coverage |

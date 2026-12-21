@@ -1,5 +1,22 @@
 # Campus Memory AI development handover
 
+## FI-3 demonstration and remaining gates
+
+Use `scripts/run_fi3_demo.py` with the repository's backend venv and pytest installed. Every run creates a fresh OS-temporary `campus-memory-fi3-*` directory and prints the absolute SQLite path. The two stages are `--stage answer` for the public Q&A checkpoint and `--stage complete` for the processed governance and appeal checkpoint. Add `--serve` to start the original application on loopback after processing. No ordinary repository database is used.
+
+The local harness starts the existing application, steps the existing persistent worker routines and uses deterministic model substitutes. For the presentation, launch the harness rather than a separately configured cloud worker. Add `--ollama` only for optional loopback BGE-M3 scoring. The synthetic fixture creates only the source inputs and their authorization records and marks one contributor draft. Course admission, experience confirmation, publication, score activation, ordinary Q&A and governance are real application transactions. Use the built-in demo account chooser. No production accounts or credentials are passed to the fixture.
+
+### Remaining work in priority order
+
+1. Close the remaining V1.2 feature and acceptance gaps in the ledger, starting with role and session matrices, result/error states, feedback target coverage, and cross-view source reinstatement.
+2. With separate approval, run capped GLM primary live acceptance, real cross-provider failover, and pinned-model quality evaluation. Keep production publication approval and real-user rollout as separate gates.
+3. Use the prepared verification pairs for a separately approved preliminary comparison. Retain at least 60 independently double-annotated submissions for formal comparative evaluation.
+4. Run the separate Q&A and human citation-support evaluation, including term applicability and exact supporting spans.
+5. Complete performance and security acceptance with realistic load, resource baselines, and the full authorization matrix.
+6. Prepare and verify the Huawei Cloud environment, deployment, HTTPS, database migration, backup and restore, licensing, and authentic CodeArts artifacts.
+
+Keep December 31 for stabilization and January 1–2 for screenshots and rehearsal. Do not start external model evaluation or deployment before review.
+
 ## FI-2 continuation point
 
 Set `AI_QA_CLAIM_EVIDENCE=true` only on a seeded development/test instance. Use the existing `EMBEDDING_PROVIDER=ollama` settings for optional local reranking. Keep the existing synthetic review and FI-1 flags enabled for confirmed factual claims. The pilot scans up to 160 eligible synthetic candidates, reranks up to 21 lexical candidates in batches of at most seven passages plus the query, limits concurrency to two and uses a three-second total deadline. The cache is bounded and checks endpoint, model digest, dimensions, source version, exact span and text digest. An unavailable or slow Ollama falls back to lexical ordering.

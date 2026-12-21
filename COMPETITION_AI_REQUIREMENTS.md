@@ -1,5 +1,11 @@
 # 跨学期课程经验可信评估与 AI 溯源问答平台
 
+## FI-3 integrated synthetic acceptance
+
+FI-3 follows one course and experience through AI-6/8 admission, mixed-claim worker review, deterministic publication, FI-1 credibility confirmation and activation, FI-2 exact-quote Q&A and replay, AI-7/8 feedback verification and supplementation, revocation, exception management, and appeal. A separate authorized course restoration requires fresh official evidence. The overdue worker lease and mocked provider overload exercise recovery without changing the supplement allowance.
+
+Only synthetic evidence inputs and a server-owned fixture marker are seeded. Admission, publication, credibility activation, citations, feedback and appeal decisions use the supported routes and policies. No external model quality, real-user automation or production publication authority is inferred.
+
 ## FI-2 synthetic claim-grounded Q&A
 
 The default-off synthetic Q&A path selects exact lexical passages from authorized and eligible course sources, optionally reranks them with loopback BGE-M3, and uses the FI-1 credibility resolver. Existing keyword search and configuration for legacy Q&A remain available. Semantic similarity affects ordering only.
