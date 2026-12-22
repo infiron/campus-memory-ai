@@ -112,25 +112,19 @@
         <div class="login-field-stack">
           <div class="login-field">
             <label class="field-label" for="login-username">用户名 <span>USERNAME</span></label>
-            <input class="input login-input" id="login-username" name="username" autocomplete="username" required value="contributor_demo" spellcheck="false">
+            <input class="input login-input" id="login-username" name="username" autocomplete="username" required spellcheck="false">
           </div>
           <div class="login-field">
             <label class="field-label" for="login-password">密码 <span>PASSWORD</span></label>
-            <input class="input login-input" id="login-password" name="password" autocomplete="current-password" type="password" required value="demo123!">
+            <input class="input login-input" id="login-password" name="password" autocomplete="current-password" type="password" required>
           </div>
         </div>
 
-        <div class="login-role-heading"><span>快速选择角色</span><small>QUICK ACCESS</small></div>
-        <div class="quick-role-list login-role-list" role="group" aria-label="快速选择演示角色">
-          <button type="button" class="quick-role" data-user="reader_demo"><span class="quick-role-index">01</span><span class="quick-role-copy"><strong>查询者</strong><small>浏览公开经验与问答</small></span><span class="quick-role-arrow" aria-hidden="true">↗</span></button>
-          <button type="button" class="quick-role" data-user="contributor_demo"><span class="quick-role-index">02</span><span class="quick-role-copy"><strong>贡献者</strong><small>提交并管理个人经验</small></span><span class="quick-role-arrow" aria-hidden="true">↗</span></button>
-          <button type="button" class="quick-role" data-user="reviewer_demo"><span class="quick-role-index">03</span><span class="quick-role-copy"><strong>审核员</strong><small>审核、退回与下架</small></span><span class="quick-role-arrow" aria-hidden="true">↗</span></button>
-          <button type="button" class="quick-role" data-user="admin_demo"><span class="quick-role-index">04</span><span class="quick-role-copy"><strong>管理员</strong><small>管理来源与系统设置</small></span><span class="quick-role-arrow" aria-hidden="true">↗</span></button>
-          <button type="button" class="quick-role hidden" data-user="super_admin_demo"><span class="quick-role-copy"><strong>超级管理员</strong></span></button>
+        <div id="demo-login-choices" hidden>
+          <div class="login-role-heading"><span>快速选择演示角色</span></div>
+          <div class="quick-role-list login-role-list" role="group" aria-label="快速选择演示角色"></div>
         </div>
-
         <div class="login-bottom">
-          <p class="small-note login-demo-note"><span aria-hidden="true">i</span><span>演示账号密码均为 <code>demo123!</code>。生产环境请更换默认凭据。</span></p>
           <div id="login-error" class="form-error login-error" role="alert" aria-live="polite"></div>
           <button class="btn btn-primary btn-full login-submit" type="submit"><span>登录</span></button>
           <p class="login-panel-foot">CONTINUE TO YOUR WORKSPACE <span>SECURE ACCESS</span></p>
@@ -158,6 +152,6 @@
   <script src="/static/review_queue.js?v=ai-policy-v1" defer></script>
   <script src="/static/experience_evidence.js?v=ai-policy-v1" defer></script>
   <script src="/static/answer_history.js?v=citation-feedback-v1" defer></script>
-  <script src="/static/app.js?v=fi-1" defer></script>
+  <script src="/static/app.js?v=phase-5a" defer></script>
 </body>
 </html>

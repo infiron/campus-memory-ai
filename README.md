@@ -1,5 +1,13 @@
 # 校园集体记忆 AI 传承助手
 
+## Phase 5A session and guest access
+
+Existing users sign in once after upgrading. A bearer expires after the configured lifetime. Logout revokes the current server session and clears the browser view and same-session tabs. Password reset and deactivation invalidate all of that account’s sessions. No bearer token is stored in plaintext on the server. An authenticated API call returning an invalid session clears private UI state.
+
+The public browsing allowlist is the overview and static assets, `GET /api/health`, `GET /api/dashboard`, `GET /api/courses`, `GET /api/search`, `GET /api/search/terms`, `GET /api/sources/{id}`, `GET /api/credibility`, and the existing `POST /api/qa`. Login and possession-based password setup/reset are authentication entry points. The demo-account hint endpoint only returns eligible users in explicitly seeded development/test. Guest citation reports retain the existing handoff to login. Private histories, voting, submissions, feedback and staff actions require their existing authorization.
+
+Demo choices are populated only when the server enables them. In the disposable FI-3 demo, choose the role and enter the seeded password described below. Production login and outstanding setup/reset links reject reserved demo identities from imported databases.
+
 ## FI-3 disposable synthetic presentation demo
 
 Run these commands from the repository root with the backend virtual environment active and its dependencies, including pytest, installed.

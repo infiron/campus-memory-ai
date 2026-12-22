@@ -1,5 +1,22 @@
 # 本地验证记录
 
+## Phase 5A session, role and identity acceptance
+
+Baseline `a9b148d` on `rey`. Tests used disposable databases and unique writable Windows pytest `--basetemp` paths.
+
+| Check | Observed result |
+|---|---|
+| Focused regression | 56 passed, one existing Starlette/AnyIO warning. |
+| Full unified regression | 412 passed and 3 opt-in Ollama checks skipped in one run, with one existing Starlette/AnyIO warning. Two existing frontend checks also passed after the final demo-prompt cleanup. |
+| Existing-data SQLite | Two startups added only `auth_sessions`. Sampled accounts, sources, answers, citations, workflow and audit rows stayed identical. Foreign-key checks passed. The pre-upgrade signed test bearer was rejected. |
+| Chrome desktop, two tabs | Login and reload restored the same valid session. Logout removed it in both tabs and the old server bearer returned 401. A response deliberately delayed until after logout was discarded. |
+| Chrome at 390 px | Switched accounts, discarded a delayed response from the previous account, and cleared the view after the active bearer returned 401. No page overflow. |
+| Production-mode Chrome on imported fixtures | The chooser stayed hidden, the account endpoint returned no hints and an imported reserved account could not sign in. Follow-up tested that the guest feedback sign-in prompt left both fields blank in production. |
+| Guest citation handoff | Same public source stayed prefilled through login. Anonymous citations gained no private answer association. |
+| FI-3 | Connected backend test passed. Both the answer and complete disposable checkpoints ran. |
+
+The original legacy-token assertion expected a valid old token and was updated to follow approved migration semantics. An intermediate cache-header compatibility failure was corrected by preserving explicit existing no-store headers. The checked-in evaluation datasets and demo harness are unchanged. No external model quota was used.
+
 ## FI-3 connected synthetic acceptance
 
 Authoritative baseline `5c48558` on `rey`, with 406 prior passes and three opt-in skips. The annotated AI-8 fallback tag remains at `31d08d4`.

@@ -31,9 +31,13 @@ function tag(text, cls="gray") { return `<span class="tag ${cls}">${esc(text)}</
 function scoreClass(grade) { return grade === "较高" ? "" : grade === "中等" ? "medium" : grade === "较低" ? "low" : "none"; }
 function scorePill(score, grade) { return score == null ? `<span class="score-pill none">${esc(grade || "不计分")}</span>` : `<span class="score-pill ${scoreClass(grade)}">${Number(score).toFixed(1)} · ${esc(grade)}</span>`; }
 function toast(message, error=false) { const t = $("toast"); t.textContent = message; t.style.background = error ? "#962f24" : "#111214"; t.classList.add("show"); window.clearTimeout(toast.timer); toast.timer = window.setTimeout(() => t.classList.remove("show"), 3400); }
+let authGeneration = 0;
 async function api(path, options={}) {
+  const generation = authGeneration;
+  const requestingToken = state.token;
+  const publicAuthAction = ["/auth/login", "/auth/setup-password", "/auth/reset-password"].includes(path);
   const headers = { ...(options.headers || {}) };
-  if (state.token) headers.Authorization = `Bearer ${state.token}`;
+  if (requestingToken && !publicAuthAction) headers.Authorization = `Bearer ${requestingToken}`;
   if (options.body && !(options.body instanceof FormData)) headers["Content-Type"] = "application/json";
   const method = String(options.method || "GET").toUpperCase();
   const url = API + path;
@@ -47,6 +51,7 @@ async function api(path, options={}) {
       body: options.body && typeof options.body !== "string" && !(options.body instanceof FormData) ? JSON.stringify(options.body) : options.body
     });
   } catch (networkError) {
+    if (generation !== authGeneration) throw new Error("会话已变更。");
     let healthOk = false;
     try {
       const healthResponse = await window.fetch(`${API}/health`, { cache: "no-store" });
@@ -61,7 +66,11 @@ async function api(path, options={}) {
   }
   let data = {};
   try { data = await response.json(); } catch (_) { data = {}; }
+  if (generation !== authGeneration) throw new Error("会话已变更。");
   if (!response.ok) {
+    if (response.status === 401 && requestingToken && !publicAuthAction && path !== "/auth/logout") {
+      signOut();
+    }
     const error = new Error(typeof data.detail === "string" ? data.detail :
       data.message || `接口 ${url} 返回 HTTP ${response.status}`);
     error.status = response.status;
@@ -69,8 +78,18 @@ async function api(path, options={}) {
   }
   return data;
 }
-function setUser(user, token) {
-  if (state.user?.id !== user?.id) {
+function setUser(user, token, persist = true) {
+  if (state.user?.id !== user?.id || (token !== undefined && state.token !== token)) {
+    ++authGeneration;
+    ++renderSequence;
+    clearExperienceDraftSession();
+    state.feedbackDraft = null;
+    state.reviewQueue = "pending_review";
+    state.page = "overview";
+    $("review-count").textContent = "—";
+    const host = $("page-content");
+    host.replaceWith(host.cloneNode(false));
+    for (const dialog of document.querySelectorAll("dialog[open]:not(#login-dialog)")) dialog.close();
     if ($("detail-dialog").open) $("detail-dialog").close();
     $("detail-content").replaceChildren();
     if (state.feedbackDraft?.citation) state.feedbackDraft = null;
@@ -82,7 +101,9 @@ function setUser(user, token) {
   state.user = user || null;
   if (token !== undefined) {
     state.token = token || "";
-    if (token) localStorage.setItem("campus_token", token); else localStorage.removeItem("campus_token");
+    if (persist) {
+      if (token) localStorage.setItem("campus_token", token); else localStorage.removeItem("campus_token");
+    }
   }
   renderHeader();
 }
@@ -619,7 +640,7 @@ function experienceCourseOptions(exp) {
 async function renderSubmit(host) {
   if (!roleHas("contributor")) {
     host.innerHTML = pageHeading("CONTRIBUTE", "提交课程经验", titles.submit[1]) + `<div class="card card-pad">${emptyState("请先使用贡献者账号登录", "提交和修改记录需要贡献者权限。点击右上角登录，并选择贡献者演示账号。", "＋")}<div class="form-footer"><button class="btn btn-primary" id="submit-login">登录为贡献者</button></div></div>`;
-    $("submit-login").addEventListener("click",()=>openLogin("contributor_demo")); return;
+    $("submit-login").addEventListener("click",()=>openLogin()); return;
   }
   const edit = state.draft;
   host.innerHTML = pageHeading("CONTRIBUTE EXPERIENCE", edit ? "继续编辑经验" : "提交一条课程经验", titles.submit[1]) + `<div class="grid grid-2"><div class="card card-pad"><div class="section-title-row"><h2>经验原文</h2>${tag("原文保留", "green")}</div><form id="submit-form"><div class="field"><label class="field-label" for="experience-course">课程</label><select class="select" id="experience-course" name="course_id" required ${edit?.course_locked ? "disabled" : ""}>${experienceCourseOptions(edit)}</select>${edit?.course_locked ? `<div class="field-hint">首次发布后，关联课程固定。</div>` : ""}</div><div class="field" style="margin-top:13px"><label class="field-label" for="experience-term">经历学期</label><input class="input" id="experience-term" name="term" required maxlength="80" placeholder="例如：2026春" value="${esc(edit?.term || "")}"></div>
@@ -738,7 +759,7 @@ function mineExperienceCard(exp) {
 }
 
 async function renderMine(host) {
-  if (!roleHas("contributor")) {host.innerHTML=pageHeading("MY RECORDS","我的记录",titles.mine[1])+`<div class="card card-pad">${emptyState("需要贡献者权限","登录贡献者账号后才能查看个人记录。","▤")}<div class="form-footer"><button class="btn btn-primary" id="mine-login">登录为贡献者</button></div></div>`;$("mine-login").addEventListener("click",()=>openLogin("contributor_demo"));return;}
+  if (!roleHas("contributor")) {host.innerHTML=pageHeading("MY RECORDS","我的记录",titles.mine[1])+`<div class="card card-pad">${emptyState("需要贡献者权限","登录贡献者账号后才能查看个人记录。","▤")}<div class="form-footer"><button class="btn btn-primary" id="mine-login">登录为贡献者</button></div></div>`;$("mine-login").addEventListener("click",()=>openLogin());return;}
   const data=await api("/experiences/mine");
   host.innerHTML=pageHeading("MY EXPERIENCE RECORDS","我的记录",titles.mine[1],`<button class="btn btn-primary" id="new-experience">＋ 新建经验</button>`)+`<div class="card"><div class="result-bar"><span>共 ${data.results.length} 条个人记录</span><span>原文与抽取字段分开保存</span></div>${data.results.length?`<div class="result-list">${data.results.map(mineExperienceCard).join("")}</div>`:emptyState("你还没有提交记录","从“提交经验”开始，先保存真实原文，再确认 AI 整理结果。","＋")}</div>`;
   $("new-experience").addEventListener("click",()=>{state.draft=null;navigate("submit")});
@@ -764,7 +785,7 @@ function bindMineExperienceActions(root) {
 }
 
 async function renderReview(host) {
-  if (!roleHas("reviewer","admin")) {host.innerHTML=pageHeading("REVIEW WORKBENCH","审核工作台",titles.review[1])+`<div class="card card-pad">${emptyState("审核权限受限","请登录审核员或管理员账号。后端会再次检查权限，前端隐藏按钮不作为安全控制。","✓")}<div class="form-footer"><button class="btn btn-primary" id="review-login">登录审核员</button></div></div>`;$("review-login").addEventListener("click",()=>openLogin("reviewer_demo"));return;}
+  if (!roleHas("reviewer","admin")) {host.innerHTML=pageHeading("REVIEW WORKBENCH","审核工作台",titles.review[1])+`<div class="card card-pad">${emptyState("审核权限受限","请登录审核员或管理员账号。后端会再次检查权限，前端隐藏按钮不作为安全控制。","✓")}<div class="form-footer"><button class="btn btn-primary" id="review-login">登录审核员</button></div></div>`;$("review-login").addEventListener("click",()=>openLogin());return;}
   const canManageRejected = roleHas("admin");
   if (state.reviewQueue === "rejected" && !canManageRejected) state.reviewQueue = "pending_review";
   const queues = Object.entries(reviewQueueLabels).filter(([status]) => status !== "rejected" || canManageRejected);
@@ -797,7 +818,7 @@ async function renderReview(host) {
 }
 
 async function renderSources(host) {
-  if (!roleHas("admin","reviewer")) {host.innerHTML=pageHeading("SOURCE REGISTRY","来源管理",titles.sources[1])+`<div class="card card-pad">${emptyState("来源管理需要授权角色","查询者不能登记或修改来源许可。","↗")}<div class="form-footer"><button class="btn btn-primary" id="source-login">登录管理员</button></div></div>`;$("source-login").addEventListener("click",()=>openLogin("admin_demo"));return;}
+  if (!roleHas("admin","reviewer")) {host.innerHTML=pageHeading("SOURCE REGISTRY","来源管理",titles.sources[1])+`<div class="card card-pad">${emptyState("来源管理需要授权角色","查询者不能登记或修改来源许可。","↗")}<div class="form-footer"><button class="btn btn-primary" id="source-login">登录管理员</button></div></div>`;$("source-login").addEventListener("click",()=>openLogin());return;}
   const requestToken = state.token;
   const data=await api("/sources");
   if (state.page !== "sources" || requestToken !== state.token) return;
@@ -954,7 +975,7 @@ async function renderFeedback(host) {
     host.innerHTML = pageHeading("FEEDBACK LOOP", "反馈与纠错", titles.feedback[1]) +
       `<div class="card card-pad">${pendingReport ? `<div class="notice" style="margin-bottom:14px"><span class="notice-icon">⚑</span><div>你正在报告引用 [${esc(pendingReport.citation_no)}]（${esc(pendingReport.source_code || `来源 #${pendingReport.target_id}`)}）的问题。登录后会自动带入来源信息和问题类型。</div></div>` : ""}` +
       `${emptyState("请登录后提交反馈", "反馈提交需要可识别账号；反馈经审核后才可处理知识库。", "◇")}<div class="form-footer"><button class="btn btn-primary" id="feedback-login">登录</button></div></div>`;
-    $("feedback-login").addEventListener("click", () => openLogin("reader_demo"));
+    $("feedback-login").addEventListener("click", () => openLogin());
     return;
   }
 
@@ -1216,7 +1237,7 @@ function bindScoreConfig(host, config, token) {
 }
 
 async function renderAdmin(host) {
-  if (!roleHas("admin")) {host.innerHTML=pageHeading("ADMIN & DELIVERY","管理与交付",titles.admin[1])+`<div class="card card-pad">${emptyState("管理员权限受限","角色维护、规则变更和完整操作日志仅管理员可访问。","⚙")}<div class="form-footer"><button class="btn btn-primary" id="admin-login">登录管理员</button></div></div>`;$("admin-login").addEventListener("click",()=>openLogin("admin_demo"));return;}
+  if (!roleHas("admin")) {host.innerHTML=pageHeading("ADMIN & DELIVERY","管理与交付",titles.admin[1])+`<div class="card card-pad">${emptyState("管理员权限受限","角色维护、规则变更和完整操作日志仅管理员可访问。","⚙")}<div class="form-footer"><button class="btn btn-primary" id="admin-login">登录管理员</button></div></div>`;$("admin-login").addEventListener("click",()=>openLogin());return;}
   const requestToken = state.token;
   const [users, rule, metrics] = await Promise.all([
     api("/admin/users"), api("/admin/scoring-config").then(config => ({ config }), error => ({ error: error.message })),
@@ -1280,22 +1301,67 @@ function openLogin(username) {
 }
 async function tryRestoreUser() {
   if (!state.token) return;
-  try { const user = await api("/auth/me"); setUser(user, state.token); } catch (_) { setUser(null, ""); }
+  const token = state.token;
+  try {
+    const user = await api("/auth/me");
+    if (state.token === token) setUser(user, token);
+  } catch (error) {
+    if (state.token === token && error.status === 401) signOut();
+  }
 }
+
+function signOut(persist = true) {
+  setUser(null, "", persist && localStorage.getItem("campus_token") === state.token);
+  void renderPage();
+}
+
+window.addEventListener("storage", event => {
+  if (event.key === "campus_token" && state.token && event.newValue !== state.token) signOut(false);
+});
 
 // Global event wiring
 $("main-nav").addEventListener("click", e => { const btn = e.target.closest("[data-view]"); if (btn) navigate(btn.dataset.view); });
-$("login-open").addEventListener("click",()=>openLogin());
-$("logout-button").addEventListener("click", () => {
+$("login-open").addEventListener("click", () => openLogin());
+$("logout-button").addEventListener("click", async () => {
   if (!changeExperienceAccount()) return;
-  setUser(null, "");
-  state.feedbackDraft = null;
-  toast("已退出登录。");
-  renderPage();
+  const token = state.token;
+  const button = $("logout-button");
+  button.disabled = true;
+  try {
+    await api("/auth/logout", {method: "POST"});
+    if (state.token === token) signOut();
+  } catch (error) {
+    if (state.token !== token) return;
+    if (error.status === 401) signOut();
+    else toast("未能撤销会话，请检查网络后重试。", true);
+  } finally {
+    button.disabled = false;
+  }
 });
-$("login-close").addEventListener("click",()=>$("login-dialog").close());
-document.querySelectorAll("[data-user]").forEach(btn=>btn.addEventListener("click",()=>{$("login-username").value=btn.dataset.user;$("login-password").value="demo123!";}));
-$("login-form").addEventListener("submit",async e=>{e.preventDefault();try{const result=await api("/auth/login",{method:"POST",body:{username:$("login-username").value.trim(),password:$("login-password").value}});if (state.user && state.user.id !== result.user.id && !changeExperienceAccount()) return;setUser(result.user,result.access_token);await renderPage();$("login-dialog").close();toast(`欢迎，${result.user.display_name}。`);}catch(err){$("login-error").textContent=err.message;}});
+$("login-close").addEventListener("click", () => $("login-dialog").close());
+$("login-form").addEventListener("submit", async event => {
+  event.preventDefault();
+  if (state.user && !changeExperienceAccount()) return;
+  const button = event.currentTarget.querySelector('[type="submit"]');
+  button.disabled = true;
+  try {
+    const result = await api("/auth/login", {method: "POST",
+      body: {username: $("login-username").value.trim(), password: $("login-password").value}});
+    const pending = state.user ? null : state.feedbackDraft;
+    setUser(result.user, result.access_token);
+    if (pending && pending.target_type === "source" && pending.category === "irrelevant_citation") {
+      state.feedbackDraft = pending;
+      state.page = "feedback";
+    }
+    $("login-password").value = "";
+    $("login-dialog").close();
+    await renderPage();
+  } catch (error) {
+    $("login-error").textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+});
 $("dismiss-banner").addEventListener("click",()=>$("demo-banner").classList.add("hidden"));
 window.addEventListener("keydown",e=>{if(e.key==="Escape"&&$("detail-dialog").open)$("detail-dialog").close();});
 
@@ -1308,9 +1374,22 @@ window.addEventListener("hashchange", () => {
   const passwordLink = takePasswordLink();
   try { await api("/health"); } catch (_) { $("page-content").innerHTML = `<div class="card card-pad"><h1>本地服务未启动</h1><p>请根据项目 README 在 backend 目录运行服务，然后刷新此页面。</p></div>`; return; }
   api("/auth/demo-accounts").then(data => {
-    if (data.accounts.some(account => account.username === "super_admin_demo")) {
-      document.querySelector('[data-user="super_admin_demo"]').classList.remove("hidden");
+    const panel = $("demo-login-choices");
+    if (!data.local_demo_only || !data.accounts.length) return;
+    const list = panel.querySelector(".quick-role-list");
+    for (const account of data.accounts) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "quick-role";
+      button.dataset.user = account.username;
+      button.textContent = account.label;
+      button.onclick = () => {
+        $("login-username").value = account.username;
+        $("login-password").focus();
+      };
+      list.append(button);
     }
+    panel.hidden = false;
   }).catch(() => {});
   await tryRestoreUser(); renderHeader(); await renderPage();
   if (passwordLink) openPasswordLink(passwordLink);

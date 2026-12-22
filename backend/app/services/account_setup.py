@@ -8,7 +8,6 @@ from ..models import User, utcnow
 
 
 SETUP_LINK_LIFETIME = timedelta(hours=24)
-DEMO_USERNAMES = {"reader_demo", "contributor_demo", "reviewer_demo", "admin_demo", "super_admin_demo"}
 
 
 def setup_token_digest(token: str) -> str:

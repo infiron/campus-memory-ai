@@ -14,7 +14,7 @@ from ..course_management import lock_catalog
 from ..database import SessionLocal
 from ..models import AIWorkflowTask, CourseApplication, Feedback, OperationLog, SourceRecord, User, utcnow
 from ..security import user_can_sign_in
-from .account_setup import DEMO_USERNAMES
+from ..security import DEMO_USERNAMES
 
 POLICY = "synthetic-workflow-v1"
 MAX_ATTEMPTS = 3

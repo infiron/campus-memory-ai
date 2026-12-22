@@ -1,5 +1,20 @@
 # Campus Memory AI development handover
 
+## Phase 5A handover and proposed Phase 5B
+
+Startup adds only the `auth_sessions` table. Bearer responses retain the existing token field. The database holds a token digest, account ID, account session version, and expiry. Logout deletes one row. Password reset and account deactivation advance the account version, so other old sessions fail immediately. Login purges expired rows. Version-invalid rows become eligible for that same cleanup when their expiry passes. Existing signed tokens fail validation and require one sign-in. The current token lifetime setting still applies.
+
+Production uses a shared reserved-identity gate for normal login, bearer checks and setup/reset. Imported demo accounts and references remain stored. Preserve production seed-off and strong deployment secret requirements. Last-admin checks protect initialized non-demo installations without changing bootstrap policy or the administrator tiers.
+
+### Proposed Phase 5B feedback closure and disputes
+
+1. Inventory existing answer/source/experience decisions and receipts. Define the closure matrix, including proof requirements, role and ownership, withdrawn targets and dispute outcomes.
+2. Wire verifiable correction or superseding-answer records into the existing feedback flow. Keep original answers and decisions subject to current masking, and reuse existing audit references. Add a nullable correction reference only if the approved model needs it.
+3. Allow audited reopening of the same case for materially new evidence or a linked eligible appeal. Keep idempotent retries separate from intentional reports. Preserve the original episode, prior outcomes and two-request automatic supplement limit.
+4. Add focused negative and rollback tests for actor, proof, duplicate, stale-state and historical masking, then run unified, migration, FI-3 and desktop/mobile acceptance. Pause again before 5C/5D.
+
+The prepared 5C reinstatement and 5D dashboard policies remain deferred. Live model evaluation, formal comparisons, human citation review, security/load benchmarking and Huawei deployment remain separately gated.
+
 ## FI-3 demonstration and remaining gates
 
 Use `scripts/run_fi3_demo.py` with the repository's backend venv and pytest installed. Every run creates a fresh OS-temporary `campus-memory-fi3-*` directory and prints the absolute SQLite path. The two stages are `--stage answer` for the public Q&A checkpoint and `--stage complete` for the processed governance and appeal checkpoint. Add `--serve` to start the original application on loopback after processing. No ordinary repository database is used.

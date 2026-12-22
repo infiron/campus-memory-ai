@@ -13,7 +13,7 @@ sys.path.insert(0, str(BACKEND))
 
 from app.database import Base, engine, ensure_schema_compatibility, SessionLocal
 from app.models import User
-from app.security import DEMO_SUPER_ADMIN_USERNAME, hash_password
+from app.security import DEMO_USERNAMES, hash_password
 
 
 def main():
@@ -21,7 +21,7 @@ def main():
     parser.add_argument("--super-admin", action="store_true", help="Create a super administrator who manages admin grants.")
     args = parser.parse_args()
     username = os.getenv("INITIAL_ADMIN_USERNAME") or input("Admin username: ").strip()
-    if username == DEMO_SUPER_ADMIN_USERNAME:
+    if username.casefold() in DEMO_USERNAMES:
         raise SystemExit("This username is reserved for local demo data.")
     default_display = "超级管理员" if args.super_admin else "系统管理员"
     display = os.getenv("INITIAL_ADMIN_NAME") or input("Display name: ").strip() or default_display

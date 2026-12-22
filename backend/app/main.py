@@ -6,7 +6,7 @@ from hashlib import sha256
 import re
 from typing import Annotated, Literal
 
-from fastapi import FastAPI, Depends, Header, HTTPException, Path as ApiPath, Query, Response, status
+from fastapi import FastAPI, Depends, Header, HTTPException, Path as ApiPath, Query, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -21,15 +21,16 @@ from .config import settings
 from .course_management import router as course_router, initialize_catalog_lock, lock_catalog
 from .maintenance import router as maintenance_router
 from .database import Base, engine, get_db, SessionLocal, ensure_schema_compatibility
-from .models import (AIAutomatedEvidenceRequest, User, Course, Experience, ExperienceEvidenceReply, SourcePermissionEvidence, SourceRecord, AnswerRecord, EvidenceLink,
+from .models import (AIAutomatedEvidenceRequest, AuthSession, User, Course, Experience, ExperienceEvidenceReply, SourcePermissionEvidence, SourceRecord, AnswerRecord, EvidenceLink,
                      ReviewLog, Feedback, FeedbackCitationContext, OperationLog, SystemSetting, utcnow)
 from .security import (
-    DEMO_SUPER_ADMIN_USERNAME, RoleName, can_manage_account_status, demo_super_admin_enabled,
-    editable_roles_for, get_current_user, hash_password,
-    get_optional_user, has_role, issue_token, require_roles, serialize_user, user_can_sign_in, verify_password,
+    DEMO_ACCOUNTS, DEMO_USERNAMES, RoleName, can_manage_account_status, demo_accounts_enabled,
+    editable_roles_for, get_current_session, get_current_user, hash_password,
+    get_optional_user, has_role, identity_allowed, issue_token, last_usable_administrator,
+    require_roles, serialize_user, user_can_sign_in, verify_password,
 )
 from .seed import seed_database
-from .services.account_setup import DEMO_USERNAMES, clear_setup_token, issue_setup_token, valid_password_link
+from .services.account_setup import clear_setup_token, issue_setup_token, valid_password_link
 from .services.ai import extract_experience, answer_from_evidence, citation_excerpt, rule_based_extract
 from .services import llm
 from .services import ai_credibility, qa_claim_evidence
@@ -493,33 +494,49 @@ def create_app() -> FastAPI:
     def index():
         return FileResponse(STATIC_DIR / "index.html")
 
+    @app.middleware("http")
+    async def private_api_cache(request: Request, call_next):
+        response = await call_next(request)
+        if request.url.path.startswith("/api/"):
+            response.headers.setdefault("Cache-Control", "private, no-store")
+        return response
+
     @app.get("/api/health")
     def health():
         return {"status": "ok", "app": settings.app_name, "environment": settings.app_env, "version": app.version}
 
     @app.get("/api/auth/demo-accounts")
     def demo_accounts(db: Session = Depends(get_db)):
-        # Never expose demo account names as sign-in hints in a production deployment.
-        local_only = settings.app_env.lower() != "production"
-        accounts = [
-            {"username": "reader_demo", "label": "查询者", "roles": ["reader"]},
-            {"username": "contributor_demo", "label": "贡献者", "roles": ["reader", "contributor"]},
-            {"username": "reviewer_demo", "label": "审核员", "roles": ["reader", "reviewer"]},
-            {"username": "admin_demo", "label": "管理员", "roles": ["reader", "admin", "reviewer"]},
-        ] if local_only else []
-        if demo_super_admin_enabled():
-            demo_super_admin = db.scalar(select(User).where(User.username == DEMO_SUPER_ADMIN_USERNAME))
-            if demo_super_admin and user_can_sign_in(demo_super_admin) and has_role(demo_super_admin, "super_admin"):
-                accounts.append({"username": demo_super_admin.username, "label": "超级管理员",
-                                 "roles": demo_super_admin.roles})
-        return {"local_demo_only": local_only, "accounts": accounts}
+        enabled = demo_accounts_enabled()
+        accounts = []
+        if enabled:
+            for user in db.scalars(select(User).where(User.username.in_(DEMO_USERNAMES)).order_by(User.id)):
+                if user_can_sign_in(user):
+                    accounts.append({"username": user.username, "label": DEMO_ACCOUNTS[user.username][0],
+                                     "roles": user.roles})
+        return {"local_demo_only": enabled, "accounts": accounts}
 
     @app.post("/api/auth/login")
     def login(body: LoginRequest, db: Session = Depends(get_db)):
+        failure = HTTPException(401, "用户名或密码错误")
         user = db.scalar(select(User).where(User.username == body.username))
         if not user or not user_can_sign_in(user) or not verify_password(body.password, user.password_hash):
-            raise HTTPException(status_code=401, detail="用户名或密码错误")
-        return {"access_token": issue_token(user), "token_type": "bearer", "user": serialize_user(user)}
+            raise failure
+        password_hash = user.password_hash
+        version = user.session_version
+        lock_catalog(db)
+        db.refresh(user)
+        if not user_can_sign_in(user) or user.password_hash != password_hash or user.session_version != version:
+            raise failure
+        token = issue_token(db, user)
+        db.commit()
+        return {"access_token": token, "token_type": "bearer", "user": serialize_user(user)}
+
+    @app.post("/api/auth/logout", status_code=204)
+    def logout(session: AuthSession = Depends(get_current_session), db: Session = Depends(get_db)):
+        db.execute(delete(AuthSession).where(AuthSession.token_digest == session.token_digest))
+        db.commit()
+        return Response(status_code=204)
 
     def redeem_password_link(body: PasswordSetup, db: Session, *, initial_setup: bool):
         link_label = "设置" if initial_setup else "重置"
@@ -527,13 +544,14 @@ def create_app() -> FastAPI:
         if not 14 <= len(password) <= 256 or not password.strip():
             raise HTTPException(status_code=422, detail="密码须为 14～256 个字符，并包含非空白字符。")
         unusable_link = f"{link_label}链接无效、已过期或已使用，请联系管理员重新获取。"
-        if not db.scalar(valid_password_link(body.token, initial_setup=initial_setup).with_only_columns(User.id)):
+        username = db.scalar(valid_password_link(body.token, initial_setup=initial_setup).with_only_columns(User.username))
+        if not username or not identity_allowed(username):
             raise HTTPException(status_code=410, detail=unusable_link)
 
         password_hash = hash_password(password)
         lock_catalog(db)
         target = db.scalar(valid_password_link(body.token, initial_setup=initial_setup))
-        if not target:
+        if not target or not identity_allowed(target.username):
             raise HTTPException(status_code=410, detail=unusable_link)
         target.password_hash = password_hash
         target.password_setup_pending = False
@@ -2002,7 +2020,7 @@ def create_app() -> FastAPI:
             raise HTTPException(status_code=404, detail="用户不存在")
         if not can_manage_account_status(user, target):
             raise HTTPException(status_code=403, detail="当前账号无权为该用户生成设置链接。")
-        if not target.active or not target.password_setup_pending:
+        if not target.active or not identity_allowed(target.username) or not target.password_setup_pending:
             raise HTTPException(status_code=409, detail="仅可为已启用且待设置密码的账号生成链接。")
         setup_token = issue_setup_token(target)
         _record_operation(db, user.id, "user.setup.reissue", "user", target.id,
@@ -2022,7 +2040,7 @@ def create_app() -> FastAPI:
             raise HTTPException(status_code=404, detail="用户不存在")
         if not can_manage_account_status(user, target):
             raise HTTPException(status_code=403, detail="当前账号无权为该用户生成密码重置链接。")
-        if not target.active or target.password_setup_pending:
+        if not target.active or not identity_allowed(target.username) or target.password_setup_pending:
             raise HTTPException(status_code=409, detail="仅可为已启用且已设置密码的账号生成重置链接。")
         reset_token = issue_setup_token(target)
         _record_operation(db, user.id, "user.password_reset.issue", "user", target.id,
@@ -2054,6 +2072,8 @@ def create_app() -> FastAPI:
         if restricted:
             raise HTTPException(status_code=403, detail="只有超级管理员可授予或移除其他账号的管理员角色。")
         if new_roles != old_roles:
+            if not {"admin", "super_admin"} & new_roles and last_usable_administrator(db, target):
+                raise HTTPException(409, "至少需要保留一个可登录的真实管理员。")
             if "admin" in (old_roles ^ new_roles):
                 clear_setup_token(target)
             target.roles = sorted(new_roles)
@@ -2085,6 +2105,8 @@ def create_app() -> FastAPI:
             return account_for_admin(user, target)
         if body.expected_version is not None and body.expected_version != target.session_version:
             raise HTTPException(status_code=409, detail="账号状态已更新，请刷新列表后重试。")
+        if not body.active and last_usable_administrator(db, target):
+            raise HTTPException(409, "至少需要保留一个可登录的真实管理员。")
         old_active = target.active
         target.active = body.active
         if not target.active:

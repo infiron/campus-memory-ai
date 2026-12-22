@@ -1,27 +1,40 @@
 import base64
 import hashlib
 import hmac
-import json
-import time
+from datetime import timedelta
+from secrets import token_urlsafe
+import re
 from typing import Literal
 from fastapi import Depends, Header, HTTPException
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 from .config import settings
 from .database import get_db
-from .models import User
+from .models import AuthSession, User, utcnow
 
 
 RoleName = Literal["reader", "contributor", "reviewer", "admin", "super_admin"]
 DEMO_SUPER_ADMIN_USERNAME = "super_admin_demo"
+DEMO_ACCOUNTS = {
+    "reader_demo": ("查询者", ["reader"]),
+    "contributor_demo": ("贡献者", ["reader", "contributor"]),
+    "reviewer_demo": ("审核员", ["reader", "reviewer"]),
+    "admin_demo": ("管理员", ["reader", "admin", "reviewer"]),
+    DEMO_SUPER_ADMIN_USERNAME: ("超级管理员", ["reader", "super_admin"]),
+}
+DEMO_USERNAMES = frozenset(DEMO_ACCOUNTS)
 
 
-def demo_super_admin_enabled() -> bool:
-    return settings.seed_demo_data and settings.app_env.lower() != "production"
+def demo_accounts_enabled() -> bool:
+    return settings.seed_demo_data and settings.app_env.lower() in {"development", "test"}
+
+
+def identity_allowed(username: str) -> bool:
+    return username.casefold() not in DEMO_USERNAMES or demo_accounts_enabled()
 
 
 def user_can_sign_in(user: User) -> bool:
-    return (user.active and not user.password_setup_pending
-            and (user.username != DEMO_SUPER_ADMIN_USERNAME or demo_super_admin_enabled()))
+    return user.active and not user.password_setup_pending and identity_allowed(user.username)
 
 
 def has_role(user: User, *roles: RoleName) -> bool:
@@ -60,56 +73,56 @@ def verify_password(password: str, encoded: str) -> bool:
         return False
 
 
-def _b64(data: bytes) -> str:
-    return base64.urlsafe_b64encode(data).decode().rstrip("=")
+def last_usable_administrator(db: Session, target: User) -> bool:
+    if demo_accounts_enabled():
+        return False
+
+    def usable(user):
+        if (user.username.casefold() in DEMO_USERNAMES or not user_can_sign_in(user)
+                or not has_role(user, "admin")):
+            return False
+        return re.fullmatch(r"[A-Za-z0-9_-]{22}\$[A-Za-z0-9_-]{43}", user.password_hash or "") is not None
+
+    return usable(target) and not any(usable(user) for user in db.scalars(
+        select(User).where(User.id != target.id, User.active.is_(True), User.password_setup_pending.is_(False))))
 
 
-def issue_token(user: User) -> str:
-    payload = {
-        "sub": user.id, "sv": user.session_version,
-        "exp": int(time.time()) + settings.token_ttl_hours * 3600,
-    }
-    body = _b64(json.dumps(payload, separators=(",", ":")).encode())
-    signature = _b64(hmac.new(settings.secret_key.encode(), body.encode(), hashlib.sha256).digest())
-    return body + "." + signature
+def _session_digest(token: str) -> str:
+    return hashlib.sha256(token.encode("ascii")).hexdigest()
 
 
-def decode_token(token: str) -> dict:
-    try:
-        body, signature = token.split(".", 1)
-        expected = _b64(hmac.new(settings.secret_key.encode(), body.encode(), hashlib.sha256).digest())
-        if not hmac.compare_digest(signature, expected):
-            raise ValueError("signature")
-        pad = lambda s: s + "=" * (-len(s) % 4)
-        payload = json.loads(base64.urlsafe_b64decode(pad(body)))
-        if int(payload.get("exp", 0)) < int(time.time()):
-            raise ValueError("expired")
-        return payload
-    except Exception as exc:
-        raise HTTPException(status_code=401, detail="登录已失效，请重新登录") from exc
+def issue_token(db: Session, user: User) -> str:
+    now = utcnow()
+    db.execute(delete(AuthSession).where(AuthSession.expires_at <= now))
+    token = token_urlsafe(32)
+    db.add(AuthSession(token_digest=_session_digest(token), user_id=user.id,
+                       session_version=user.session_version, expires_at=now + timedelta(hours=settings.token_ttl_hours)))
+    return token
 
 
-def get_current_user(authorization: str | None = Header(default=None), db: Session = Depends(get_db)) -> User:
-    if not authorization or not authorization.startswith("Bearer "):
-        raise HTTPException(status_code=401, detail="此操作需要登录")
-    payload = decode_token(authorization[7:])
-    user = db.get(User, int(payload["sub"]))
-    if not user or not user_can_sign_in(user):
-        raise HTTPException(status_code=401, detail="用户不存在或已停用")
-    if payload.get("sv", 0) != user.session_version:
-        raise HTTPException(status_code=401, detail="登录已失效，请重新登录")
-    return user
+def get_current_session(authorization: str | None = Header(default=None),
+                        db: Session = Depends(get_db)) -> AuthSession:
+    if authorization is None:
+        raise HTTPException(401, "此操作需要登录")
+    if re.fullmatch(r"Bearer [A-Za-z0-9_-]{43}", authorization):
+        session = db.get(AuthSession, _session_digest(authorization[7:]))
+        if session and session.expires_at > utcnow():
+            user = db.get(User, session.user_id)
+            if user and user_can_sign_in(user) and user.session_version == session.session_version:
+                return session
+    raise HTTPException(401, "登录已失效，请重新登录")
+
+
+def get_current_user(session: AuthSession = Depends(get_current_session),
+                     db: Session = Depends(get_db)) -> User:
+    return db.get(User, session.user_id)
 
 
 def get_optional_user(authorization: str | None = Header(default=None), db: Session = Depends(get_db)) -> User | None:
-    if not authorization:
+    if authorization is None:
         return None
-    try:
-        return get_current_user(authorization, db)
-    except HTTPException as exc:
-        if exc.status_code != 401:
-            raise
-        return None
+    session = get_current_session(authorization, db)
+    return db.get(User, session.user_id)
 
 
 def require_roles(*roles: RoleName):

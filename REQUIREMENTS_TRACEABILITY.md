@@ -1,5 +1,15 @@
 # 需求追踪与实现状态（基线：项目需求规格说明书 V1.2，2026-12-07）
 
+## Phase 5A identity assurance
+
+| Scope | Phase 5A coverage |
+|---|---|
+| FR-10-01–03, D-01, NFR-01/02 | Opaque bearer sessions, expiry, per-session logout, no-store responses, legacy-token rejection, cross-tab state clearing and stale-response suppression. Direct tests exercise guest, reader, contributor, reviewer, administrator and super-administrator reads plus role and ownership cases from FI-3. |
+| FR-10-04–07, AT-09/10/39 | Existing effective-role inheritance and concurrent account-mutation serialization remain. Non-demo administration checks whether an active, initialized real account could still authenticate and exercise admin authority. Reserved, inactive and pending-setup accounts are excluded. |
+| FR-10-08, BR-08, NFR-02 | Reserved identities share the same gate for login, sessions and setup/reset. Seeded dev/test retains its chooser; production omits the shortcuts and blocks imported demo users. Historical account rows are preserved. |
+
+Production deployment, formal security and full AT-01–52 acceptance remain separate.
+
 ## FI-3 integrated acceptance ledger
 
 | Requirement or case | Integrated evidence and remaining scope |

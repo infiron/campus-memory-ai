@@ -1,3 +1,4 @@
+from base64 import urlsafe_b64encode
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import hmac
@@ -33,8 +34,11 @@ def change_status(client, headers, user_id, active, version, reason="验收账�
 
 
 def old_token(user_id):
-    body = security._b64(json.dumps({"sub": user_id, "exp": int(time.time()) + 300}).encode())
-    signature = security._b64(hmac.new(security.settings.secret_key.encode(), body.encode(), hashlib.sha256).digest())
+    def b64(value):
+        return urlsafe_b64encode(value).decode().rstrip("=")
+
+    body = b64(json.dumps({"sub": user_id, "exp": int(time.time()) + 300}).encode())
+    signature = b64(hmac.new(security.settings.secret_key.encode(), body.encode(), hashlib.sha256).digest())
     return {"Authorization": f"Bearer {body}.{signature}"}
 
 
@@ -44,7 +48,7 @@ def test_both_admin_levels_manage_non_admin_accounts_and_revoke_existing_session
     target = create_test_user(username, ["reader"])
     existing = tokens(username)
     legacy = old_token(target)
-    assert client.get("/api/auth/me", headers=legacy).status_code == 200
+    assert client.get("/api/auth/me", headers=legacy).status_code == 401
     assert account(client, ordinary, target)["can_change_status"] is True
     assert account(client, elevated, target)["can_change_status"] is True
     assert change_status(client, reviewer, target, False, 0).status_code == 403

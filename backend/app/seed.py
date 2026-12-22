@@ -3,7 +3,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 from .config import settings
 from .models import User, Course, Experience, SourceRecord, SystemSetting
-from .security import DEMO_SUPER_ADMIN_USERNAME, hash_password
+from .security import DEMO_ACCOUNTS, DEMO_SUPER_ADMIN_USERNAME, hash_password
 
 DEMO_PASSWORD = "demo123!"
 
@@ -44,13 +44,8 @@ def seed_database(db: Session) -> None:
             db.add(demo_super_admin())
             db.commit()
         return
-    users = [
-        User(username="reader_demo", display_name="演示查询者", password_hash=hash_password(DEMO_PASSWORD), roles=["reader"], active=True),
-        User(username="contributor_demo", display_name="演示贡献者", password_hash=hash_password(DEMO_PASSWORD), roles=["reader", "contributor"], active=True),
-        User(username="reviewer_demo", display_name="演示审核员", password_hash=hash_password(DEMO_PASSWORD), roles=["reader", "reviewer"], active=True),
-        User(username="admin_demo", display_name="演示管理员", password_hash=hash_password(DEMO_PASSWORD), roles=["reader", "admin", "reviewer"], active=True),
-    ]
-    users.append(demo_super_admin())
+    users = [User(username=username, display_name="演示" + label, password_hash=hash_password(DEMO_PASSWORD),
+                  roles=roles, active=True) for username, (label, roles) in DEMO_ACCOUNTS.items()]
     db.add_all(users); db.flush()
     u = {item.username: item for item in users}
     courses = [

@@ -1,5 +1,11 @@
 # 跨学期课程经验可信评估与 AI 溯源问答平台
 
+## Phase 5A identity and session controls
+
+D-01 approves server-validated bearer sessions with individual logout and account-wide invalidation after password reset or account deactivation. Current roles and account status are read on requests. Legacy signed tokens require a fresh sign-in. Existing administrator tiers and bootstrap are retained. Non-demo installations guard the last usable real administrator under the account mutation lock.
+
+All reserved demo identities share one gate, including imported accounts and setup or reset credentials. The isolated seeded development and test environments retain their demo behavior. Guest access stays within the declared public surface. Normal deployment and real-user AI execution remain separate approval gates.
+
 ## FI-3 integrated synthetic acceptance
 
 FI-3 follows one course and experience through AI-6/8 admission, mixed-claim worker review, deterministic publication, FI-1 credibility confirmation and activation, FI-2 exact-quote Q&A and replay, AI-7/8 feedback verification and supplementation, revocation, exception management, and appeal. A separate authorized course restoration requires fresh official evidence. The overdue worker lease and mocked provider overload exercise recovery without changing the supplement allowance.
