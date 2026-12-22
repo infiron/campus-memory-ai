@@ -386,13 +386,15 @@ function mountCourseCatalog(host) {
       ${courseFormMessage}<div class="form-footer"><button class="btn btn-primary">${toggle ? "确认" + title : "确认保存"}</button></div></form>`;
     const form = editor.querySelector("form");
     bindCourseForm(form, async () => {
+      const body = courseValues(form);
+      const renamed = item && !toggle && body.name !== item.name;
       const prompt = toggle
         ? item.active ? "停用后，关联资料暂时退出公开入口，历史记录会保留。确认停用？"
           : "启用后，仍符合发布和许可条件的资料将恢复公开。确认启用？"
-        : item ? "更改显示名称会更新目录和来源显示。默认学期的变更保留已有记录的学期。确认保存？"
-          : "请确认所属学校、课程名称、编号及验证依据无误，再登记课程。";
+        : renamed ? "更名会更新目录和来源显示，保留课程 ID 与历史记录。课程版本会更新，关联的自动发布及核查结果可能需要重新验证。默认学期的变更保留已有记录的学期。确认更名？"
+          : item ? "保存后课程版本会更新。默认学期的变更保留已有记录的学期。确认保存？"
+            : "请确认所属学校、课程名称、编号及验证依据无误，再登记课程。";
       if (!confirm(prompt)) return;
-      const body = courseValues(form);
       if (item) body.version = item.version;
       if (toggle) body.active = !item.active;
       const path = item ? `/admin/courses/${item.id}${toggle ? "/visibility" : ""}` : "/admin/courses";

@@ -1,5 +1,9 @@
 # 校园集体记忆 AI 传承助手
 
+## Phase 5C source reinstatement and historical protection
+
+Reinstatement follows the relevant permission, course or publication workflow. A successful appeal can request revalidation. Each restoration still requires its own authorization and evidence. A saved answer preserves its historical score and decision under current access controls. If a claim association or citation becomes invalid, the answer view masks the affected saved answer and its citations. A catalog rename keeps the course ID and can require revalidation of version-bound automation. See [restoration matrix](REQUIREMENTS_TRACEABILITY.md#phase-5c-restoration-and-historical-protection-matrix) and [test report](TEST_REPORT.md).
+
 ## Phase 5B feedback corrections and disputes
 
 The feedback screen offers a verified closure workflow. To associate an answer correction, the owner reasks the same question in its original scope through ordinary Q&A, saves the updated answer, then enters that saved answer’s ID in the feedback card. Reviewers select the verified correction proof without opening the private answer. While the new answer remains eligible, the owner can open it from the original answer’s history.

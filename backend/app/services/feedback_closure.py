@@ -79,7 +79,7 @@ def _checked_replacement(db, case, answer_id):
         saved = link.citation_snapshot or {}
         if (link.source_id not in valid or not link.claim or link.claim not in link.source.content_excerpt
                 or saved.get("source_version") != _source_version(link.source)
-                or not historical_quote_current(link)):
+                or not historical_quote_current(db, link)):
             return None
     if [(row.source_id, row.claim) for row in links] == [(row.source_id, row.claim) for row in original.evidence]:
         return None

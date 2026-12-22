@@ -1545,8 +1545,11 @@ def create_app() -> FastAPI:
                 db, question, course_id=course_id, term=term, official_only=official_only and not historical,
                 historical=historical, score_run=score_run, validate_candidates=fresh_qa_source_ids,
             )
-            current_ids = fresh_qa_source_ids([item["id"] for item in evidence])
-            evidence = [item for item in evidence if item["id"] in current_ids]
+            with SessionLocal() as check_db:
+                current_ids = current_qa_source_ids(check_db, [item["id"] for item in evidence], started_at)
+                evidence = [item for item in evidence if item["id"] in current_ids]
+                if any(not qa_claim_evidence.still_current(check_db, item, score_run.version) for item in evidence):
+                    evidence = []
             answer_text, model_mode, used_ids = await answer_from_evidence(question, evidence)
             if official_only and not used_ids:
                 answer_text = "暂未找到能回答此问题的已审核官方资料。请向任课教师核查，或查看适用学期的官方课程公告。"
@@ -1696,7 +1699,7 @@ def create_app() -> FastAPI:
             .where(EvidenceLink.answer_id == answer_id, SourceRecord.updated_at <= answer.created_at,
                    *ai_evidence_filters())
         ))
-        if any(link.source_id not in current_source_ids or not qa_claim_evidence.historical_quote_current(link)
+        if any(link.source_id not in current_source_ids or not qa_claim_evidence.historical_quote_current(db, link)
                for link in links):
             return {**summary, "answer": "原回答的资料或引用资格已变更，请重新提问。",
                     "sufficiency": "insufficient", "evidence_unavailable": True, "citations": []}
@@ -1853,8 +1856,7 @@ def create_app() -> FastAPI:
             raise HTTPException(404, "反馈的关联来源不可用。")
         context = db.get(FeedbackCitationContext, feedback_id)
         if context is not None:
-            eligible = db.scalar(select(SourceRecord.id).where(SourceRecord.id == source.id, *ai_evidence_filters()))
-            if not eligible or not current_feedback_citation(db, db.get(Feedback, feedback_id), context, source):
+            if not current_feedback_citation(db, db.get(Feedback, feedback_id), context, source):
                 raise HTTPException(404, "原引用依据已变更或不可用。")
         response.headers["Cache-Control"] = "private, no-store"
         return source_dict(db, source)

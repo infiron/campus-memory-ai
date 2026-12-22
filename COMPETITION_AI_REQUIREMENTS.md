@@ -1,5 +1,9 @@
 # 跨学期课程经验可信评估与 AI 溯源问答平台
 
+## Phase 5C restoration and history
+
+Phase 5C verifies independent permission, course, publication, claim and owner-history gates using the existing data model. The validated restoration matrix lives in REQUIREMENTS_TRACEABILITY.md. Saved FI-2 evidence now rechecks its claim association as well as its exact quote, while structured feedback checks the same live eligibility used for Q&A. Ordinary Q&A rechecks selected claim bindings before model dispatch and again before saving. The admin course editor explains the existing revalidation impact before confirming a rename. The approved formula, lowest confirmed material agreement band, A=20 for unresolved confirmed material conflict, source independence, ranking and historical replay rules remain in force.
+
 ## Phase 5B feedback closure and dispute decisions
 
 D-07 uses the existing feedback case, decision, operation log and appeal records. Maintaining a case requires a written reason. Supplement requests specify the material needed. Corrections and withdrawals require a matching operation or validated owner-controlled answer replacement. Structured disputes document a category, written outcome, current scoped basis or verified invalidation, and limited next action.

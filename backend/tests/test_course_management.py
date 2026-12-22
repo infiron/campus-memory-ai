@@ -153,8 +153,20 @@ def test_catalog_deactivation_preserves_history_and_restores_only_eligible_conte
     before = client.get("/api/dashboard").json()
     question = {"question": "如何用琥珀色卡片复习归纳证明？", "course_id": id_, "term": "2026秋"}
     answer = client.post("/api/qa", headers=contributor, json=question).json()
-    assert any(row["id"] == source_id for row in answer["citations"])
+    citation = next(row for row in answer["citations"] if row["id"] == source_id)
+    report = client.post("/api/feedback", headers=contributor, json={
+        "target_type": "source", "target_id": source_id, "category": "irrelevant_citation",
+        "description": "合成课程引用复核", "citation": {
+            "answer_id": answer["answer_id"], "evidence_link_id": citation["evidence_link_id"]},
+    })
+    assert report.status_code == 200, report.text
+    feedback_id = report.json()["feedback_id"]
 
+    def citation_context():
+        return next(row["citation_context"] for row in client.get("/api/feedback", headers=contributor)
+                    .json()["results"] if row["id"] == feedback_id)
+
+    assert citation_context()["state"] == "current"
     aliased = client.patch(path, headers=admin, json=details | {"name":"合成目录新显示名","version":course["version"]})
     assert aliased.status_code == 200, aliased.text
     assert client.get(public_url).json()["course_name"] == "合成目录新显示名"
@@ -170,6 +182,8 @@ def test_catalog_deactivation_preserves_history_and_restores_only_eligible_conte
     assert client.post("/api/qa", json=question).status_code == 404
     history = client.get(f"/api/answers/{answer['answer_id']}", headers=contributor).json()
     assert history["evidence_unavailable"] and not history["citations"]
+    assert citation_context()["state"] == "unavailable"
+    assert "source_excerpt_span" not in citation_context()
     assert client.get(public_exp, headers=contributor).status_code == 200
     assert client.post("/api/experiences", json=payload, headers=contributor).status_code == 404
     assert client.post("/api/sources", headers=admin, json={
@@ -182,6 +196,8 @@ def test_catalog_deactivation_preserves_history_and_restores_only_eligible_conte
         "active":True, "reason":"已核查，恢复目录", "version":off.json()["version"],
     })
     assert restored.status_code == 200, restored.text
+    assert citation_context()["state"] == "current"
+    assert client.get(pending, headers=contributor).json()["status"] == "pending_review"
     assert client.get(public_url).status_code == 200
     assert any(row["id"] == source_id for row in client.get("/api/search", params={"course_id":id_}).json()["results"])
     filtered = client.get("/api/admin/courses", headers=admin, params={"q":"VIS-001","school":details["school"]}).json()

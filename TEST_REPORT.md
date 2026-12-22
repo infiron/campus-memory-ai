@@ -1,5 +1,19 @@
 # 本地验证记录
 
+## Phase 5C restoration and historical protection acceptance
+
+Verified baseline `f6fc7cc` on `rey`. Used isolated synthetic SQLite data and mocked providers. See the restoration matrix in REQUIREMENTS_TRACEABILITY.md.
+
+| Check | Observed result |
+|---|---|
+| Focused backend | 200 passed, 3 opt-in Ollama tests skipped, and 216 deselected in the restoration selection. Final targeted rerun of the strengthened FI-2 dependency and course-history cases: 3 passed. |
+| Full unified backend | 416 passed, 3 opt-in Ollama tests skipped, and one existing Starlette/AnyIO deprecation warning (478.53 s). The Phase 5B baseline reproduced at 415 passed and 3 skipped. |
+| Existing-data SQLite | Two startups against a disposable Phase 5B database copy preserved the existing schema and sampled users, catalog, evidence, answer, and audit rows. Foreign-key checks were clean before and after both startups. |
+| Chrome desktop and 390 px | At desktop width (1052 CSS px), the rename dialog warned about revalidation, and the same course ID showed the new name while the old automatic publication stayed excluded. At 390 CSS px, disabling and re-enabling the course left that publication excluded, with no horizontal overflow. |
+| FI-3 connected and disposable checkpoints | Both disposable scripts passed. The answer stage reached a replay-verified saved citation. The complete stage also reached feedback governance and a decision-linked appeal. The connected pytest case is included in the backend runs. |
+
+New regression coverage distinguishes revoking a quoted source from invalidating a claim association while the source remains public. It checks storage preservation and prevents stale associations from reaching Q&A assembly. Course suspension now invalidates structured feedback citation status, and dependent experiences still require their own review. No schema changes or external quota use.
+
 ## Phase 5B feedback closure acceptance
 
 Baseline `ac28c99` on the original `rey` checkout. All testing used synthetic data, mocked external providers and isolated Windows pytest directories.

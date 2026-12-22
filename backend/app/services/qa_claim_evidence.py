@@ -211,8 +211,14 @@ def still_current(db, item, version):
     claim = item.get("_qa_claim")
     if not claim:
         return True
+    return _binding_current(db, source.id, claim, version)
+
+
+def _binding_current(db, source_id, claim, version):
+    if not isinstance(claim, dict) or type(claim.get("target_id")) is not int:
+        return False
     target = db.scalar(select(SourceRecord).where(SourceRecord.id == claim["target_id"], *ai_evidence_filters()))
-    return bool(target and (source.id, claim) in _bindings(db, target, version))
+    return bool(target and (source_id, claim) in _bindings(db, target, version))
 
 
 def snapshot(item):
@@ -223,7 +229,7 @@ def snapshot(item):
     return result
 
 
-def historical_quote_current(link):
+def historical_quote_current(db, link):
     saved = link.citation_snapshot or {}
     if not saved.get("fi2"):
         return True
@@ -233,4 +239,6 @@ def historical_quote_current(link):
     start, end = span.get("start"), span.get("end")
     return (type(start) is int and type(end) is int and 0 <= start < end <= len(link.source.content_excerpt)
             and saved.get("source_version") == ai_review._source_version(link.source)
-            and link.source.content_excerpt[start:end] == link.claim)
+            and link.source.content_excerpt[start:end] == link.claim
+            and ("validated_claim" not in saved
+                 or _binding_current(db, link.source_id, saved["validated_claim"], link.rule_version)))

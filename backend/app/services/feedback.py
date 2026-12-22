@@ -71,12 +71,17 @@ def current_feedback_citation(db: Session, feedback: Feedback, context: Feedback
     if source is None or context.answer_id is None or context.evidence_link_id is None:
         return False
     version = context.snapshot.get("source_version")
-    current = db.scalar(select(AnswerRecord.id).join(EvidenceLink, EvidenceLink.answer_id == AnswerRecord.id).where(
+    from .qa_claim_evidence import historical_quote_current
+
+    link = db.scalar(select(EvidenceLink).join(AnswerRecord, EvidenceLink.answer_id == AnswerRecord.id)
+                     .join(SourceRecord, SourceRecord.id == EvidenceLink.source_id).where(
         AnswerRecord.id == context.answer_id, AnswerRecord.user_id == feedback.user_id,
         AnswerRecord.deleted_at.is_(None), EvidenceLink.id == context.evidence_link_id,
-        EvidenceLink.source_id == feedback.target_id, AnswerRecord.created_at >= source.updated_at,
+        EvidenceLink.source_id == feedback.target_id, AnswerRecord.created_at >= SourceRecord.updated_at,
+        *ai_evidence_filters(),
     ))
-    return current is not None and (version is None or version == _source_version(source))
+    return (link is not None and (version is None or version == _source_version(source))
+            and historical_quote_current(db, link))
 
 
 def citation_feedback_view(db: Session, feedback: Feedback, context: FeedbackCitationContext,

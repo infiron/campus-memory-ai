@@ -7,7 +7,8 @@ import pytest
 
 from sqlalchemy import select
 
-from app.models import EvidenceLink, Experience, SourceRecord
+from app import main
+from app.models import AnswerRecord, EvidenceLink, Experience, SourceRecord
 from app.services import ai_credibility, qa_claim_evidence as qa
 from test_ai42_mixed import ADVICE, EXAM, EXAM_SOURCES, GRADE, GRADE_SOURCES, PERSONAL, mixed, run
 from test_ai4_decisions import actions, verified_submission
@@ -56,7 +57,8 @@ def test_local_rerank_batches_only_selected_passages(monkeypatch, behavior):
         assert batches[-1] == ["期末成绩", "期末成绩占六成"]
 
 
-def test_validated_claim_snapshot_and_revocation_during_rerank(credibility, monkeypatch):
+@pytest.mark.parametrize("revoked_dependency", [False, True])
+def test_validated_claim_snapshot_and_revocation_during_rerank(credibility, monkeypatch, revoked_dependency):
     client, sessions, roles = credibility
     monkeypatch.setattr(qa, "settings", replace(qa.settings, ai_qa_claim_evidence=True))
     monkeypatch.setattr(ai_credibility, "settings", replace(ai_credibility.settings, ai_public_credibility=True))
@@ -75,9 +77,17 @@ def test_validated_claim_snapshot_and_revocation_during_rerank(credibility, monk
         exp = db.get(Experience, exp_id)
         source_id = exp.source.id
         body = {"course_id": exp.course_id, "term": exp.term, "question": GRADE}
-    answer = client.post("/api/qa", headers=roles["reader"], json=body)
+    original = main.answer_from_evidence
+
+    async def cite_target(question, evidence):
+        return await original(question, [item for item in evidence if item["id"] == source_id])
+
+    with monkeypatch.context() as patch:
+        patch.setattr(main, "answer_from_evidence", cite_target)
+        answer = client.post("/api/qa", headers=roles["reader"], json=body)
     assert answer.status_code == 200, answer.text
     result = answer.json()
+    assert [item["id"] for item in result["citations"]] == [source_id]
     with sessions() as db:
         link = db.scalar(select(EvidenceLink).where(EvidenceLink.answer_id == result["answer_id"],
                                                    EvidenceLink.source_id == source_id))
@@ -88,16 +98,45 @@ def test_validated_claim_snapshot_and_revocation_during_rerank(credibility, monk
         span = meta["source_excerpt_span"]
         assert link.source.content_excerpt[span["start"]:span["end"]] == GRADE
 
+    path = f"/api/answers/{result['answer_id']}"
+    current = client.get(path, headers=roles["reader"]).json()
+    assert not current["evidence_unavailable"]
+    feedback = client.post("/api/feedback", headers=roles["reader"], json={
+        "target_type": "source", "target_id": source_id, "category": "irrelevant_citation",
+        "description": "请复核合成案例的主张关联。", "citation": {
+            "answer_id": result["answer_id"], "evidence_link_id": link.id},
+    })
+    assert feedback.status_code == 200, feedback.text
+    feedback_source = f"/api/feedback/{feedback.json()['feedback_id']}/source"
+    assert client.get(feedback_source, headers=roles["reviewer"]).status_code == 200
+    with sessions() as db:
+        replay = db.get(AnswerRecord, result["answer_id"]).score_replay
+
+    sent = []
+
+    async def capture(question, evidence):
+        sent.extend(evidence)
+        return await original(question, evidence)
+
+    monkeypatch.setattr(main, "answer_from_evidence", capture)
+
     async def revoke(_question, _items, _current):
         with sessions.begin() as db:
-            db.get(SourceRecord, source_id).permission = "prohibited"
+            db.get(SourceRecord, ids[2] if revoked_dependency else source_id).permission = "prohibited"
         return {}
 
     monkeypatch.setattr(qa, "_semantic", revoke)
     fresh = client.post("/api/qa", headers=roles["reader"], json=body).json()
     assert source_id not in [item["id"] for item in fresh["citations"]]
-    history = client.get(f"/api/answers/{result['answer_id']}", headers=roles["reader"]).json()
+    if revoked_dependency:
+        assert client.get(f"/api/sources/{source_id}").status_code == 200
+        assert not sent
+    history = client.get(path, headers=roles["reader"]).json()
     assert history["evidence_unavailable"] and history["citations"] == []
+    assert client.get(feedback_source, headers=roles["reviewer"]).status_code == 404
+    with sessions() as db:
+        assert db.get(AnswerRecord, result["answer_id"]).score_replay == replay
+        assert db.get(EvidenceLink, link.id).citation_snapshot == meta
 
 
 def test_validated_opposition_survives_rank_cutoff(monkeypatch):

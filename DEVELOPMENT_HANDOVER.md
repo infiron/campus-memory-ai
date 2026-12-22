@@ -1,5 +1,19 @@
 # Campus Memory AI development handover
 
+## Phase 5C handover and proposed Phase 5D
+
+The original Phase 5B baseline is `f6fc7cc` on `rey`. Phase 5C reused existing records and added current eligibility and claim-binding checks for answer history, replacement proof, feedback citation views/verification, and the pre-dispatch Q&A gate. A course rename confirmation explains version-bound revalidation. See the restoration matrix in REQUIREMENTS_TRACEABILITY.md and actual acceptance in TEST_REPORT.md.
+
+### Proposed Phase 5D dashboard and owner experience
+
+1. Inventory current dashboard, My Records, workflow projections and answer/appeal history. Trace each displayed count and status to its existing API, role, and current-visibility predicate. Confirm which aggregate counts are public-safe and which require an authenticated owner.
+2. Clarify the public overview using existing measures for availability, source/experience counts and evidence limits. Use neutral empty and unavailable states and keep credibility language aligned with rating and applicability rules. Preserve the guest allowlist.
+3. Build the owner journey in My Records and the existing answer/feedback views. Show the current state, latest public-safe reason, permitted next action and useful links for course applications, experiences, feedback, appeals and replacement answers. Label delays and stale/invalidated evidence clearly. Use owner-filtered projections and existing APIs wherever practical.
+4. If a cross-record list is needed, discuss the owner API and sorting/pagination semantics before implementation. Reuse existing operations, receipt and answer history with minimal fields. Never expose administrator-only proofs, private questions in shared components, or deleted answers.
+5. Test direct API ownership, guest visibility, account switching, stale/in-flight responses, logout across tabs, accessible keyboard workflows, empty and long-list states, desktop and 390 px layouts, then run regression and both disposable FI-3 checkpoints. Pause after Phase 5D acceptance for review.
+
+Phase 5D remains pending approval. Live-model evaluation, comparative experiments, deployment and real-user automation are separate gates.
+
 ## Phase 5B handover and proposed Phase 5C
 
 Manual closure reads correction proof from existing successful target operations and current state. New source operations bind the source version. Experience proof checks its current revision against the audit event without changing the existing detail format. A replacement is generated through ordinary Q&A by the owner and then linked from the feedback card. The server checks ownership, question and scope continuity, a changed citation set, current authorized source versions and exact quotations, and existing citation limits. When a replacement is unavailable, a verifiable invalidated citation can support a documented correction, and structured disputes can record unresolved issues. Original answers and operations are retained subject to owner deletion and current masking.
