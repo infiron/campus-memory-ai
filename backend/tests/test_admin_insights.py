@@ -94,6 +94,7 @@ def test_knowledge_gap_scope_window_and_feedback_categories(client, tokens):
 def test_admin_counts_use_public_source_eligibility_and_active_courses(client, tokens):
     admin = tokens("admin_demo")
     before = client.get(METRICS, headers=admin).json()
+    public_before = client.get("/api/dashboard").json()
     with SessionLocal() as db:
         author_id = db.scalar(select(User.id).where(User.username == "contributor_demo"))
         active = Course(school="统计验收学校", name="统计验收启用课程", code="STATS-ON")
@@ -125,13 +126,34 @@ def test_admin_counts_use_public_source_eligibility_and_active_courses(client, t
             defaults = {"source_code": f"STATS-EXCLUDED-{index}", "title": "验收排除来源", "status": "active",
                         "course_id": active.id, "permission": "full_text_allowed", "content_excerpt": "测试证据"}
             db.add(SourceRecord(**(defaults | extra)))
+        queued_id, valid_id = queued.id, valid.id
         db.commit()
 
     after = client.get(METRICS, headers=admin).json()
     public = client.get("/api/dashboard").json()
-    assert after["published_experiences"] == before["published_experiences"] + 1 == public["published_experiences"]
-    assert after["pending_review"] == before["pending_review"] + 1 == public["pending_review"]
-    assert after["active_permitted_sources"] == before["active_permitted_sources"] + 1 == public["active_sources"]
+    assert after["published_experiences"] == before["published_experiences"] + 1
+    assert public["published_experiences"] == public_before["published_experiences"] + 1
+    assert after["pending_review"] == before["pending_review"] + 1
+    assert after["active_permitted_sources"] == before["active_permitted_sources"] + 1
+    assert public["active_sources"] == public_before["active_sources"] + 1
+    assert "pending_review" not in public and "my_pending_submissions" not in public
+    contributor = tokens("contributor_demo")
+    owner = client.get("/api/dashboard", headers=contributor)
+    queue = client.get("/api/review/queue", headers=admin).json()
+    staff = client.get("/api/dashboard", headers=admin).json()
+    assert owner.headers["Cache-Control"] == "private, no-store"
+    assert "pending_review" not in owner.json()
+    assert staff["pending_review"] == queue["queue_total"]
+    assert client.get("/api/dashboard", headers={"Authorization": "Bearer invalid"}).status_code == 401
+
+    with SessionLocal.begin() as db:
+        db.get(Experience, queued_id).confirmed = True
+        db.get(SourceRecord, valid_id).permission = "prohibited"
+    after = client.get("/api/dashboard", headers=contributor).json()
+    assert after["my_pending_submissions"] == owner.json()["my_pending_submissions"] + 1
+    assert client.get("/api/dashboard", headers=tokens("reader_demo")).json()["my_pending_submissions"] == 0
+    assert after["published_experiences"] == public["published_experiences"] - 1
+    assert after["active_sources"] == public["active_sources"] - 1
 
 
 def test_answer_schema_upgrade_preserves_legacy_rows(tmp_path, monkeypatch):

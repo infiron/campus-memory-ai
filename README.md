@@ -1,5 +1,11 @@
 # 校园集体记忆 AI 传承助手
 
+## Phase 5D dashboard and My Records
+
+The public dashboard counts currently eligible published experience, public knowledge sources with usable text, and enabled courses. External evidence must also satisfy link verification and applicability checks before Q&A can cite it. Signed-in users see their own confirmed pending experience and open course applications. Reviewers and administrators also see the confirmed experience review queue total.
+
+A successful zero is displayed as zero. Unavailable statistics show a retry action. Dataset disclosure uses current public synthetic markers, and the demo environment banner also checks runtime configuration. **我的记录** links signed-in users to their saved Q&A, feedback, and eligible appeal controls. Contributors retain their experience and course application workflows. History, publication and restoration eligibility remain controlled by the existing APIs.
+
 ## Phase 5C source reinstatement and historical protection
 
 Reinstatement follows the relevant permission, course or publication workflow. A successful appeal can request revalidation. Each restoration still requires its own authorization and evidence. A saved answer preserves its historical score and decision under current access controls. If a claim association or citation becomes invalid, the answer view masks the affected saved answer and its citations. A catalog rename keeps the course ID and can require revalidation of version-bound automation. See [restoration matrix](REQUIREMENTS_TRACEABILITY.md#phase-5c-restoration-and-historical-protection-matrix) and [test report](TEST_REPORT.md).

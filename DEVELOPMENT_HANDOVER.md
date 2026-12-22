@@ -1,5 +1,16 @@
 # Campus Memory AI development handover
 
+## Phase 5D handover and proposed Phase 6A
+
+Phase 5D baseline `b1ae4ea`. The existing dashboard now has public, authenticated-owner and authorized-staff count scopes. My Records connects existing owner endpoints with status, timestamps, action navigation and retry where applicable. No new API, pagination, schema, analytics definition or maintenance threshold was introduced. The 0.55 similarity threshold and 730-day maintenance window remain in force. See REQUIREMENTS_TRACEABILITY.md for current requirement reconciliation.
+
+### Proposed Phase 6A full local acceptance
+
+1. Map the V1.2 FR, BR, AT, NFR and CR ledger to exact backend cases, existing Chrome and SQLite evidence, and both FI-3 checkpoints. Mark accepted cases, gaps in evidence, confirmed functionality gaps and external gates.
+2. Verify uncovered local cases first. Priorities are cross-page duplicate confirms, cancellation and retry, mixed claim applicability, role changes, long and empty lists, keyboard-only completion and a second local browser. Reuse recorded Phase 5A–5D session and restoration scenarios.
+3. Measure local latency and reliability with seeded, isolated data. Capture environment, workload, sample size and error/percentile outcomes. Check reproducible startup, interrupted or failed writes and any untested backup/restore exercises locally.
+4. Fix only defects identified within approved scope, rerun the affected and unified suites, archive the local evidence, and report unresolved requirements. Real provider quality runs, comparative experiments, CodeArts execution and cloud deployment require their own approval and artifacts.
+
 ## Phase 5C handover and proposed Phase 5D
 
 The original Phase 5B baseline is `f6fc7cc` on `rey`. Phase 5C reused existing records and added current eligibility and claim-binding checks for answer history, replacement proof, feedback citation views/verification, and the pre-dispatch Q&A gate. A course rename confirmation explains version-bound revalidation. See the restoration matrix in REQUIREMENTS_TRACEABILITY.md and actual acceptance in TEST_REPORT.md.
@@ -12,7 +23,7 @@ The original Phase 5B baseline is `f6fc7cc` on `rey`. Phase 5C reused existing r
 4. If a cross-record list is needed, discuss the owner API and sorting/pagination semantics before implementation. Reuse existing operations, receipt and answer history with minimal fields. Never expose administrator-only proofs, private questions in shared components, or deleted answers.
 5. Test direct API ownership, guest visibility, account switching, stale/in-flight responses, logout across tabs, accessible keyboard workflows, empty and long-list states, desktop and 390 px layouts, then run regression and both disposable FI-3 checkpoints. Pause after Phase 5D acceptance for review.
 
-Phase 5D remains pending approval. Live-model evaluation, comparative experiments, deployment and real-user automation are separate gates.
+This proposal was approved and implemented in Phase 5D. See the current handover above for follow-up gates.
 
 ## Phase 5B handover and proposed Phase 5C
 

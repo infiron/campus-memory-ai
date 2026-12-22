@@ -7,7 +7,7 @@
   <meta name="description" content="Campus Memory — a traceable knowledge archive for campus course experiences.">
   <meta name="color-scheme" content="light">
   <title>校园集体记忆 AI 传承助手</title>
-  <link rel="stylesheet" href="/static/styles.css?v=publication-authorization-v12">
+  <link rel="stylesheet" href="/static/styles.css?v=phase-5d">
 </head>
 <body>
   <div class="app-shell">
@@ -54,13 +54,13 @@
           <div class="breadcrumbs"><span>校园知识库</span><span class="crumb-sep">/</span><strong id="page-crumb">项目概览</strong></div>
         </div>
         <div class="topbar-actions">
-          <span id="mode-chip" class="mode-chip">本地演示</span>
+          <span id="mode-chip" class="mode-chip hidden">本地演示</span>
           <div id="user-indicator" class="user-indicator"><div class="avatar">访</div><div><strong>访客</strong><small>可浏览公开内容</small></div></div>
           <button id="login-open" class="btn btn-primary btn-small">登录 / 切换角色</button>
           <button id="logout-button" class="btn btn-ghost btn-small hidden">退出</button>
         </div>
       </header>
-      <div id="demo-banner" class="demo-banner"><span class="banner-mark">i</span><span><strong>演示环境：</strong>当前内容是合成演示数据，不代表真实校内调查或真实学生经验。</span><button id="dismiss-banner" aria-label="关闭提示">×</button></div>
+      <div id="demo-banner" class="demo-banner hidden"><span class="banner-mark">i</span><span><strong>演示环境：</strong>标为演示的数据是合成记录，不代表真实校内调查或真实学生经验。</span><button id="dismiss-banner" aria-label="关闭提示">×</button></div>
       <section id="page-content" class="page-content" aria-live="polite"></section>
       <footer class="app-footer"><span>Campus Memory Archive · 原文保留 · 来源可追溯</span><span id="footer-version">原型 0.1.0 · 需求基线 V1.0</span></footer>
     </main>
@@ -96,7 +96,7 @@
 
         <div class="login-story-footer">
           <span class="login-live-dot" aria-hidden="true"></span>
-          <span>本地演示环境</span>
+          <span>校园课程知识库</span>
           <span class="login-story-code">ARCHIVE / 001</span>
         </div>
       </aside>
@@ -136,14 +136,14 @@
   <dialog id="detail-dialog" class="dialog-card wide-dialog"><div id="detail-content"></div></dialog>
   <div id="toast" class="toast" role="status"></div>
   <script src="/static/motion.js?v=page-motion-v2-20261101" defer></script>
-  <script src="/static/courses.js?v=phase5c-v1" defer></script>
+  <script src="/static/courses.js?v=phase5d" defer></script>
   <script src="/static/maintenance.js?v=source-governance" defer></script>
   <script src="/static/insights.js" defer></script>
   <script src="/static/source_permissions.js?v=source-governance" defer></script>
   <script src="/static/experience_drafts.js?v=fi-1" defer></script>
   <script src="/static/feedback_followups.js?v=phase-5b" defer></script>
   <script src="/static/feedback_verification.js?v=synthetic-governance-v1" defer></script>
-  <script src="/static/workflow_review.js?v=ai-first-v1" defer></script>
+  <script src="/static/workflow_review.js?v=phase5d" defer></script>
   <script src="/static/account_status.js" defer></script>
   <script src="/static/account_setup.js?v=password-reset-v12" defer></script>
   <script src="/static/user_roles.js?v=password-reset-v12" defer></script>
@@ -151,7 +151,7 @@
   <script src="/static/claim_review.js?v=fi-1" defer></script>
   <script src="/static/review_queue.js?v=ai-policy-v1" defer></script>
   <script src="/static/experience_evidence.js?v=ai-policy-v1" defer></script>
-  <script src="/static/answer_history.js?v=phase-5b" defer></script>
-  <script src="/static/app.js?v=phase-5b" defer></script>
+  <script src="/static/answer_history.js?v=phase-5d" defer></script>
+  <script src="/static/app.js?v=phase-5d" defer></script>
 </body>
 </html>

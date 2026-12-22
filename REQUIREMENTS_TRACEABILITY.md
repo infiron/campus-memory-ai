@@ -1,5 +1,17 @@
 # 需求追踪与实现状态（基线：项目需求规格说明书 V1.2，2026-12-07）
 
+## Phase 5D and remaining V1.2 evidence
+
+| Requirements | Current implementation and remaining acceptance |
+|---|---|
+| FR-16 and AT-19 | Approved count definitions and role scopes implemented on the existing dashboard. Live public predicates exclude withdrawn, suspended, revoked and independently ineligible material. Confirmed pending experience matches queue filters. Staff queue total uses the full permitted queue. Owner pending submissions include confirmed experience in enabled courses and course applications awaiting review or admin confirmation. See the test report for zero, failure, retry and session evidence. |
+| FR-17 and AT-25–28 | My Records links signed-in owners to protected Q&A history, feedback and eligible appeals. Contributor editing, course status, actual recorded reasons, history, correction and supplementary actions remain on existing endpoints. Accessible expansion state and safe unknown status rendering are available. The remaining broad browser and abnormal-state matrix belongs to local acceptance. |
+| FR-18 and AT-39–40 | Existing session boundaries, unsaved drafts and workflow actions are reused. Dashboard loading, failed request and retry are distinct from valid zero. Repository-wide duplicate-submit, error, keyboard and device coverage still needs evidence. Any truly unprotected write discovered there is a potential implementation gap. |
+| Other FR / BR | Reuse AI-1–8, FI-1–3 and Phase 5A–5C evidence for role restrictions, permission/reinstatement, history, replay, retrieval, scoring and appeals. Verify remaining mixed factual applicability, cross-school supplementary labeling, optional maintenance and end-to-end negative cases before changing implementations. |
+| Remaining AT | Map each case in the handover ledger to an actual automated or browser result. Prioritize core owner workflows, multi-role authorization, failed/cancelled writes and an additional browser. Mark cases requiring external evidence separately. |
+| NFR | Local privacy, transactional integrity and replay have prior regression evidence. Latency, broader browser support, reproducible operations and dependency/security evidence remain local work. Authorized corpus, independent live quality review and real deployment remain separate gates. |
+| CR | Actual CodeArts artifacts, deployed infrastructure, approved live provider evaluation, TLS, backups and licensed delivery artifacts require separate execution and evidence. Redis remains conditional on the formal requirement. |
+
 ## Phase 5C restoration and historical protection matrix
 
 The table describes current behavior. Public access is evaluated against current authorization, catalog and publication state. A permitted source is still evaluated for scoring, scope, originality, applicability and citation eligibility. Owner history masks answer text and citations when a saved citation is no longer eligible. Saved scores, ranks, quotations and decisions are retained for authorized replay, subject to owner deletion. A source revision change can keep an old answer masked after an otherwise valid restoration.

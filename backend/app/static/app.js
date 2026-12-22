@@ -1,12 +1,12 @@
 const API = "/api";
 const $ = (id) => document.getElementById(id);
-const state = { token: localStorage.getItem("campus_token") || "", user: null, page: "overview", courses: [], dashboard: null, draft: null, editing: false, dismissDemo: false, feedbackDraft: null, reviewQueue: "pending_review" };
+const state = { token: localStorage.getItem("campus_token") || "", user: null, page: "overview", courses: [], demoMode: false, draft: null, editing: false, dismissDemo: false, feedbackDraft: null, reviewQueue: "pending_review" };
 const titles = {
   overview: ["项目概览", "从课程经验入库到引用式问答，先跑通可验证的知识闭环。"],
   search: ["经验检索", "按课程、学期和关键词查找已发布且允许公开的经验与资料。"],
   qa: ["AI 问答", "仅检索已审核、许可有效的证据；每个来源都可以打开或追溯。"],
   submit: ["提交课程经验", "保存原始表达，再由 AI 整理成草稿；只有你确认后才会进入审核。"],
-  mine: ["我的记录", "查看自己的原文、结构化草稿和当前审核状态。"],
+  mine: ["我的记录", "查看自己的提交、历史问答、反馈和申诉。"],
   review: ["审核工作台", "审核员核查内容、隐私、来源和具体主张，再决定是否公开。"],
   sources: ["来源管理", "登记公开回答和资料的出处、适用范围、使用许可与转载关系。"],
   scoring: ["可信度评分", "解释 A/S/T/D 分项与排序；参考分表示证据质量，不是事实为真的概率。"],
@@ -79,7 +79,9 @@ async function api(path, options={}) {
   return data;
 }
 function setUser(user, token, persist = true) {
-  if (state.user?.id !== user?.id || (token !== undefined && state.token !== token)) {
+  const previousRoles = state.user?.roles?.join(",");
+  if (state.user?.id !== user?.id || previousRoles !== user?.roles?.join(",") ||
+      (token !== undefined && state.token !== token)) {
     ++authGeneration;
     ++renderSequence;
     clearExperienceDraftSession();
@@ -119,7 +121,7 @@ function renderHeader() {
   }
   document.querySelectorAll(".nav-item").forEach(btn => {
     const p = btn.dataset.view;
-    const gated = (p === "submit" || p === "mine") && !roleHas("contributor");
+    const gated = (p === "submit" && !roleHas("contributor")) || (p === "mine" && !state.user);
     const reviewer = p === "review" && !roleHas("reviewer", "admin");
     const admin = p === "admin" && !roleHas("admin");
     btn.classList.toggle("nav-restricted", gated || reviewer || admin);
@@ -136,29 +138,29 @@ function pageHeading(eyebrow, title, description, action="") {
 function cardHead(title, subtitle="", right="") { return `<div class="card-header"><div><h2 class="card-title">${esc(title)}</h2>${subtitle ? `<div class="card-subtitle">${esc(subtitle)}</div>` : ""}</div>${right}</div>`; }
 function emptyState(title, detail, icon="⌕") { return `<div class="empty-state"><div class="empty-icon">${icon}</div><strong>${esc(title)}</strong><p>${esc(detail)}</p></div>`; }
 function courseOptions(selected="") { return `<option value="">全部课程</option>` + state.courses.map(c => `<option value="${c.id}" ${String(selected)===String(c.id)?"selected":""}>${esc(c.name)} · ${esc(c.school)}</option>`).join(""); }
-function statusTag(status) { const cls = status === "published" || status === "active" ? "green" : ["pending_review","pending","needs_more_evidence"].includes(status) ? "amber" : ["rejected","withdrawn","prohibited"].includes(status) ? "red" : status === "returned" ? "purple" : "gray"; return tag(statusLabels[status] || status, cls); }
+function statusTag(status) { const cls = status === "published" || status === "active" ? "green" : ["pending_review","pending","needs_more_evidence"].includes(status) ? "amber" : ["rejected","withdrawn","prohibited"].includes(status) ? "red" : status === "returned" ? "purple" : "gray"; return tag(statusLabels[status] || "状态未知", cls); }
 function sourceTypeLabel(t) { return ({student_experience:"学生经验",external_answer:"外部公开回答",official_document:"官方资料",other:"其他来源"})[t] || t; }
 
-async function refreshShared() {
-  try { state.courses = await api("/courses"); } catch (_) { state.courses = []; }
-  try { state.dashboard = await api("/dashboard"); } catch (_) { state.dashboard = null; }
-  if (roleHas("reviewer", "admin")) {
-    try { const q = await api("/review/queue"); $("review-count").textContent = q.results.length; } catch (_) { $("review-count").textContent = "!"; }
-  } else $("review-count").textContent = "—";
-}
 let renderSequence = 0;
 async function renderPage() {
   const sequence = ++renderSequence;
+  const page = state.page;
   setPageTitle();
-  await refreshShared();
-  if (sequence !== renderSequence) return;
   const host = $("page-content");
-  host.innerHTML = `<div class="card card-pad">正在加载页面…</div>`;
+  host.innerHTML = '<div class="card card-pad" role="status">正在加载页面…</div>';
+  const showDashboard = page === "overview" || roleHas("reviewer", "admin");
+  const [courses, dashboard] = await Promise.allSettled([
+    api("/courses"), showDashboard ? api("/dashboard") : Promise.resolve(null)
+  ]);
+  if (sequence !== renderSequence) return;
+  state.courses = courses.status === "fulfilled" ? courses.value : [];
+  const counts = dashboard.status === "fulfilled" ? dashboard.value : null;
+  $("review-count").textContent = roleHas("reviewer", "admin") ? counts?.pending_review ?? "—" : "—";
   try {
     const filters = ["search", "qa"].includes(state.page) ? await api("/search/terms") : null;
     if (sequence !== renderSequence) return;
     switch (state.page) {
-      case "overview": await renderOverview(host); break;
+      case "overview": renderOverview(host, counts, dashboard.reason?.status); break;
       case "search": await renderSearch(host, filters); break;
       case "qa": await renderQA(host, filters); break;
       case "submit":
@@ -167,14 +169,18 @@ async function renderPage() {
         break;
       case "mine":
         await renderMine(host);
-        if (sequence === renderSequence) mountMyCourseApplications(host);
+        if (sequence === renderSequence && state.user) {
+          mountAnswerHistory(host);
+          mountMyCourseApplications(host);
+          mountWorkflowAppeals(host);
+        }
         break;
       case "review": await renderReview(host); break;
       case "sources": await renderSources(host); break;
       case "scoring": await renderScoring(host); break;
       case "feedback": await renderFeedback(host); break;
       case "admin": await renderAdmin(host); break;
-      default: state.page = "overview"; await renderOverview(host);
+      default: state.page = "overview"; renderOverview(host, counts);
     }
     if (sequence === renderSequence) applyPageSectionSurfaces(host);
   } catch (e) {
@@ -248,23 +254,32 @@ function goToPage(page) {
   // but discard it if the user leaves Feedback without submitting or clearing it.
   if (state.page === "feedback" && page !== "feedback") state.feedbackDraft = null;
   state.page = page;
-  renderPage();
+  return renderPage();
 }
 
-async function renderOverview(host) {
-  const d = state.dashboard || { published_experiences: 0, pending_review: 0, active_sources: 0, courses: 0 };
+function renderOverview(host, counts, failureStatus) {
+  const metrics = [
+    ["已发布课程经验", "published_experiences", "当前可公开查阅的经验"],
+    ["有效知识来源", "active_sources", "允许公开使用正文或摘要。AI 引用还需满足链接和适用范围要求。"],
+    ["已收录课程", "courses", "当前已启用的课程"]
+  ];
+  if (state.user) metrics.push(["我的待处理提交", "my_pending_submissions", "已确认且待审核的经验及正在审核的课程申请"]);
+  if (roleHas("reviewer", "admin")) metrics.push(["待处理审核", "pending_review", "审核工作台当前可见的待审核经验"]);
+  const available = counts && metrics.every(([, key]) => Number.isInteger(counts[key]));
+  const failed = !failureStatus || failureStatus >= 500 ? "统计暂不可用" : "统计请求失败";
+  const statistics = available ? `<section class="metric-strip" aria-label="知识库概况" style="--metric-columns:${metrics.length}">
+    ${metrics.map(([label, key, description]) => `<article class="metric-item"><div class="metric-top">${esc(label)}</div>
+      <div class="metric-value">${counts[key]}</div><div class="metric-foot">${esc(description)}</div></article>`).join("")}
+  </section>` : `<section class="card card-pad" aria-label="知识库概况">
+    <p role="status">${failed}，请重试以获取当前数量。</p><button type="button" class="btn btn-ghost" data-dashboard-retry>重试统计</button></section>`;
+  $("demo-banner").classList.toggle("hidden", !state.demoMode || !counts?.demo_data || state.dismissDemo);
   host.innerHTML = pageHeading(
     "CAMPUS MEMORY ARCHIVE",
     "经验，让下一届少走弯路。",
     "把分散的课程体验整理为可检索、可追溯、可持续更新的校园知识。",
     `<button class="btn btn-primary" data-go="submit">＋ 提交一条经验</button><button class="btn btn-quiet" data-go="qa">试用 AI 问答 ↗</button>`
   ) + `
-  <section class="metric-strip" aria-label="知识库概况">
-    <article class="metric-item"><div class="metric-top">已发布经验</div><div class="metric-value">${d.published_experiences}</div><div class="metric-foot">包含明确标注的合成演示数据</div></article>
-    <article class="metric-item"><div class="metric-top">待审核</div><div class="metric-value">${d.pending_review}</div><div class="metric-foot">审核前不进入公开检索与 AI 上下文</div></article>
-    <article class="metric-item"><div class="metric-top">可用证据来源</div><div class="metric-value">${d.active_sources}</div><div class="metric-foot">已按状态、许可和转载关系过滤</div></article>
-    <article class="metric-item"><div class="metric-top">课程目录</div><div class="metric-value">${d.courses}</div><div class="metric-foot">覆盖多门课程与多个学期</div></article>
-  </section>
+  ${statistics}
 
   <section class="overview-workflow editorial-section" aria-labelledby="workflow-heading">
     <div class="editorial-heading">
@@ -290,14 +305,16 @@ async function renderOverview(host) {
       </div>
     </div>
     <aside class="demo-disclosure">
+      ${counts?.demo_data ? `
       <div class="eyebrow">DATA DISCLOSURE</div>
       <div class="disclosure-marker"><span></span> 合成演示数据</div>
       <h2>先验证规则，再替换为获准资料。</h2>
-      <p>内置课程、经验及 M1–M4 资料用于验证交互、过滤、评分和验收路径。example.org 链接为占位地址，不代表真实调查或已获授权的外部内容。</p>
+      <p>内置课程、经验及 M1–M4 资料用于验证交互、过滤、评分和验收路径。example.org 演示链接为占位地址。</p>` : ""}
       <div class="disclosure-actions"><button class="btn btn-quiet" data-go="scoring">查看可信度规则 ↗</button><button class="btn btn-quiet" data-go="search">浏览已发布经验 ↗</button></div>
     </aside>
   </section>`;
   host.querySelectorAll("[data-go]").forEach(b => b.addEventListener("click", () => navigate(b.dataset.go)));
+  host.querySelector("[data-dashboard-retry]")?.addEventListener("click", renderPage);
 }
 
 const rankReasons = {
@@ -755,21 +772,39 @@ function mineExperienceCard(exp) {
     entry => ["unpublish", "reject"].includes(entry.action) && entry.reason === exp.review_reason
   );
   const showReviewReason = exp.review_reason && exp.status !== "needs_more_evidence" && !alreadyShown;
-  return `<article class="result-item" data-mine-experience="${exp.id}"><div class="result-top"><div><h3 class="result-title">${esc(exp.course_name)} · ${esc(exp.term)}</h3><div class="result-meta"><span>#EXP-${exp.id}</span><span>更新于 ${prettyDate(exp.updated_at)}</span></div></div><div class="tag-line">${statusTag(exp.status)}${exp.demo_data?tag("演示记录","amber"):""}</div></div>${experienceProgress(exp)}<p class="result-excerpt">${esc(exp.raw_text)}</p>${showReviewReason ?`<div class="notice warning" style="margin-top:10px">处理意见：${esc(exp.review_reason)}</div>`:""}${renderExperienceRevisionHistory(exp, ["draft","withdrawn","rejected"].includes(exp.status))}${renderExperienceEvidence(exp, true)}${renderAIReviewControl(exp)}<div class="result-actions">${["draft","returned"].includes(exp.status)?`<button class="btn btn-primary btn-inline" data-edit-exp="${exp.id}">继续编辑 / 重新送审</button>`:""}${exp.status==="published"?`<button class="btn btn-ghost btn-inline" data-revise-exp="${exp.id}">修订已发布经验</button>`:""}<button class="btn btn-ghost btn-inline" data-view-exp="${exp.id}">查看结构化字段</button></div><div id="exp-details-${exp.id}" class="hidden policy-callout" style="margin-top:12px">难点：${esc(exp.difficulty)}<br>作业：${esc(exp.assignments)}<br>考核：${esc(exp.assessment)}<br>建议：${esc(exp.advice)}</div></article>`;
+  return `<article class="result-item" data-mine-experience="${exp.id}"><div class="result-top"><div><h3 class="result-title">${esc(exp.course_name)} · ${esc(exp.term)}</h3><div class="result-meta"><span>#EXP-${exp.id}</span><span>更新于 ${prettyDate(exp.updated_at)}</span></div></div><div class="tag-line">${statusTag(exp.status)}${exp.demo_data?tag("演示记录","amber"):""}</div></div>${experienceProgress(exp)}<p class="result-excerpt">${esc(exp.raw_text)}</p>${showReviewReason ?`<div class="notice warning" style="margin-top:10px">处理意见：${esc(exp.review_reason)}</div>`:""}${renderExperienceRevisionHistory(exp, ["draft","withdrawn","rejected"].includes(exp.status))}${renderExperienceEvidence(exp, true)}${renderAIReviewControl(exp)}<div class="result-actions">${["draft","returned"].includes(exp.status)?`<button class="btn btn-primary btn-inline" data-edit-exp="${exp.id}">继续编辑 / 重新送审</button>`:""}${exp.status==="published"?`<button class="btn btn-ghost btn-inline" data-revise-exp="${exp.id}">修订已发布经验</button>`:""}<button class="btn btn-ghost btn-inline" data-view-exp="${exp.id}" aria-controls="exp-details-${exp.id}" aria-expanded="false">查看结构化字段</button></div><div id="exp-details-${exp.id}" class="hidden policy-callout" style="margin-top:12px">难点：${esc(exp.difficulty)}<br>作业：${esc(exp.assignments)}<br>考核：${esc(exp.assessment)}<br>建议：${esc(exp.advice)}</div></article>`;
 }
 
 async function renderMine(host) {
-  if (!roleHas("contributor")) {host.innerHTML=pageHeading("MY RECORDS","我的记录",titles.mine[1])+`<div class="card card-pad">${emptyState("需要贡献者权限","登录贡献者账号后才能查看个人记录。","▤")}<div class="form-footer"><button class="btn btn-primary" id="mine-login">登录为贡献者</button></div></div>`;$("mine-login").addEventListener("click",()=>openLogin());return;}
-  const data=await api("/experiences/mine");
-  host.innerHTML=pageHeading("MY EXPERIENCE RECORDS","我的记录",titles.mine[1],`<button class="btn btn-primary" id="new-experience">＋ 新建经验</button>`)+`<div class="card"><div class="result-bar"><span>共 ${data.results.length} 条个人记录</span><span>原文与抽取字段分开保存</span></div>${data.results.length?`<div class="result-list">${data.results.map(mineExperienceCard).join("")}</div>`:emptyState("你还没有提交记录","从“提交经验”开始，先保存真实原文，再确认 AI 整理结果。","＋")}</div>`;
-  $("new-experience").addEventListener("click",()=>{state.draft=null;navigate("submit")});
+  if (!state.user) {
+    host.innerHTML = pageHeading("MY RECORDS", "我的记录", titles.mine[1]) +
+      `<div class="card card-pad">${emptyState("请先登录", "登录后查看自己的记录。", "▤")}<button type="button" class="btn btn-primary" id="mine-login">登录</button></div>`;
+    $("mine-login").onclick = () => openLogin();
+    return;
+  }
+  const maySubmit = roleHas("contributor");
+  const sequence = renderSequence;
+  const data = maySubmit ? await api("/experiences/mine") : null;
+  if (sequence !== renderSequence) return;
+  host.innerHTML = pageHeading("MY RECORDS", "我的记录", titles.mine[1],
+    `<button type="button" class="btn btn-ghost" id="qa-history-open">历史问答</button>
+    <button type="button" class="btn btn-ghost" data-owner-feedback>${roleHas("reviewer", "admin") ? "反馈与纠错" : "我的反馈"}</button>
+    ${maySubmit ? '<button type="button" class="btn btn-primary" id="new-experience">＋ 新建经验</button>' : ""}`) +
+    (data ? `<section class="card" aria-label="我的经验"><div class="result-bar"><span>共 ${data.results.length} 条个人经验</span></div>
+      ${data.results.length ? `<div class="result-list">${data.results.map(mineExperienceCard).join("")}</div>`
+        : emptyState("你还没有提交经验","从“提交经验”开始，先保存原文，再确认 AI 整理结果。","＋")}</section>` : "");
+  host.querySelector("[data-owner-feedback]").onclick = () => navigate("feedback");
+  if (maySubmit) host.querySelector("#new-experience").onclick = () => { state.draft = null; navigate("submit"); };
   bindMineExperienceActions(host);
 }
 
 function bindMineExperienceActions(root) {
   bindExperienceEvidenceReplies(root);
   bindAIReviewControls(root);
-  root.querySelectorAll("[data-view-exp]").forEach(b=>b.addEventListener("click",()=>{$(`exp-details-${b.dataset.viewExp}`).classList.toggle("hidden")}));
+  root.querySelectorAll("[data-view-exp]").forEach(b=>b.addEventListener("click",() => {
+    const collapsed = root.querySelector(`#exp-details-${b.dataset.viewExp}`).classList.toggle("hidden");
+    b.setAttribute("aria-expanded", String(!collapsed));
+  }));
   root.querySelectorAll("[data-revise-exp]").forEach(button => button.addEventListener("click", async () => {
     if (!confirm("开始修订后，此经验会暂时退出公开检索。重新审核通过后恢复公开。")) return;
     button.disabled = true;
@@ -1379,7 +1414,10 @@ $("login-form").addEventListener("submit", async event => {
     button.disabled = false;
   }
 });
-$("dismiss-banner").addEventListener("click",()=>$("demo-banner").classList.add("hidden"));
+$("dismiss-banner").addEventListener("click", () => {
+  state.dismissDemo = true;
+  $("demo-banner").classList.add("hidden");
+});
 window.addEventListener("keydown",e=>{if(e.key==="Escape"&&$("detail-dialog").open)$("detail-dialog").close();});
 
 window.addEventListener("hashchange", () => {
@@ -1389,7 +1427,11 @@ window.addEventListener("hashchange", () => {
 
 (async function init(){
   const passwordLink = takePasswordLink();
-  try { await api("/health"); } catch (_) { $("page-content").innerHTML = `<div class="card card-pad"><h1>本地服务未启动</h1><p>请根据项目 README 在 backend 目录运行服务，然后刷新此页面。</p></div>`; return; }
+  try {
+    const health = await api("/health");
+    state.demoMode = health.demo_mode === true;
+    $("mode-chip").classList.toggle("hidden", !state.demoMode);
+  } catch (_) { $("page-content").innerHTML = `<div class="card card-pad"><h1>本地服务未启动</h1><p>请根据项目 README 在 backend 目录运行服务，然后刷新此页面。</p></div>`; return; }
   api("/auth/demo-accounts").then(data => {
     const panel = $("demo-login-choices");
     if (!data.local_demo_only || !data.accounts.length) return;

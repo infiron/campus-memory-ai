@@ -188,7 +188,11 @@ function mountMyCourseApplications(host) {
       for (const button of list.querySelectorAll("[data-edit]")) {
         button.onclick = () => openCourseApplication(editor, results.find(item => item.id === Number(button.dataset.edit)), load);
       }
-    } catch (error) { list.textContent = error.message; }
+    } catch (error) {
+      if (!panel.isConnected) return;
+      list.innerHTML = `<p>${esc(error.message)}</p><button type="button" class="btn btn-ghost" data-course-retry>重试课程申请</button>`;
+      list.querySelector("[data-course-retry]").onclick = load;
+    }
   }
   if (mayApply) panel.querySelector("[data-new-course]").onclick = () => openCourseApplication(editor, null, load);
   load();

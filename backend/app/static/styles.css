@@ -156,7 +156,7 @@ a:hover { text-decoration: underline; }
 .section-title-row p { margin: 6px 0 0; color: var(--muted); font-size: 11px; line-height: 1.75; }
 
 /* Homepage: metrics strip, editorial timeline, principles rows */
-.metric-strip { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin: 12px 0 54px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); background: transparent; }
+.metric-strip { display: grid; grid-template-columns: repeat(var(--metric-columns, 3), minmax(0, 1fr)); margin: 12px 0 54px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); background: transparent; }
 .metric-item { position: relative; min-width: 0; padding: 21px 25px 20px 0; margin-right: 24px; border-right: 1px solid var(--line); }
 .metric-item:last-child { border-right: 0; margin-right: 0; }
 .metric-top { display: block; color: #6f7275; font-size: 11px; font-weight: 560; }
@@ -400,7 +400,7 @@ a:hover { text-decoration: underline; }
   .grid-4, .grid-3, .grid-2, .qa-layout { grid-template-columns: 1fr; }
   .metric-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-bottom: 42px; }
   .metric-item { padding: 17px 16px 16px 0; margin-right: 16px; }
-  .metric-item:nth-child(2) { border-right: 0; margin-right: 0; }
+  .metric-item:nth-child(even) { border-right: 0; margin-right: 0; }
   .step-flow { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 24px; }
   .step-item, .step-item + .step-item { padding: 16px 12px 0 0; border-left: 0; }
   .step-item:nth-child(even) { padding-left: 15px; border-left: 1px solid var(--line); }

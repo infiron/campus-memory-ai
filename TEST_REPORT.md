@@ -1,5 +1,17 @@
 # 本地验证记录
 
+## Phase 5D dashboard and owner experience
+
+Phase 5C baseline `b1ae4ea`. Tests ran against disposable data with no external model quota and isolated Windows pytest directories.
+
+| Check | Observed |
+|---|---|
+| Focused backend | 30 passed. Included dashboard scopes, confirmation and current permissions, direct ownership/session revocation, course management, Phase 5B correction proof, history and FI-3. An initial test assertion used the dashboard payload to check an admin-only analytics key. The corrected assertion and the final focused suite passed. |
+| Full backend | 416 passed, 3 opt-in Ollama tests skipped, and one existing Starlette/AnyIO deprecation warning (481.63 s). |
+| Existing-data SQLite | Two startups on a disposable existing Phase 5C FI-3 SQLite copy preserved schema and sampled rows. Foreign-key checks passed before and after both startups. |
+| Desktop and 390 px Chrome | Desktop and 390 px passed. Checked guest/owner/staff metric scopes, 503 and retry, valid zeros and production display with mocked responses, keyboard history and question reuse, revoked sessions and delayed dashboard responses after cross-tab logout, owner appeal outcome, long/empty/unknown experience lists, and cancellation retaining an unsaved mobile edit. |
+| FI-3 | Both disposable stages passed on mocked providers. Connected acceptance is included in backend regression. |
+
 ## Phase 5C restoration and historical protection acceptance
 
 Verified baseline `f6fc7cc` on `rey`. Used isolated synthetic SQLite data and mocked providers. See the restoration matrix in REQUIREMENTS_TRACEABILITY.md.

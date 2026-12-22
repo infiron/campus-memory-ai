@@ -2,6 +2,7 @@ function mountAnswerHistory(host) {
   const launcher = host.querySelector("#qa-history-open");
   if (!launcher) return;
   const token = state.token;
+  const page = state.page;
   host.insertAdjacentHTML("beforeend", `<dialog class="dialog-card qa-history-dialog" id="qa-history-dialog"
     aria-labelledby="qa-history-title">
     <div class="section-title-row">
@@ -30,14 +31,18 @@ function mountAnswerHistory(host) {
   let deletion = null;
 
   function current(request) {
-    return dialog.open && dialog.isConnected && state.token === token && state.page === "qa" && request === sequence;
+    return dialog.open && dialog.isConnected && state.token === token && state.page === page && request === sequence;
   }
 
-  function useQuestion(answer) {
-    const question = host.querySelector("#qa-question");
-    const course = host.querySelector("#qa-course");
-    const term = host.querySelector("#qa-term");
-    const notice = host.querySelector("#qa-history-scope");
+  async function useQuestion(answer) {
+    dialog.close();
+    if (page !== "qa") await goToPage("qa");
+    if (state.token !== token || state.page !== "qa") return;
+    const question = $("qa-question");
+    if (!question) return;
+    const course = $("qa-course");
+    const term = $("qa-term");
+    const notice = $("qa-history-scope");
     const courseId = answer.course_id == null ? "" : String(answer.course_id);
     course.value = [...course.options].some(option => option.value === courseId) ? courseId : "";
     course.dispatchEvent(new Event("change"));
@@ -47,7 +52,6 @@ function mountAnswerHistory(host) {
     term.value = answer.term || "";
     notice.textContent = courseId && !course.value ? "原课程当前不可用。请核对课程范围后再提问。" : "";
     question.value = answer.question;
-    dialog.close();
     question.focus();
   }
 

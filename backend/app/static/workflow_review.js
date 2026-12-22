@@ -49,7 +49,8 @@ function attachWorkflowPanel(host, title, load, render) {
     } catch (error) {
       if (current() && error.status !== 404) {
         section.hidden = false;
-        output.textContent = error.message;
+        output.innerHTML = `<p role="status">${esc(error.message)}</p><button type="button" class="btn btn-ghost">重试</button>`;
+        output.querySelector("button").onclick = refresh;
       }
     }
   }
@@ -75,7 +76,8 @@ function mountWorkflowAppeals(host) {
   attachWorkflowPanel(host, "我的申诉", () => api("/ai-workflow/appeals"), (output, data, refresh) => {
     output.innerHTML = data.appeals.map(row =>
       `<p>${esc(workflowNames[row.workflow])} #${esc(row.target_id)} ·
-      ${row.outcome ? "申诉已处理" : "申诉处理中"} ${esc(row.outcome_reason || "")}</p>`).join("") +
+      ${row.outcome ? "申诉已处理" : "申诉处理中"} ${esc(row.outcome_reason || "")}
+      · ${prettyDate(row.resolved_at || row.created_at)}</p>`).join("") +
       (data.decisions.length ? `<form data-workflow-appeal class="form-grid">
         <label class="field">原决定<select name="decision_id" class="select">
           ${data.decisions.map(row => `<option value="${esc(row.id)}">${esc(workflowNames[row.workflow])} #${esc(row.target_id)} · 决定 #${esc(row.id)}</option>`).join("")}

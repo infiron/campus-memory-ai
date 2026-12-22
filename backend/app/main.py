@@ -16,12 +16,12 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session, joinedload
 from sqlalchemy.sql import Select
 
-from .admin_insights import active_course_experience_count, router as insights_router
+from .admin_insights import router as insights_router
 from .config import settings
-from .course_management import router as course_router, initialize_catalog_lock, lock_catalog
+from .course_management import OPEN_STATES, router as course_router, initialize_catalog_lock, lock_catalog
 from .maintenance import router as maintenance_router
 from .database import Base, engine, get_db, SessionLocal, ensure_schema_compatibility
-from .models import (AIAutomatedEvidenceRequest, AuthSession, User, Course, Experience, ExperienceEvidenceReply, SourcePermissionEvidence, SourceRecord, AnswerRecord, EvidenceLink,
+from .models import (AIAutomatedEvidenceRequest, AuthSession, User, Course, CourseApplication, Experience, ExperienceEvidenceReply, SourcePermissionEvidence, SourceRecord, AnswerRecord, EvidenceLink,
                      ReviewLog, Feedback, FeedbackCitationContext, OperationLog, SystemSetting, utcnow)
 from .security import (
     DEMO_ACCOUNTS, DEMO_USERNAMES, RoleName, can_manage_account_status, demo_accounts_enabled,
@@ -505,7 +505,8 @@ def create_app() -> FastAPI:
 
     @app.get("/api/health")
     def health():
-        return {"status": "ok", "app": settings.app_name, "environment": settings.app_env, "version": app.version}
+        return {"status": "ok", "app": settings.app_name, "environment": settings.app_env, "version": app.version,
+                "demo_mode": settings.seed_demo_data and settings.app_env.lower() in {"development", "test"}}
 
     @app.get("/api/auth/demo-accounts")
     def demo_accounts(db: Session = Depends(get_db)):
@@ -581,16 +582,36 @@ def create_app() -> FastAPI:
         courses = db.scalars(select(Course).where(Course.active.is_(True)).order_by(Course.name)).all()
         return [{"id": c.id, "school": c.school, "code": c.code, "name": c.name, "default_term": c.default_term} for c in courses]
 
+    def pending_experience_filters():
+        return Experience.status == "pending_review", Experience.confirmed.is_(True)
+
     @app.get("/api/dashboard")
-    def dashboard(db: Session = Depends(get_db)):
-        published = active_course_experience_count(db, "published")
-        review = active_course_experience_count(db, "pending_review")
-        sources = db.scalar(select(func.count(SourceRecord.id)).where(
-            *public_source_filters(include_link_only=False)
-        )) or 0
-        courses = db.scalar(select(func.count(Course.id)).where(Course.active.is_(True))) or 0
-        return {"published_experiences": published, "pending_review": review, "active_sources": sources, "courses": courses,
-                "demo_notice": "当前数据库包含合成演示数据；请勿将其描述为真实校内调查结果。"}
+    def dashboard(response: Response, db: Session = Depends(get_db), user: User | None = Depends(get_optional_user)):
+        response.headers["Cache-Control"] = "private, no-store"
+        public_sources = public_source_filters(include_link_only=False)
+        counts = {
+            "published_experiences": db.scalar(select(func.count(Experience.id)).where(
+                Experience.status == "published",
+                select(SourceRecord.id).where(
+                    SourceRecord.experience_id == Experience.id, *public_sources,
+                ).correlate(Experience).exists(),
+            )),
+            "active_sources": db.scalar(select(func.count(SourceRecord.id)).where(*public_sources)),
+            "courses": db.scalar(select(func.count(Course.id)).where(Course.active.is_(True))),
+            "demo_data": bool(db.scalar(select(SourceRecord.id).where(
+                SourceRecord.demo_data.is_(True), *public_sources,
+            ).limit(1))),
+        }
+        if user:
+            pending = select(func.count(Experience.id)).where(*pending_experience_filters())
+            counts["my_pending_submissions"] = db.scalar(pending.where(
+                Experience.submitter_id == user.id, Experience.course.has(Course.active.is_(True)),
+            )) + db.scalar(select(func.count(CourseApplication.id)).where(
+                CourseApplication.applicant_id == user.id, CourseApplication.status.in_(OPEN_STATES),
+            ))
+            if has_role(user, "reviewer", "admin"):
+                counts["pending_review"] = db.scalar(pending)
+        return counts
 
     @app.get("/api/search/terms")
     def search_terms(db: Session = Depends(get_db)):
@@ -1058,11 +1079,10 @@ def create_app() -> FastAPI:
         reconcile_publications(SessionLocal)
         if queue_status == "rejected" and not has_role(user, "admin"):
             raise HTTPException(status_code=403, detail="仅管理员可查看已拒绝管理队列")
-        eligible = [Experience.status == queue_status]
-        order = Experience.updated_at.desc()
-        if queue_status == "pending_review":
-            eligible.append(Experience.confirmed.is_(True))
-            order = func.coalesce(Experience.submitted_at, Experience.updated_at).asc()
+        eligible = (pending_experience_filters() if queue_status == "pending_review"
+                    else (Experience.status == queue_status,))
+        order = (func.coalesce(Experience.submitted_at, Experience.updated_at).asc()
+                 if queue_status == "pending_review" else Experience.updated_at.desc())
 
         filters = []
         if course_id is not None:
