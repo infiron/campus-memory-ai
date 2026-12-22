@@ -1,7 +1,9 @@
+from hashlib import sha256
 from typing import Literal
 from unicodedata import normalize
+from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
@@ -183,11 +185,36 @@ def course_for_update(db, course_id, version):
 
 
 @router.post("/course-applications", status_code=201)
-def create_application(body: CourseFields, db: Session = Depends(get_db), user: User = Depends(applicant_role)):
+def create_application(body: CourseFields, request_id: UUID | None = Header(None, alias="Idempotency-Key"),
+                       db: Session = Depends(get_db), user: User = Depends(applicant_role)):
     check_fields(body)
+    if request_id is not None:
+        digest = sha256(body.model_dump_json().encode("utf-8")).hexdigest()
+        # The catalog lock serializes lookup and commit across workers without a new table.
+        lock_catalog(db)
+        receipt = db.scalar(select(OperationLog).where(
+            OperationLog.action == "course_application.create",
+            OperationLog.target_type == "course_application",
+            OperationLog.actor_id == user.id,
+            OperationLog.details["request_id"].as_string() == request_id.hex,
+        ))
+        if receipt is not None:
+            if receipt.details["request_digest"] != digest:
+                raise HTTPException(409, "此保存请求已用于其他内容，请核对原草稿后再试。")
+            row = db.get(CourseApplication, int(receipt.target_id))
+            if row is None or row.applicant_id != user.id:
+                raise HTTPException(409, "原申请已不可用，请从我的记录核对。")
+            result = application_view(row)
+            db.rollback()
+            return result
+
     from .services.workflow_queue import trusted_demo_user
     row = CourseApplication(applicant_id=user.id, demo_data=trusted_demo_user(user), **body.model_dump())
     db.add(row)
+    if request_id is not None:
+        db.flush()
+        audit(db, user, "course_application.create", "course_application", row.id,
+              request_id=request_id.hex, request_digest=digest)
     db.commit()
     return application_view(row)
 

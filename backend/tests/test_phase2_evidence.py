@@ -181,3 +181,29 @@ def test_malformed_embeddings_do_not_override_lexical_evidence(monkeypatch, data
     transport = httpx.MockTransport(lambda _: httpx.Response(200, json={"data": data}))
     monkeypatch.setattr(embeddings.httpx, "AsyncClient", lambda **kwargs: original(transport=transport, **kwargs))
     assert asyncio.run(embeddings.semantic_similarity_map("相关问题", [(4, "获准摘录")])) == expected
+
+
+
+def test_invalid_qa_requests_leave_no_saved_answers(client, tokens, monkeypatch):
+    from sqlalchemy import func, select
+    from app import main
+    from app.database import SessionLocal
+    from app.models import AnswerRecord
+
+    async def unexpected_retrieval(*args, **kwargs):
+        pytest.fail("invalid request entered retrieval")
+
+    monkeypatch.setattr(main, "retrieve_evidence", unexpected_retrieval)
+    owner = tokens("reader_demo")
+    with SessionLocal() as db:
+        before = db.scalar(select(func.count()).select_from(AnswerRecord))
+    for body, status in (
+        ({"question": "   "}, 422),
+        ({"question": "问" * 2001}, 422),
+        ({"question": "合成课程问题", "course_id": 2**63 - 1}, 404),
+        ({"question": "合成课程问题", "term": "秋" * 81}, 422),
+    ):
+        response = client.post("/api/qa", headers=owner, json=body)
+        assert response.status_code == status, response.text
+    with SessionLocal() as db:
+        assert db.scalar(select(func.count()).select_from(AnswerRecord)) == before

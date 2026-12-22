@@ -1,5 +1,11 @@
 # 校园集体记忆 AI 传承助手
 
+## Phase 6A.3 course draft retries
+
+If saving a new course application returns a connection error, retry from the same form with its original inputs. The browser reuses the same operation key and the server returns the existing application if the earlier save committed. If edits were made after an ambiguous error, restore the previous inputs or check My Records before starting another operation. Distinct drafts remain allowed. Duplicate formal applications are still rejected under the approved course rules.
+
+The existing create endpoint accepts an optional UUID Idempotency-Key header. An identical replay returns HTTP 201 and the original application's current owner-readable state. Reusing a key for a different validated payload returns HTTP 409. Existing callers may keep sending an unkeyed create. The receipt stores the key, a digest and target identity in the existing audit ledger, with no extra copy of application materials.
+
 ## Phase 5D dashboard and My Records
 
 The public dashboard counts currently eligible published experience, public knowledge sources with usable text, and enabled courses. External evidence must also satisfy link verification and applicability checks before Q&A can cite it. Signed-in users see their own confirmed pending experience and open course applications. Reviewers and administrators also see the confirmed experience review queue total.

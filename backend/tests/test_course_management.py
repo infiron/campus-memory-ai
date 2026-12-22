@@ -3,6 +3,7 @@ from contextlib import contextmanager
 from dataclasses import replace
 from datetime import datetime, timezone
 import json
+from uuid import uuid4
 
 import pytest
 
@@ -56,6 +57,73 @@ def register(client, admin, fields):
     result = client.post("/api/admin/courses", headers=admin, json=fields)
     assert result.status_code == 201, result.text
     return result.json()
+
+
+def test_course_draft_creation_key_replays_once_and_preserves_owner_and_submission(client, tokens):
+    from app.models import OperationLog
+
+    owner, reviewer = (tokens(name) for name in ("contributor_demo", "reviewer_demo"))
+    fields = course_fields(name="合成课程草稿重试", code="CM-RETRY")
+    retry_key = str(uuid4())
+    headers = owner | {"Idempotency-Key": retry_key}
+    endpoint = "/api/course-applications"
+    assert client.post(endpoint, json=fields).status_code == 401
+    assert client.post(endpoint, headers=reviewer | {"Idempotency-Key": retry_key}, json=fields).status_code == 403
+    assert client.post(endpoint, headers=owner | {"Idempotency-Key": "invalid"}, json=fields).status_code == 422
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        responses = list(pool.map(lambda _: client.post(endpoint, headers=headers, json=fields), range(2)))
+    assert [response.status_code for response in responses] == [201, 201]
+    first, second = [response.json() for response in responses]
+    assert first["id"] == second["id"] and first["status"] == "draft"
+    replay = client.post(endpoint, headers=headers, json=fields | {"name": "  " + fields["name"] + "  "})
+    assert replay.status_code == 201 and replay.json()["id"] == first["id"]
+    assert client.post(endpoint, headers=headers, json=fields | {"reason": "不同内容"}).status_code == 409
+
+    intentional = application(client, owner | {"Idempotency-Key": str(uuid4())}, fields)
+    assert intentional["id"] != first["id"]
+    with add_contributor_role("reviewer_demo"):
+        separate_owner = application(client, reviewer | {"Idempotency-Key": retry_key}, fields)
+        assert separate_owner["id"] != first["id"] and separate_owner["applicant_id"] != first["applicant_id"]
+
+    assert submit(client, owner, first).status_code == 200
+    assert submit(client, owner, intentional).status_code == 409
+    later = client.post(endpoint, headers=headers, json=fields)
+    assert later.status_code == 201
+    assert later.json()["id"] == first["id"] and later.json()["status"] == "pending_review"
+    with SessionLocal() as db:
+        receipts = db.scalars(select(OperationLog).where(
+            OperationLog.action == "course_application.create", OperationLog.target_id == str(first["id"]),
+        )).all()
+        assert len(receipts) == 1
+        assert set(receipts[0].details) == {"request_id", "request_digest"}
+
+
+def test_course_draft_retry_after_audit_transaction_failure(client, tokens):
+    from sqlalchemy import event
+    from sqlalchemy.orm import Session
+    from fastapi import HTTPException
+    from app.models import CourseApplication, OperationLog
+
+    endpoint = "/api/course-applications"
+    owner = tokens("contributor_demo")
+    fields = course_fields(name="合成课程草稿回滚", code="CM-DRAFT-ROLLBACK")
+    headers = owner | {"Idempotency-Key": str(uuid4())}
+
+    def fail_create(session):
+        if any(isinstance(row, OperationLog) and row.action == "course_application.create" for row in session.new):
+            raise HTTPException(503, "合成事务故障")
+
+    event.listen(Session, "before_commit", fail_create)
+    try:
+        assert client.post(endpoint, headers=headers, json=fields).status_code == 503
+    finally:
+        event.remove(Session, "before_commit", fail_create)
+    with SessionLocal() as db:
+        assert db.scalar(select(CourseApplication.id).where(CourseApplication.code == fields["code"])) is None
+    restored = application(client, headers, fields)
+    assert application(client, headers, fields)["id"] == restored["id"]
+    assert application(client, owner, fields)["id"] != restored["id"]
 
 
 def test_course_application_privacy_and_three_stage_flow(client, tokens):

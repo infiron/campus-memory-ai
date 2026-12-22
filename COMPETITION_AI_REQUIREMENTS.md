@@ -1,5 +1,9 @@
 # 跨学期课程经验可信评估与 AI 溯源问答平台
 
+## Phase 6A.3 local remediation
+
+Course draft creation can use an owner-scoped UUID via the existing Idempotency-Key header convention. The catalog lock, draft and existing operation log receipt provide atomic replay without a schema change. Current review, source authorization, credibility, citation and publication policies continue. The V1.2 3-second non-AI P95 is a suggested measurement target. Local expanded search exceeded it with five clients. The measured search changes and delivery-checklist correction require separate approval. Live pinned models, comparative experiments, human citation evaluation and actual cloud delivery remain separate gates.
+
 ## Phase 5D public statistics and owner workflow
 
 Phase 5D implements the approved dashboard count policy and reuses existing owner-filtered experience, course, history, feedback and appeal endpoints. Dashboard counts use live authorization and eligibility. The owner journey keeps verification progress distinct from publication and restoration, and keeps current-state masking for revoked citations and private material. Existing credibility, source authorization, role boundaries, automatic governance and synthetic-only execution policies apply.

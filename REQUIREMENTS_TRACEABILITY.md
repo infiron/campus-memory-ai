@@ -1,5 +1,20 @@
 # 需求追踪与实现状态（基线：项目需求规格说明书 V1.2，2026-12-07）
 
+## Phase 6A.3 reconciliation
+
+All 248 detailed requirement rows and AT-01–52 were reconciled against the original V1.2 analysis and new evidence. The review bundle retains the original Chinese wording, prior evidence, local gaps and later gates.
+
+| Category | Verified | Partial | Evidence missing | Confirmed defect | External gate | Total |
+|---|---:|---:|---:|---:|---:|---:|
+| FR | 95 | 71 | 0 | 1 | 1 | 168 |
+| BR | 5 | 4 | 0 | 0 | 0 | 9 |
+| AT | 33 | 18 | 0 | 0 | 1 | 52 |
+| NFR | 3 | 7 | 0 | 0 | 1 | 11 |
+| CR | 0 | 0 | 0 | 0 | 8 | 8 |
+| Total | 136 | 100 | 0 | 1 | 11 | 248 |
+
+FR-06-01, FR-07-03 and FR-16-08 now have direct acceptance evidence. FR-18-07 moved from missing evidence to a confirmed defect because the admin checklist combines cloud, license and evidence into one status. D6A-01 is resolved. AT-41 and NFR-04 now have positive replay, retry, concurrency, rollback and process restart evidence. FR-18-05 remains partially verified pending broader operation-by-operation retry evidence. See TEST_REPORT.md for the measured search gap under NFR-05 and device limits under NFR-07.
+
 ## Phase 5D and remaining V1.2 evidence
 
 | Requirements | Current implementation and remaining acceptance |

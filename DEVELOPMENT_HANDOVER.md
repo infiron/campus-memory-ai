@@ -1,5 +1,16 @@
 # Campus Memory AI development handover
 
+## Phase 6A.3 review gate
+
+Baseline: clean local `rey` at `d0562ec`, with remote `rey` at `b1ae4ea`. D6A-01 is fixed using an optional UUID, owner and operation scope, an existing catalog write lock, and an audit receipt that commits with the draft. Replays read current state under the original identity and never rerun review or submission. Older records and unkeyed calls remain supported. Receipts follow existing audit retention. The new editor retains one attempt through a failure, rejects changed input for an unresolved attempt, and discards the in-page attempt on a new form, navigation or session switch. No schema change.
+
+Pending approval:
+1. D6A-02 (FR-18-07), separate local, AI, cloud, license/open-source, and evidence statuses on the existing admin checklist. Capture an explicit unknown/pending state when real evidence is absent. Current source is the existing admin view in static/app.js. No API or database change is proposed.
+2. NFR-05/FR-01 search optimization. First measure filtering candidates using existing course/school/term indexes and reuse request-local scope decisions across peer calculations. Then defer display-only projection until pagination where it cannot change matching, score ordering, ties or result totals. Preserve read-time authorization and source invalidation. Verify response parity, fixed scoring/replay, query plans and equivalent benchmark. Address database/index or infrastructure changes separately if still needed.
+3. Close remaining owner/role and retry cases and additional browser/accessibility evidence before asserting comprehensive V1.2 acceptance. Physical mobile and independent live-model quality are open.
+
+Phase 6B–7 remain subject to their existing approvals. The baseline matrix and follow-up bundle are kept as separate evidence.
+
 ## Phase 5D handover and proposed Phase 6A
 
 Phase 5D baseline `b1ae4ea`. The existing dashboard now has public, authenticated-owner and authorized-staff count scopes. My Records connects existing owner endpoints with status, timestamps, action navigation and retry where applicable. No new API, pagination, schema, analytics definition or maintenance threshold was introduced. The 0.55 similarity threshold and 730-day maintenance window remain in force. See REQUIREMENTS_TRACEABILITY.md for current requirement reconciliation.

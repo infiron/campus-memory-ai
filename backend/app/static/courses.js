@@ -21,15 +21,21 @@ function courseFormFields(item = {}, admin = false) {
 const courseFormMessage = '<p class="small" role="status" data-course-error></p>';
 function courseValues(form) { return Object.fromEntries(new FormData(form)); }
 function bindCourseForm(form, task) {
+  let saving = false;
   form.addEventListener("submit", async event => {
     event.preventDefault();
+    if (saving) return;
+    saving = true;
     const buttons = [...form.querySelectorAll("button")];
     const error = form.querySelector("[data-course-error]");
     for (const button of buttons) button.disabled = true;
     error.textContent = "";
     try { await task(event.submitter?.value); }
     catch (failure) { error.textContent = failure.message; }
-    finally { for (const button of buttons) button.disabled = false; }
+    finally {
+      saving = false;
+      for (const button of buttons) button.disabled = false;
+    }
   });
 }
 function courseIdentityFields(form) {
@@ -109,14 +115,31 @@ function openCourseApplication(panel, item = null, refresh = null) {
     catch (error) { if (form.isConnected) output.textContent = error.message; }
     finally { check.disabled = false; }
   };
+  let createAttempt;
   bindCourseForm(form, async action => {
     const body = courseValues(form);
+    const payload = JSON.stringify(body);
+    if (!item && createAttempt && createAttempt.payload !== payload) {
+      throw new Error("上次保存结果未知。请还原原填写内容并重试，或先到我的记录核对草稿。");
+    }
     if (action === "submit") {
       const matches = await checkMatches();
       if (!matches || matches.courses.length || matches.inactive_match || matches.pending_match) return;
     }
-    item = item ? await api(`/course-applications/${item.id}`, {method:"PATCH",body:{...body,version:item.version}})
-      : await api("/course-applications", {method:"POST",body});
+    if (item) {
+      item = await api(`/course-applications/${item.id}`, {method:"PATCH",body:{...body,version:item.version}});
+    } else {
+      createAttempt ??= {payload, key: createRequestId()};
+      try {
+        item = await api("/course-applications", {
+          method: "POST", headers: {"Idempotency-Key": createAttempt.key}, body
+        });
+        createAttempt = undefined;
+      } catch (error) {
+        if (error.status === 422) createAttempt = undefined;
+        throw error;
+      }
+    }
     if (action === "submit") item = await api(`/course-applications/${item.id}/submit`, {method:"POST",body:{version:item.version}});
     toast(`${item.application_code} ${action === "submit" ? "已提交审核" : "已保存"}。`);
     if (!panel.isConnected) return;

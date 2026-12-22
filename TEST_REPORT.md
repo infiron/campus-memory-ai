@@ -1,5 +1,19 @@
 # 本地验证记录
 
+## Phase 6A.3 course draft and local acceptance
+
+| Check | Observed |
+|---|---|
+| Focused backend | 64 passed, 1 existing Starlette/AnyIO deprecation warning. |
+| Unified backend | 419 passed, 3 opt-in Ollama tests skipped, 1 existing Starlette/AnyIO deprecation warning (510.80 s) |
+| Existing Phase 5D SQLite | Two starts preserved schema and sampled user/course/evidence/history/audit rows. Foreign-key checks passed. Two different Uvicorn processes independently returned HTTP 201 with draft ID 2 for one owner/key. |
+| FI-3 | Connected pytest case and both disposable demo checkpoints passed. |
+| Chrome desktop | Before: two 201 responses with draft IDs 2 and 3 after losing a committed response. After: two 201 responses with draft ID 2, one visible draft, one HTTP request for the double-dispatch and changed payload blocked without another create. Also verified source registration failure/retry, display of saved ID/state/permission, QA error input retention, and overview lifecycle/principles. |
+| Chrome 390 CSS px | Two deliberate drafts used distinct keys and returned distinct IDs without horizontal overflow. Enter opened the login dialog, Tab returned to its first control after the edge hop, Escape restored focus, and a background focus attempt was blocked. |
+| Expanded search | 638 sources, 5 clients, 100 mixed requests. P95 3.229 s mixed, 3.324 s search, 0 HTTP errors. The V1.2 non-AI 3-second P95 is suggested. Instrumentation showed pre-pagination scoring/assembly and ORM candidate load dominating. No performance behavior changed. |
+
+All checks used disposable data and offline or mocked providers. Phase 5D unified 416/3 is carried-forward baseline evidence, distinct from the new unified run. Additional-browser and physical mobile coverage remain open. FR-18-07 is a newly verified local defect awaiting approval. The checklist currently groups cloud, license and evidence under one status without marking them passed.
+
 ## Phase 5D dashboard and owner experience
 
 Phase 5C baseline `b1ae4ea`. Tests ran against disposable data with no external model quota and isolated Windows pytest directories.
