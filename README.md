@@ -1,5 +1,11 @@
 # 校园集体记忆 AI 传承助手
 
+## Phase 5B feedback corrections and disputes
+
+The feedback screen offers a verified closure workflow. To associate an answer correction, the owner reasks the same question in its original scope through ordinary Q&A, saves the updated answer, then enters that saved answer’s ID in the feedback card. Reviewers select the verified correction proof without opening the private answer. While the new answer remains eligible, the owner can open it from the original answer’s history.
+
+Reviewers can record a structured dispute, choose a verified source update, withdrawal or invalidation, and reopen a closed case with an eligible new source, newer corrective proof or linked revalidation decision. Reopening retains the decision history and supplement allowance. Source and course eligibility remain controlled by the existing authorization and restoration workflows.
+
 ## Phase 5A session and guest access
 
 Existing users sign in once after upgrading. A bearer expires after the configured lifetime. Logout revokes the current server session and clears the browser view and same-session tabs. Password reset and deactivation invalidate all of that account’s sessions. No bearer token is stored in plaintext on the server. An authenticated API call returning an invalid session clears private UI state.

@@ -80,6 +80,7 @@ function mountAnswerHistory(host) {
     ${answer.evidence_unavailable
       ? `<p class="notice warning" role="status">${esc(answer.answer)}</p>`
       : `<div class="qa-answer">${esc(answer.answer)}</div>`}
+    ${answer.replacement_answer_id ? `<p><button class="btn btn-ghost btn-inline" type="button" data-history-replacement>查看关联的更正回答</button></p>` : ""}
     ${answer.citations.length ? `<h3 class="subsection-title">引用来源</h3>
       <ul class="qa-history-citations">${answer.citations.map((citation, index) => `<li>
         <button class="btn btn-link" type="button" data-history-source="${citation.source_id}">
@@ -99,6 +100,7 @@ function mountAnswerHistory(host) {
       <button class="btn btn-ghost" type="button" data-delete-history-answer>永久删除</button>
     </div>`;
     body.querySelector("[data-history-back]").addEventListener("click", () => load(page));
+    body.querySelector("[data-history-replacement]")?.addEventListener("click", () => load(page, answer.replacement_answer_id));
     body.querySelector("[data-use-history-question]").addEventListener("click", () => useQuestion(answer));
     body.querySelector("[data-delete-history-answer]").addEventListener("click", () => {
       deletion = { answer, page, request };

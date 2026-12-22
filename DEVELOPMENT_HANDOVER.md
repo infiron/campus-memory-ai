@@ -1,5 +1,20 @@
 # Campus Memory AI development handover
 
+## Phase 5B handover and proposed Phase 5C
+
+Manual closure reads correction proof from existing successful target operations and current state. New source operations bind the source version. Experience proof checks its current revision against the audit event without changing the existing detail format. A replacement is generated through ordinary Q&A by the owner and then linked from the feedback card. The server checks ownership, question and scope continuity, a changed citation set, current authorized source versions and exact quotations, and existing citation limits. When a replacement is unavailable, a verifiable invalidated citation can support a documented correction, and structured disputes can record unresolved issues. Original answers and operations are retained subject to owner deletion and current masking.
+
+Manual reopening is serialized under the catalog transaction. It requires the current decision, a written reason, and one verified basis. A stale closure request fails after reopening. Identical reopening retries reuse the transition. Previous reports remain in history and a reopened case receives a distinct verification fingerprint. Reopening preserves all automatic request receipts and the supplementation episode. Existing appeal eligibility remains in effect.
+
+There is no new table or migration. Compact linkage metadata lives in the existing operation-log JSON and feedback resolution reference. New records do not cache private questions or original quotations. Owner answer history offers an active replacement link only while the selected proof is still valid.
+
+### Proposed Phase 5C acceptance and implementation sequence
+
+1. Build a restoration matrix for permission revocation, verified/invalid links, source withdrawal, course suspension and automatic publication dependencies. Distinguish reused authorization from fresh proof and check independently ineligible experiences.
+2. Exercise direct API and both browser widths across replay v1/v2, FI-2 citation snapshots, cached retrieval, decision-linked appeals and FI-3. Confirm that an appeal remains separate from an authorized restoration transaction.
+3. Fix verified inconsistencies. Retain current conservative course-rename revalidation and explain that impact in the administrator interface. Keep stable identities, owner deletion and current masking. Avoid broad content retention or export.
+4. Re-run unified regression, two existing-data starts with foreign-key checks, authorization and rollback coverage, and both demo checkpoints. Pause for 5D review. External provider evaluations and deployment remain separately authorized.
+
 ## Phase 5A handover and proposed Phase 5B
 
 Startup adds only the `auth_sessions` table. Bearer responses retain the existing token field. The database holds a token digest, account ID, account session version, and expiry. Logout deletes one row. Password reset and account deactivation advance the account version, so other old sessions fail immediately. Login purges expired rows. Version-invalid rows become eligible for that same cleanup when their expiry passes. Existing signed tokens fail validation and require one sign-in. The current token lifetime setting still applies.

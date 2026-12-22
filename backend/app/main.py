@@ -33,7 +33,7 @@ from .seed import seed_database
 from .services.account_setup import clear_setup_token, issue_setup_token, valid_password_link
 from .services.ai import extract_experience, answer_from_evidence, citation_excerpt, rule_based_extract
 from .services import llm
-from .services import ai_credibility, qa_claim_evidence
+from .services import ai_credibility, feedback_closure, qa_claim_evidence
 from .services.ai_review import enqueue_confirmed, read_review
 from .services.ai_review_decision import (
     close_publication, latest_decision_report, reconcile_publications, suspend_invalid_publications,
@@ -281,6 +281,8 @@ class FeedbackHandle(BaseModel):
     status: Literal["maintained", "updated", "disputed", "withdrawn", "needs_more_evidence"]
     handling_note: str = Field(min_length=2, max_length=2000)
     resolution_log_id: int | None = Field(default=None, ge=1)
+    expected_event_id: int | None = Field(default=None, ge=1, le=2**63 - 1)
+    dispute: feedback_closure.Dispute | None = None
 
 class RoleUpdate(BaseModel):
     roles: list[RoleName]
@@ -1424,6 +1426,8 @@ def create_app() -> FastAPI:
             details["previous_quality_review"] = source.quality_review
             source.quality_review = source.quality_review | {"scenario_basis": None, "actionable_basis": None}
             details["quality_review"] = source.quality_review
+        db.flush()
+        details["source_version"] = citation_snapshot(source, "")["source_version"]
         _record_operation(db, user.id, "source.permission.update", "source", source.id, details=details)
         suspend_invalid_publications(db)
         db.commit()
@@ -1458,6 +1462,8 @@ def create_app() -> FastAPI:
         source.link_checked_at = utcnow()
         if body.link_status == "invalid":
             source.withdrawal_reason = body.reason.strip()
+        db.flush()
+        details["source_version"] = citation_snapshot(source, "")["source_version"]
         _record_operation(db, user.id, "source.link_status.update", "source", source.id,
                           details=details)
         suspend_invalid_publications(db)
@@ -1680,6 +1686,9 @@ def create_app() -> FastAPI:
         course = db.get(Course, answer.course_id) if answer.course_id is not None else None
         summary = {"id": answer.id, "question": answer.question, "created_at": _iso(answer.created_at),
                    "course_id": answer.course_id, "course_name": course.name if course else None, "term": answer.term}
+        replacement_id = feedback_closure.owner_replacement(db, answer)
+        if replacement_id is not None:
+            summary["replacement_answer_id"] = replacement_id
         links = db.scalars(select(EvidenceLink).options(joinedload(EvidenceLink.source))
                            .where(EvidenceLink.answer_id == answer_id).order_by(EvidenceLink.id)).all()
         current_source_ids = set(db.scalars(
@@ -1807,6 +1816,9 @@ def create_app() -> FastAPI:
         results = []
         for feedback, context in rows:
             description, marker, _ = feedback.description.partition(LEGACY_CONTEXT_MARKER)
+            last = feedback_closure.latest_event(db, feedback, "feedback.handle", "feedback.reopen", "feedback.supplement")
+            owner_replacement = (feedback.user_id == user.id
+                                 and (feedback.target_type == "answer" or context and context.answer_id))
             results.append({
                 "id": feedback.id, "feedback_code": feedback.feedback_code, "target_type": feedback.target_type,
                 "target_id": feedback.target_id, "category": feedback.category, "description": description,
@@ -1814,6 +1826,10 @@ def create_app() -> FastAPI:
                 "created_at": _iso(feedback.created_at), "handled_at": _iso(feedback.handled_at),
                 "can_supplement": feedback.user_id == user.id and feedback.status == "needs_more_evidence",
                 "can_handle": can_review and not self_review(db, feedback, user.id),
+                "can_link_replacement": bool(owner_replacement),
+                "event_id": last.id if last else None,
+                "reopened": bool(last and last.action == "feedback.reopen"),
+                **({"correction_recorded": True} if feedback.status == "updated" and feedback.resolution_log_id else {}),
                 **({"workflow_progress": workflow_queue.projection(workflow_queue.latest_task(db, "feedback", feedback.id))}
                    if workflow_queue.enabled() and feedback.demo_review else {}),
                 **({"resolution_log_id": feedback.resolution_log_id} if can_review else {}),
@@ -1900,10 +1916,36 @@ def create_app() -> FastAPI:
         feedback = db.get(Feedback, feedback_id)
         if not feedback:
             raise HTTPException(status_code=404, detail="反馈记录不存在")
+        if self_review(db, feedback, user.id):
+            raise HTTPException(403, "不能处理本人提交或涉及本人经验的反馈。")
         return {"results": [
             {"id": row.id, "action": row.action, "created_at": _iso(row.created_at)}
-            for row in resolution_records(db, feedback, status)
+            for row in feedback_closure.proofs(db, feedback, status)
         ]}
+
+    @app.post("/api/feedback/{feedback_id}/replacement")
+    def link_feedback_replacement(feedback_id: SourceID, body: feedback_closure.Replacement,
+                                  db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+        lock_catalog(db)
+        feedback = db.get(Feedback, feedback_id)
+        if feedback is None:
+            raise HTTPException(404, "反馈记录不存在或不可访问。")
+        proof = feedback_closure.record_replacement(db, feedback, user, body.answer_id)
+        db.commit()
+        return {"id": proof.id, "status": "recorded"}
+
+    @app.post("/api/feedback/{feedback_id}/reopen")
+    def reopen_feedback(feedback_id: SourceID, body: feedback_closure.Reopening, db: Session = Depends(get_db),
+                        user: User = Depends(require_roles("reviewer", "admin"))):
+        lock_catalog(db)
+        feedback = db.get(Feedback, feedback_id)
+        if feedback is None:
+            raise HTTPException(404, "反馈记录不存在或不可访问。")
+        if self_review(db, feedback, user.id):
+            raise HTTPException(403, "不能重新开启本人提交或涉及本人经验的反馈。")
+        reopened = feedback_closure.reopen(db, feedback, user, body)
+        db.commit()
+        return {"id": feedback.id, "status": feedback.status, "reopened": reopened}
 
     @app.patch("/api/feedback/{feedback_id}")
     def handle_feedback(feedback_id: int, body: FeedbackHandle, db: Session = Depends(get_db), user: User = Depends(require_roles("reviewer", "admin"))):
@@ -1915,19 +1957,34 @@ def create_app() -> FastAPI:
             raise HTTPException(403, "不能处理本人提交或涉及本人经验的反馈。")
         if feedback.status not in {"pending", "needs_more_evidence"}:
             raise HTTPException(status_code=409, detail="反馈已结案")
+        latest = feedback_closure.latest_event(db, feedback, "feedback.handle", "feedback.reopen", "feedback.supplement")
+        latest_reopen = feedback_closure.latest_event(db, feedback, "feedback.reopen")
+        if ((body.expected_event_id is not None or latest_reopen is not None)
+                and body.expected_event_id != (latest.id if latest else None)):
+            raise HTTPException(409, "反馈状态已变更，请刷新。")
         note = body.handling_note.strip()
+        if _privacy_warnings(note):
+            raise HTTPException(422, "请先移除处理说明中的私人联系方式。")
+        if body.status == "needs_more_evidence" and len(note) < 5:
+            raise HTTPException(422, "请具体说明需要补充的资料及范围。")
         if len(note) < 2:
             raise HTTPException(status_code=422, detail="请填写处理结果或维持原样的理由")
         resolution_id = body.resolution_log_id
         if needs_resolution(feedback, body.status):
-            if resolution_id is None or not resolution_records(db, feedback, body.status, resolution_id):
+            if resolution_id is None or not feedback_closure.proofs(db, feedback, body.status, resolution_id):
                 raise HTTPException(status_code=409, detail="请先完成对应更正或下架，并选择该反馈的处理记录")
         elif resolution_id is not None:
             raise HTTPException(status_code=422, detail="当前处理状态无需关联处理记录")
-        elif body.status == "withdrawn":
-            raise HTTPException(status_code=409, detail="此反馈的目标没有可执行下架的记录")
+        details = {}
+        if body.status == "disputed":
+            if body.dispute is None:
+                raise HTTPException(422, "请选择争议类别、依据及下一步。")
+            previous = feedback_closure.latest_event(db, feedback, "feedback.handle")
+            details = feedback_closure.dispute_basis(db, feedback, body.dispute, previous)
+        elif body.dispute is not None:
+            raise HTTPException(422, "仅争议结论需要结构化争议记录。")
         if not record_handling(db, feedback, status=body.status, note=note,
-                               actor_id=user.id, resolution_id=resolution_id):
+                               actor_id=user.id, resolution_id=resolution_id, details=details):
             raise HTTPException(status_code=409, detail="反馈已更新，请刷新后重试")
         if feedback.target_type == "experience":
             db.add(ReviewLog(reviewer_id=user.id, experience_id=feedback.target_id, action=f"feedback.{body.status}", reason=body.handling_note.strip()))

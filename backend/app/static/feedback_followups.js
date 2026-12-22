@@ -35,8 +35,9 @@ function bindFeedbackFollowups(host) {
         if (request !== historyRequest || !history.isConnected || state.token !== token) return;
         output.innerHTML = data.results.length ? `<ol class="feedback-event-list">
           ${data.results.map(entry => {
-            const label = entry.type === "supplement" ? "提交者补充证据" : entry.status === "needs_more_evidence"
-              ? "审核员请求补充证据" : `审核员处理 · ${statusLabels[entry.status] || entry.status}`;
+            const reviewer = entry.actor_type === "system" ? "系统" : "审核员";
+            const label = entry.type === "reopen" ? "已重新开启" : entry.type === "supplement" ? "提交者补充证据" : entry.status === "needs_more_evidence"
+              ? `${reviewer}请求补充证据` : `${reviewer}处理 · ${statusLabels[entry.status] || entry.status}`;
             const time = entry.created_at ? `${entry.created_at.replace("T", " ").slice(0, 19)} UTC` : "时间未记录";
             return `<li><strong>${esc(label)}</strong> <span class="small muted">${esc(time)}</span>
               <p class="feedback-event-text">${esc(entry.description)}</p></li>`;
@@ -106,5 +107,56 @@ function bindFeedbackFollowups(host) {
         input.readOnly = false;
       }
     });
+  });
+}
+
+
+function renderFeedbackClosure(feedback) {
+  const terminal = !["pending", "needs_more_evidence"].includes(feedback.status);
+  const replacement = feedback.can_link_replacement ? `<details class="feedback-history">
+    <summary>关联重新提问后的回答</summary>
+    <form data-feedback-closure="replacement">
+      <label>已保存的新回答编号<input name="answer_id" class="input" type="number" min="1" required></label>
+      <button type="submit" class="btn btn-ghost btn-inline">登记更正依据</button>
+      <p role="status"></p>
+    </form></details>` : "";
+  const reopen = terminal && feedback.can_handle && feedback.event_id ? `<details class="feedback-history">
+    <summary>重新开启反馈</summary>
+    <form data-feedback-closure="reopen" data-decision="${esc(feedback.event_id)}">
+      <label>新操作记录编号<input name="proof_id" class="input" type="number" min="1"></label>
+      <label>或新获授权的同范围来源编号<input name="evidence_source_id" class="input" type="number" min="1"></label>
+      <label>或已处理的申诉编号<input name="appeal_id" class="input" type="number" min="1"></label>
+      <label>重新开启理由<input name="reason" class="input" minlength="5" maxlength="1000" required></label>
+      <button type="submit" class="btn btn-ghost btn-inline">重新开启</button>
+      <p role="status"></p>
+    </form></details>` : "";
+  return replacement + reopen;
+}
+
+function bindFeedbackClosure(host) {
+  host.querySelectorAll("[data-feedback-closure]").forEach(form => {
+    form.onsubmit = async event => {
+      event.preventDefault();
+      const action = form.dataset.feedbackClosure;
+      const id = form.closest("[data-feedback-id]").dataset.feedbackId;
+      const fields = new FormData(form);
+      const button = form.querySelector("button");
+      const status = form.querySelector("[role=status]");
+      button.disabled = true;
+      try {
+        const body = action === "replacement" ? {answer_id: Number(fields.get("answer_id"))} : {
+          decision_id: Number(form.dataset.decision), reason: fields.get("reason"),
+          appeal_id: Number(fields.get("appeal_id")) || null, proof_id: Number(fields.get("proof_id")) || null,
+          evidence_source_id: Number(fields.get("evidence_source_id")) || null
+        };
+        await api(`/feedback/${id}/${action}`, {method: "POST", body});
+        if (form.isConnected && action === "reopen") await renderFeedback(host);
+        else if (form.isConnected) status.textContent = "更正依据已登记，等待处理。";
+      } catch (error) {
+        if (form.isConnected) status.textContent = error.message;
+      } finally {
+        button.disabled = false;
+      }
+    };
   });
 }

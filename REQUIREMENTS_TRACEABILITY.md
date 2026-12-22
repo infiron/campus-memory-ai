@@ -1,5 +1,13 @@
 # 需求追踪与实现状态（基线：项目需求规格说明书 V1.2，2026-12-07）
 
+## Phase 5B feedback closure
+
+| Scope | Phase 5B evidence |
+|---|---|
+| FR-11-06–09, D-07, AT-14/33–35 | Existing feedback screen and transitions now require linked correction/withdrawal proof, allow written structured disputes, and reopen the same case under a matching decision and current evidence. The original disposition is retained. |
+| FR-06, FR-09, FR-11-13–17, FR-12, NFR-02/03/09/11 | Owner-only replacement association reuses saved ordinary Q&A. Original answers, citations and replay remain unchanged. Revoked or deleted records remain masked and cannot grant replacement proof. Staff do not receive the private question or replacement answer identifier from feedback proof listings. |
+| FR-10, FR-13, AI-7/8 | Existing self-review and eligibility gates remain. New audits identify actors, reasons, source/version or decision references without copying private questions. Reopening does not increment the automatic supplement cycle or reset receipts. Concurrent retries and rollback use the existing transaction. |
+
 ## Phase 5A identity assurance
 
 | Scope | Phase 5A coverage |

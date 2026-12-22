@@ -1,5 +1,22 @@
 # 本地验证记录
 
+## Phase 5B feedback closure acceptance
+
+Baseline `ac28c99` on the original `rey` checkout. All testing used synthetic data, mocked external providers and isolated Windows pytest directories.
+
+| Check | Observed result |
+|---|---|
+| Focused backend | 100 passed in the closure, governance and replay selection. After the compatibility corrections, all 55 tests in the targeted follow-up selection passed. Each run emitted the existing Starlette/AnyIO deprecation warning. |
+| Full unified backend | 415 passed, 3 opt-in Ollama tests skipped, and one existing Starlette/AnyIO warning in one unified run. |
+| SQLite compatibility | Two startups on a Phase 5A SQLite copy preserved schema, sampled records and foreign-key integrity. No schema changes are needed. |
+| Desktop Chrome, 1050 px | Reviewer selected the dispute category and current authorized linked source, entered a reason and recorded a disputed decision. |
+| Chrome, 390 px | After a linked appeal received a revalidation outcome, a reviewer reopened the same case from the feedback card. History retained the dispute and reopening, with no horizontal overflow. |
+| FI-3 | The connected backend case and both disposable checkpoints passed. |
+
+Focused cases include owner-only answer replacement, scope and citation proof, unauthorized corrections, unchanged saved answer and replay, deletion masking, unapproved reopening, identical concurrent retry, injected rollback, evidence permission checks and an appeal that preserves the automatic supplementation receipt. The first unified run exposed four failures from changing the experience audit detail format and one failure from removing the unavailable-source metadata response. Both contracts were restored while retaining revision checks and current-content masking. An earlier focused check also preserved the legacy human history shape.
+
+No external model quota was used. Evaluation datasets and the demo harness remain unchanged. Phase 5C reinstatement, formal comparative evaluation, human citation assessment and deployment remain open.
+
 ## Phase 5A session, role and identity acceptance
 
 Baseline `a9b148d` on `rey`. Tests used disposable databases and unique writable Windows pytest `--basetemp` paths.

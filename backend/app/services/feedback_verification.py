@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Path, Response
-from sqlalchemy import or_, select
+from sqlalchemy import or_, select, func
 from sqlalchemy.orm import Session
 
 from ..config import settings
@@ -24,7 +24,7 @@ from .ai_review_mixed import privacy_risk, segments
 from .ai_review_retrieval import RESULTS_PER_GROUP, rerank, shortlist
 from .ai_review_verification import assess, build_input, llm_verifier, validate_output
 from .claim_review import independent_groups
-from .feedback import current_feedback_citation, feedback_cycle, self_review
+from .feedback import FEEDBACK_REOPEN_ACTION, current_feedback_citation, feedback_cycle, feedback_events, self_review
 from .ollama_embeddings import OllamaEmbeddings
 from .source_policy import ai_evidence_filters
 
@@ -95,6 +95,10 @@ def _context(db: Session, case: Feedback) -> ReviewContext:
               "source_term": snapshot.get("source_term")}
     base = (POLICY, case.status, case.handled_at, latest_reply, case.demo_review,
             context.answer_id if context else None, context.evidence_link_id if context else None, snapshot, target)
+    reopening = db.scalar(feedback_events(case.id).where(OperationLog.action == FEEDBACK_REOPEN_ACTION)
+                          .with_only_columns(func.max(OperationLog.id)))
+    if reopening is not None:
+        base += (reopening,)
 
     def hold(reason: str, *revisions) -> ReviewContext:
         return ReviewContext(_digest(*base, reason, revisions), target, reason, "", {}, {})

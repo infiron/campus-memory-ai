@@ -109,11 +109,11 @@ def self_review(db: Session, feedback: Feedback, actor_id: int) -> bool:
 
 
 def needs_resolution(feedback: Feedback, status: str) -> bool:
-    return feedback.target_type in {"experience", "source"} and status in {"updated", "withdrawn"}
+    return status in {"updated", "withdrawn"}
 
 
 def resolution_records(db: Session, feedback: Feedback, status: str, log_id: int | None = None) -> list[OperationLog]:
-    if not needs_resolution(feedback, status):
+    if not needs_resolution(feedback, status) or feedback.target_type not in {"experience", "source"}:
         return []
     if feedback.target_type == "experience":
         experience = db.get(Experience, feedback.target_id)
@@ -134,7 +134,8 @@ def resolution_records(db: Session, feedback: Feedback, status: str, log_id: int
     elif feedback.target_type == "experience":
         if experience.status != "withdrawn":
             return []
-    elif source.status != "withdrawn" and not (source.url and source.link_status == "invalid"):
+    elif source.status != "withdrawn" and source.permission not in {"prohibited", "link_only"} and not (
+            source.url and source.link_status == "invalid"):
         return []
 
     targets = []
@@ -158,14 +159,27 @@ def resolution_records(db: Session, feedback: Feedback, status: str, log_id: int
     matches = []
     for row in db.scalars(statement.order_by(OperationLog.created_at.desc(), OperationLog.id.desc())):
         details = row.details or {}
+        if row.actor_id is None:
+            continue
+        if row.action.startswith("source.") and (source is None or row.target_type != "source"
+                                                  or row.target_id != str(source.id)):
+            continue
+        if row.action.startswith("experience.") and (experience is None or row.target_type != "experience"
+                                                      or row.target_id != str(experience.id)):
+            continue
+        if details.get("source_version") and (not source or details["source_version"] != _source_version(source)):
+            continue
+        if row.action.startswith("experience.") and experience.updated_at > row.created_at:
+            continue
         if row.action == "experience.unpublish" and experience.status != "withdrawn":
             continue
         if row.action == "source.permission.update":
             new_permission = details.get("new_permission")
             if status == "withdrawn":
-                if new_permission != "prohibited" or source.permission != "prohibited":
+                if (new_permission != source.permission or new_permission not in {"prohibited", "link_only"}
+                        or new_permission == details.get("old_permission")):
                     continue
-            elif new_permission not in VISIBLE_PERMISSIONS or (
+            elif new_permission != source.permission or new_permission not in VISIBLE_PERMISSIONS or (
                 new_permission == details.get("old_permission") and details.get("content_changed") is not True
             ):
                 continue
@@ -174,7 +188,8 @@ def resolution_records(db: Session, feedback: Feedback, status: str, log_id: int
             if status == "withdrawn":
                 if new_status != "invalid" or source.link_status != "invalid":
                     continue
-            elif new_status not in {"unchecked", "verified"} or new_status == details.get("old_status"):
+            elif (new_status != source.link_status or new_status not in {"unchecked", "verified"}
+                  or new_status == details.get("old_status")):
                 continue
         matches.append(row)
         if len(matches) == 30:
@@ -184,6 +199,7 @@ def resolution_records(db: Session, feedback: Feedback, status: str, log_id: int
 
 FEEDBACK_HANDLE_ACTION = "feedback.handle"
 FEEDBACK_SUPPLEMENT_ACTION = "feedback.supplement"
+FEEDBACK_REOPEN_ACTION = "feedback.reopen"
 
 
 def feedback_events(feedback_id: int):
@@ -214,16 +230,20 @@ def record_handling(db: Session, feedback: Feedback, *, status: str, note: str,
 
 def feedback_history(db: Session, feedback: Feedback) -> list[dict]:
     statement = feedback_events(feedback.id).where(
-        OperationLog.action.in_([FEEDBACK_HANDLE_ACTION, FEEDBACK_SUPPLEMENT_ACTION])
+        OperationLog.action.in_([FEEDBACK_HANDLE_ACTION, FEEDBACK_SUPPLEMENT_ACTION, FEEDBACK_REOPEN_ACTION])
     ).order_by(OperationLog.created_at, OperationLog.id)
     results = []
     for row in db.scalars(statement):
         is_review = row.action == FEEDBACK_HANDLE_ACTION
         details = row.details or {}
+        reopened = row.action == FEEDBACK_REOPEN_ACTION
         results.append({
-            "type": "review" if is_review else "supplement",
+            "type": "review" if is_review else "reopen" if reopened else "supplement",
             "status": details.get("status"),
-            "description": details.get("note" if is_review else "description", ""),
+            **({"actor_type": "system"} if row.actor_id is None else
+               {"actor_type": "staff"} if reopened or details.get("dispute") else {}),
+            "description": details.get("note" if is_review or reopened else "description", ""),
+            **({"dispute_status": details["dispute"]["next_action"]} if details.get("dispute") else {}),
             "created_at": row.created_at.isoformat(),
         })
     if feedback.handling_note and not any(entry["type"] == "review" for entry in results):

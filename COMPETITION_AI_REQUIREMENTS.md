@@ -1,5 +1,11 @@
 # 跨学期课程经验可信评估与 AI 溯源问答平台
 
+## Phase 5B feedback closure and dispute decisions
+
+D-07 uses the existing feedback case, decision, operation log and appeal records. Maintaining a case requires a written reason. Supplement requests specify the material needed. Corrections and withdrawals require a matching operation or validated owner-controlled answer replacement. Structured disputes document a category, written outcome, current scoped basis or verified invalidation, and limited next action.
+
+An authorized non-conflicted reviewer can reopen the same case with a new authorized same-scope source, a verified correction or invalidation recorded after the decision, or a resolved linked appeal requesting revalidation. Reopening preserves prior reports, decisions, appeals, receipts and the existing supplement cycle and cap. It grants no publication, restoration, permission or credibility eligibility.
+
 ## Phase 5A identity and session controls
 
 D-01 approves server-validated bearer sessions with individual logout and account-wide invalidation after password reset or account deactivation. Current roles and account status are read on requests. Legacy signed tokens require a fresh sign-in. Existing administrator tiers and bootstrap are retained. Non-demo installations guard the last usable real administrator under the account mutation lock.

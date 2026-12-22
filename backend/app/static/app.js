@@ -14,7 +14,7 @@ const titles = {
   admin: ["管理与交付", "维护账号角色、规则版本、日志和交付前核查项。"]
 };
 const roleLabels = { reader: "查询者", contributor: "贡献者", reviewer: "审核员", admin: "管理员", super_admin: "超级管理员" };
-const statusLabels = { draft: "草稿", pending_review: "待审核", returned: "退回修改", rejected: "已拒绝", published: "已发布", withdrawn: "已下架", pending: "待确认", active: "有效", maintained: "维持原样", updated: "已更新", disputed: "标记争议", needs_more_evidence: "待补充证据" };
+const statusLabels = { draft: "草稿", pending_review: "待审核", returned: "退回修改", rejected: "已拒绝", published: "已发布", withdrawn: "已下架", pending: "待确认", active: "有效", maintained: "维持原样", updated: "已更正", disputed: "存在争议", needs_more_evidence: "需要补证" };
 const permissionLabels = { link_only: "仅可展示链接", abstract_allowed: "允许摘要用于生成", full_text_allowed: "允许全文用于生成", pending: "待确认", prohibited: "禁止使用" };
 const feedbackCategoryLabels = { outdated: "资料过时", incorrect: "内容错误", irrelevant_citation: "引用不相关", privacy: "隐私问题", other: "其他" };
 const feedbackTargetLabels = { experience: "课程经验", answer: "AI回答", source: "来源" };
@@ -1001,7 +1001,12 @@ async function renderFeedback(host) {
       ? `<p class="policy-callout" data-citation-context>${esc(citationSummary)}</p>`
       : "";
 
-    return `<article class="result-item" data-feedback-id="${feedback.id}"><div class="result-top"><div><h3 class="result-title">${esc(feedback.feedback_code)} · ${esc(feedbackCategoryLabels[feedback.category] || feedback.category)}</h3><div class="result-meta">${esc(feedbackTargetLabels[feedback.target_type] || feedback.target_type)} #${esc(feedback.target_id)} · ${prettyDate(feedback.created_at)}</div></div><div data-feedback-current-state>${feedbackStatusTag(feedback.status)}</div></div><p class="result-excerpt">${esc(feedback.description)}</p>${contextBlock}${sourceSummary}${workflowProgress(feedback.workflow_progress, feedback.workflow_progress && feedback.status === "needs_more_evidence" ? "需要补证" : "")}${feedback.handling_note ? `<div class="policy-callout" style="margin-top:8px">最近处理意见：${esc(feedback.handling_note)}${feedback.handled_at ? `<div class="small muted">处理时间 ${esc(feedback.handled_at.replace("T", " ").slice(0, 16))}（UTC）</div>` : ""}${feedback.resolution_log_id ? `<div class="small muted">关联操作记录 #${esc(feedback.resolution_log_id)}</div>` : ""}</div>` : ""}${renderFeedbackFollowup(feedback)}${feedback.verification_pilot ? feedbackVerificationPanel(feedback) : ""}${feedback.can_handle && ["pending","needs_more_evidence"].includes(feedback.status) ? `<div class="result-actions" data-feedback-review-actions><select class="select" data-feedback-state="${feedback.id}" style="max-width:180px"><option value="maintained">维持原样</option><option value="updated">已更新</option><option value="disputed">标记争议</option><option value="withdrawn">下架</option><option value="needs_more_evidence">待补证</option></select><select class="select hidden" data-feedback-resolution="${feedback.id}" aria-label="关联处理记录" style="max-width:250px"></select><input class="input" data-feedback-note="${feedback.id}" aria-label="处理理由" placeholder="处理理由（必填）" style="max-width:240px"><button class="btn btn-primary btn-inline" data-handle-feedback="${feedback.id}">处理</button></div><p class="small muted hidden" role="status" data-feedback-resolution-hint="${feedback.id}"></p>` : ""}</article>`;
+    return `<article class="result-item" data-feedback-id="${feedback.id}"><div class="result-top"><div><h3 class="result-title">${esc(feedback.feedback_code)} · ${esc(feedbackCategoryLabels[feedback.category] || feedback.category)}</h3><div class="result-meta">${esc(feedbackTargetLabels[feedback.target_type] || feedback.target_type)} #${esc(feedback.target_id)} · ${prettyDate(feedback.created_at)}</div></div><div data-feedback-current-state>${feedback.reopened ? tag("已重新开启", "amber") : feedbackStatusTag(feedback.status)}</div></div><p class="result-excerpt">${esc(feedback.description)}</p>${contextBlock}${sourceSummary}${workflowProgress(feedback.workflow_progress, feedback.workflow_progress && feedback.status === "needs_more_evidence" ? "需要补证" : "")}${feedback.handling_note ? `<div class="policy-callout" style="margin-top:8px">最近处理意见：${esc(feedback.handling_note)}${feedback.handled_at ? `<div class="small muted">处理时间 ${esc(feedback.handled_at.replace("T", " ").slice(0, 16))}（UTC）</div>` : ""}${feedback.resolution_log_id ? `<div class="small muted">关联操作记录 #${esc(feedback.resolution_log_id)}</div>` : ""}</div>` : ""}${feedback.correction_recorded ? '<p class="small muted">已关联核验处理记录，原决定保留。</p>' : ""}${renderFeedbackClosure(feedback)}${renderFeedbackFollowup(feedback)}${feedback.verification_pilot ? feedbackVerificationPanel(feedback) : ""}${feedback.can_handle && ["pending","needs_more_evidence"].includes(feedback.status) ? `<div class="result-actions" data-feedback-review-actions><select class="select" data-feedback-state="${feedback.id}" style="max-width:180px"><option value="maintained">维持原样</option><option value="updated">已更正</option><option value="disputed">存在争议</option><option value="withdrawn">下架</option><option value="needs_more_evidence">需要补证</option></select><select class="select hidden" data-feedback-resolution="${feedback.id}" aria-label="关联处理记录" style="max-width:250px"></select><fieldset data-feedback-dispute="${feedback.id}" hidden><legend>争议依据</legend>
+      <label>类别<select name="category" class="select"><option value="factual_conflict">事实冲突</option><option value="applicability">适用范围</option><option value="provenance">出处与许可</option></select></label>
+      <label>下一步<select name="next_action" class="select"><option value="request_review">转复核</option><option value="retain_warning">保留争议提示</option></select></label>
+      <label>关联的有效来源编号<input name="source_id" type="number" min="1" class="input"></label>
+      <label>或已核验的失效操作编号<input name="proof_id" type="number" min="1" class="input"></label></fieldset>
+      <input class="input" data-feedback-note="${feedback.id}" aria-label="处理理由" placeholder="处理理由（必填）" style="max-width:240px"><button class="btn btn-primary btn-inline" data-handle-feedback="${feedback.id}">处理</button></div><p class="small muted hidden" role="status" data-feedback-resolution-hint="${feedback.id}"></p>` : ""}</article>`;
   }).join("") : emptyState("暂无反馈记录", "有过时或引用不匹配的资料时，可在此提交给审核人员。", "◇");
 
   host.innerHTML = pageHeading("FEEDBACK LOOP", "反馈与纠错", titles.feedback[1]) +
@@ -1079,7 +1084,9 @@ async function renderFeedback(host) {
     ));
   });
 
+  bindFeedbackClosure(host);
   const resolutionActions = {
+    "feedback.answer_correction": "提交者关联重新生成的回答",
     "experience.approve": "审核发布",
     "experience.unpublish": "经验下架",
     "source.permission.update": "来源许可或正文变更",
@@ -1091,12 +1098,13 @@ async function renderFeedback(host) {
     const statusSelect = host.querySelector(`[data-feedback-state="${id}"]`);
     const resolutionSelect = host.querySelector(`[data-feedback-resolution="${id}"]`);
     const hint = host.querySelector(`[data-feedback-resolution-hint="${id}"]`);
-    const needsResolution = () => ["experience", "source"].includes(feedback.target_type)
-      && ["updated", "withdrawn"].includes(statusSelect.value);
+    const disputeFields = host.querySelector(`[data-feedback-dispute="${id}"]`);
+    const needsResolution = () => ["updated", "withdrawn"].includes(statusSelect.value);
     let request = 0;
     statusSelect.addEventListener("change", async () => {
       const sequence = ++request;
       const required = needsResolution();
+      disputeFields.hidden = statusSelect.value !== "disputed";
       resolutionSelect.classList.toggle("hidden", !required);
       hint.classList.toggle("hidden", !required);
       resolutionSelect.replaceChildren();
@@ -1126,7 +1134,16 @@ async function renderFeedback(host) {
       button.disabled = true;
       statusSelect.disabled = true;
       try {
-        await api(`/feedback/${id}`, { method: "PATCH", body: { status, handling_note: note, resolution_log_id: resolutionId } });
+        const dispute = status === "disputed" ? {
+          category: disputeFields.querySelector('[name="category"]').value,
+          next_action: disputeFields.querySelector('[name="next_action"]').value,
+          source_id: Number(disputeFields.querySelector('[name="source_id"]').value) || null,
+          proof_id: Number(disputeFields.querySelector('[name="proof_id"]').value) || null
+        } : null;
+        await api(`/feedback/${id}`, { method: "PATCH", body: {
+          status, handling_note: note, resolution_log_id: resolutionId,
+          expected_event_id: feedback.event_id, dispute
+        } });
         toast("反馈处理已记录。");
         if (state.page === "feedback" && button.isConnected) await renderFeedback(host);
       } catch (error) {
