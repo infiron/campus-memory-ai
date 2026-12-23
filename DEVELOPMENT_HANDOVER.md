@@ -1,5 +1,9 @@
 # Campus Memory AI development handover
 
+## Phase 6A.5 citation feedback acceptance
+
+Local checkpoint e15b0f1 records previously accepted course and authorization tests. FR-18-05 now includes citation feedback replay and account isolation. Continue with browser recovery for appeals. D6A-03 requires separate approval.
+
 ## Phase 6A.5 course workflow recovery
 
 Use the current 558f0bb checkpoint and preserve the pending feedback work. Continue FR-18-05 with citation feedback and appeal recovery. D6A-03 remains an approval gate for a separate focus-restoration change.

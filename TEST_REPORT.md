@@ -1,5 +1,9 @@
 # 本地验证记录
 
+## Phase 6A.5 citation feedback acceptance
+
+Fresh 18-test selection passed with the existing warning. Separate Chrome evidence verified citation retry and guest login flows. Read-only SQLite verification found exactly one citation context for each intended report and none for the ordinary report.
+
 ## Phase 6A.5 course workflow recovery
 
 Fresh isolated selections passed 61 mixed-claim and Q&A tests and five scope tests with the existing warning. Chrome verified lost-response course edit and submission recovery and account isolation.

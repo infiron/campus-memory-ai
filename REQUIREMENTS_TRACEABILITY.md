@@ -1,5 +1,9 @@
 # 需求追踪与实现状态（基线：项目需求规格说明书 V1.2，2026-12-07）
 
+## Phase 6A.5 citation feedback acceptance
+
+FR-11-14 and FR-11-16 are verified through guest login, context cancellation, replay, and account isolation. Overall 162/248, or 162/237 outside external gates. Mandatory local 170/236. NFR-07 remains open for D6A-03 and device evidence.
+
 ## Phase 6A.5 course workflow recovery
 
 FR-19-04 and FR-06-02 are verified. The matrix records 160 verified, 76 partial, one confirmed defect and 11 external-gate rows.

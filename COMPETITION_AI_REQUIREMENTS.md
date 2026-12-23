@@ -1,5 +1,9 @@
 # 跨学期课程经验可信评估与 AI 溯源问答平台
 
+## Phase 6A.5 citation feedback acceptance
+
+The latest citation feedback recovery evidence is local and uses synthetic data. The existing approval and external gates remain unchanged.
+
 ## Phase 6A.5 course workflow recovery
 
 Local course-scope and recovery evidence advances Phase 6A. Physical mobile, D6A-03 and external gates remain open.

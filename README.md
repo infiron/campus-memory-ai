@@ -1,5 +1,9 @@
 # 校园集体记忆 AI 传承助手
 
+## Phase 6A.5 citation feedback acceptance
+
+Phase 6A remains open. Citation feedback browser acceptance raises mandatory local coverage to 170/236, with 66 rows outstanding.
+
 ## Phase 6A.5 course workflow recovery
 
 Phase 6A remains open with 168/236 mandatory local rows verified and 68 outstanding.
