@@ -358,13 +358,14 @@ function resultCard(item, index) {
     ? `<span>${item.timeliness.basis === "experience_date" ? "经历日期" : "发布日期"} ${esc(item.timeliness.date)}</span>` : ""}</div></div><div class="tag-line">${tags}${item.score != null ? scorePill(item.score,item.grade) : tag("未评分", "gray")}</div></div>${credibilityRank(item)}<p class="result-excerpt">${esc((item.content_excerpt || "该来源未登记可显示的正文。").slice(0,500))}</p><div class="result-actions"><button class="btn btn-ghost btn-inline" data-source-details="${item.id}">查看详情</button>${item.url ? `<a class="btn btn-ghost btn-inline" href="${esc(item.url)}" target="_blank" rel="noopener noreferrer">打开原始链接 ↗</a>` : ""}${item.scope_note ? `<span class="small muted">${esc(item.scope_note)}</span>` : ""}</div></article>`;
 }
 async function readSourceForAction(button, path, show) {
-  const token = state.token;
+  const token = state.token, sequence = renderSequence;
+  const isCurrent = () => state.token === token && renderSequence === sequence;
   button.disabled = true;
   try {
     const data = await api(path);
-    if (button.isConnected && state.token === token) show(data);
+    if (button.isConnected && isCurrent()) show(data, button);
   } catch (error) {
-    if (button.isConnected && state.token === token) toast(error.message, true);
+    if (button.isConnected && isCurrent()) toast(error.message, true);
   } finally {
     button.disabled = false;
   }
@@ -385,7 +386,26 @@ function timelinessText(details) {
   return parts.join(" · ");
 }
 
-function showSourceDetail(item) {
+let sourceDetailOrigin;
+$("detail-dialog").addEventListener("close", () => {
+  if ($("detail-dialog").open) return;
+  const origin = sourceDetailOrigin;
+  sourceDetailOrigin = undefined;
+  if (!origin || origin.token !== state.token || origin.sequence !== renderSequence) return;
+  const button = origin.button;
+  if (button.isConnected && !button.disabled && button.checkVisibility({visibilityProperty: true})) {
+    button.focus();
+    return;
+  }
+  const heading = $("page-content").querySelector("h1");
+  if (heading?.checkVisibility({visibilityProperty: true})) {
+    heading.tabIndex = -1;
+    heading.focus();
+  }
+});
+
+function showSourceDetail(item, button) {
+  sourceDetailOrigin = {button, token: state.token, sequence: renderSequence};
   $("detail-content").innerHTML = `<div class="dialog-head"><div><div class="eyebrow">SOURCE TRACEABILITY</div><h2 style="margin:7px 0">${esc(item.title)}</h2><p>${esc(item.source_code)} · ${esc(sourceTypeLabel(item.source_type))}</p></div><button class="icon-close" data-close-detail>×</button></div>
   <div class="tag-line">${statusTag(item.status)}${tag(permissionLabels[item.permission] || item.permission, item.permission === "prohibited" ? "red" : item.permission === "pending" ? "amber" : "blue")}${item.demo_data ? tag("合成演示数据", "amber") : ""}${item.duplicate_of_code ? tag("转载归并至 " + item.duplicate_of_code, "purple") : ""}</div>
   <div class="detail-grid"><div class="detail-score"><span>A · 一致性</span><strong>${item.score_a == null ? "—" : item.score_a}</strong></div><div class="detail-score"><span>S · 可追溯</span><strong>${item.score_s == null ? "—" : item.score_s}</strong></div><div class="detail-score"><span>T · 时效性</span><strong>${item.score_t == null ? "—" : item.score_t}</strong></div><div class="detail-score"><span>D · 完整性</span><strong>${item.score_d == null ? "—" : item.score_d}</strong></div></div>
@@ -572,7 +592,9 @@ async function renderQA(host, filters) {
         return;
       }
       renderQaResult(output, result);
-      $("qa-result").querySelectorAll("[data-cite-detail]").forEach(b=>b.addEventListener("click",async()=>{try{const c=await api(`/sources/${b.dataset.citeDetail}`);showSourceDetail(c);}catch(e){toast(e.message,true);}}));
+      $("qa-result").querySelectorAll("[data-cite-detail]").forEach(button => button.addEventListener("click", () =>
+        readSourceForAction(button, `/sources/${button.dataset.citeDetail}`, showSourceDetail)
+      ));
       $("qa-result").querySelectorAll("[data-report-citation]").forEach(b=>b.addEventListener("click",()=>reportCitationIssue(result,Number(b.dataset.reportCitation))));
       mountAnswerVoting(output, result);
     } catch(err) {
