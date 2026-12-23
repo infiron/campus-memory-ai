@@ -1,5 +1,9 @@
 # Campus Memory AI development handover
 
+## Phase 6A.5 protected writes and source boundaries
+
+Local checkpoint b4d4df0 isolates the previously accepted documentation and tests. Continue remaining protected writes under AT-09 and FR-10-03, starting with feedback and appeal ownership and privileged source mutations. Experience edit and submit recovery now have browser evidence.
+
 ## Phase 6A.5 continuation evidence
 
 Local commit 9115128 checkpoints the previously accepted evidence. Continue with the remaining protected write routes under AT-09 and FR-10-03, then browser lost-response recovery for edit and submit flows. The updated batch matrix gives exact outstanding conditions.

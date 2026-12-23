@@ -1,5 +1,9 @@
 # 需求追踪与实现状态（基线：项目需求规格说明书 V1.2，2026-12-07）
 
+## Phase 6A.5 protected writes and source boundaries
+
+FR-01-01, FR-07-01, FR-12-03 and AT-29 are verified. The matrix records 154 verified, 83 partially verified, and 11 external-gate rows. Mandatory local acceptance is 162/236, with 74 rows outstanding.
+
 ## Phase 6A.5 continuation evidence
 
 Fresh evidence closes FR-01-10, FR-03-03, FR-13-03, FR-16-01, FR-16-02, FR-16-03 and FR-19-09. The matrix records 150 verified, 87 partial and 11 external-gate rows. Mandatory local acceptance is 158/236, with 78 outstanding.

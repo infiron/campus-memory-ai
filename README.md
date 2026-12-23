@@ -1,5 +1,9 @@
 # 校园集体记忆 AI 传承助手
 
+## Phase 6A.5 protected writes and source boundaries
+
+Phase 6A remains open. The latest targeted checks close four more requirement rows and bring mandatory local acceptance to 162/236.
+
 ## Phase 6A.5 continuation evidence
 
 Phase 6A remains open. Targeted testing verified seven more requirement rows and brought mandatory local acceptance to 158/236.

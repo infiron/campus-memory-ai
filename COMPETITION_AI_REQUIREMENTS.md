@@ -1,5 +1,9 @@
 # 跨学期课程经验可信评估与 AI 溯源问答平台
 
+## Phase 6A.5 protected writes and source boundaries
+
+Local source eligibility and validation evidence advances Phase 6A. Live provider, physical mobile and external delivery acceptance remain open.
+
 ## Phase 6A.5 continuation evidence
 
 Local verification advanced through targeted browser and backend cases. External acceptance remains open. The provider extraction probe intercepted the call offline and the physical mobile checklist remains pending.
