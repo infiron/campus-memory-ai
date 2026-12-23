@@ -1,5 +1,9 @@
 # 需求追踪与实现状态（基线：项目需求规格说明书 V1.2，2026-12-07）
 
+## Phase 6A.5 focus and appeal acceptance
+
+AT-33 is verified. NFR-07 is partially verified after removing the D6A-03 defect status. The 248-row matrix has 163 verified, 74 partial and 11 external-gate entries.
+
 ## Phase 6A.5 citation feedback acceptance
 
 FR-11-14 and FR-11-16 are verified through guest login, context cancellation, replay, and account isolation. Overall 162/248, or 162/237 outside external gates. Mandatory local 170/236. NFR-07 remains open for D6A-03 and device evidence.

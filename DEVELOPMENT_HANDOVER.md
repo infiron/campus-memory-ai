@@ -1,5 +1,9 @@
 # Campus Memory AI development handover
 
+## Phase 6A.5 focus and appeal acceptance
+
+Commit 24be05a checkpoints citation evidence. Commit 6dba24c isolates approved D6A-03. Continue FR-18-05 with browser review and administrative recovery and keep NFR-07 partial until remaining keyboard and actual mobile evidence is collected.
+
 ## Phase 6A.5 citation feedback acceptance
 
 Local checkpoint e15b0f1 records previously accepted course and authorization tests. FR-18-05 now includes citation feedback replay and account isolation. Continue with browser recovery for appeals. D6A-03 requires separate approval.

@@ -1,5 +1,9 @@
 # 校园集体记忆 AI 传承助手
 
+## Phase 6A.5 focus and appeal acceptance
+
+Phase 6A remains open. D6A-03 is fixed, AT-33 is newly verified, and mandatory local acceptance is 171/236.
+
 ## Phase 6A.5 citation feedback acceptance
 
 Phase 6A remains open. Citation feedback browser acceptance raises mandatory local coverage to 170/236, with 66 rows outstanding.

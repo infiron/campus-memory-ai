@@ -1,5 +1,9 @@
 # 跨学期课程经验可信评估与 AI 溯源问答平台
 
+## Phase 6A.5 focus and appeal acceptance
+
+D6A-03 keyboard recovery passed local Chrome checks. Actual mobile-browser, live provider and external delivery acceptance remain open.
+
 ## Phase 6A.5 citation feedback acceptance
 
 The latest citation feedback recovery evidence is local and uses synthetic data. The existing approval and external gates remain unchanged.

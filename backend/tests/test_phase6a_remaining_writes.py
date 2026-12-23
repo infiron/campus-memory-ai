@@ -147,3 +147,43 @@ def test_feedback_trimmed_length_and_privacy_boundaries(client, tokens):
         with SessionLocal() as db:
             assert db.get(Feedback, response.json()["feedback_id"]).description == description
     assert count() == before + 2
+
+
+def test_appeal_committed_replays_keep_one_open_and_resolution_audit(client, tokens, monkeypatch):
+    monkeypatch.setattr(workflow_queue, "settings",
+                        replace(workflow_queue.settings, ai_workflow_orchestration=True))
+    roles = {role: tokens(role + "_demo") for role in ("reader", "reviewer", "contributor")}
+    case, _ = create_case(client, roles["reader"])
+    with SessionLocal.begin() as db:
+        db.get(Feedback, case).demo_review = True
+    assert client.patch(f"/api/feedback/{case}", headers=roles["reviewer"], json={
+        "status": "maintained", "handling_note": "合成复核维持原有结论。",
+    }).status_code == 200
+    endpoint = "/api/ai-workflow/appeals"
+    decisions = client.get(endpoint, headers=roles["reader"]).json()["decisions"]
+    decision = next(row for row in decisions if row["workflow"] == "feedback" and row["target_id"] == case)
+    body = {"decision_id": decision["id"], "reason": "请重新核对合成依据。"}
+    resolver = tokens("super_admin_demo")
+    first = client.post(endpoint, headers=roles["reader"], json=body)
+    assert first.status_code == 201
+    initial = first.json()
+    retry = client.post(endpoint, headers=roles["reader"], json=body)
+    assert retry.status_code == 201 and retry.json() == initial
+    path = f"{endpoint}/{initial['id']}"
+    before = snapshot(WorkflowAppeal, initial["id"], "workflow_appeal")
+    assert client.post(endpoint, headers=roles["contributor"], json=body).status_code == 404
+    assert snapshot(WorkflowAppeal, initial["id"], "workflow_appeal") == before
+    outcome = {"outcome": "upheld", "reason": "合成复核维持原决定。"}
+    resolved = client.patch(path, headers=resolver, json=outcome)
+    assert resolved.status_code == 200
+    after = snapshot(WorkflowAppeal, initial["id"], "workflow_appeal")
+    replay = client.patch(path, headers=resolver, json=outcome)
+    assert replay.status_code == 200 and replay.json() == resolved.json()
+    assert snapshot(WorkflowAppeal, initial["id"], "workflow_appeal") == after
+    history = client.get(endpoint, headers=roles["reader"]).json()["appeals"]
+    assert [row for row in history if row["decision_id"] == decision["id"]] == [resolved.json()]
+    with SessionLocal() as db:
+        actions = db.scalars(select(OperationLog.action).where(
+            OperationLog.target_type == "workflow_appeal", OperationLog.target_id == str(initial["id"])
+        ).order_by(OperationLog.id)).all()
+    assert actions == ["workflow_appeal.open", "workflow_appeal.resolve"]

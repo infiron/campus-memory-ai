@@ -1,5 +1,9 @@
 # 本地验证记录
 
+## Phase 6A.5 focus and appeal acceptance
+
+Chrome verified D6A-03 focus restoration at desktop and 390 CSS px, appeal creation and resolution response loss, and AT-33 boundaries. The final focused backend group passed 15 tests with the existing warning. One earlier combined run failed in the citation concurrency fixture and was corrected by using an isolated synthetic decision without competing source data.
+
 ## Phase 6A.5 citation feedback acceptance
 
 Fresh 18-test selection passed with the existing warning. Separate Chrome evidence verified citation retry and guest login flows. Read-only SQLite verification found exactly one citation context for each intended report and none for the ordinary report.
