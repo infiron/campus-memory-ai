@@ -1,5 +1,9 @@
 # 跨学期课程经验可信评估与 AI 溯源问答平台
 
+## Phase 6A.5 continuation evidence
+
+Local verification advanced through targeted browser and backend cases. External acceptance remains open. The provider extraction probe intercepted the call offline and the physical mobile checklist remains pending.
+
 ## Phase 6A.5 targeted acceptance
 
 The targeted search experiment is closed and baseline search is retained. The advisory three-second target remains unmet. D6A-02 local evidence leaves CR-01–CR-08 external acceptance open. Physical mobile-browser coverage also remains outstanding.

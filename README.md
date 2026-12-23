@@ -1,5 +1,9 @@
 # 校园集体记忆 AI 传承助手
 
+## Phase 6A.5 continuation evidence
+
+Phase 6A remains open. Targeted testing verified seven more requirement rows and brought mandatory local acceptance to 158/236.
+
 ## Phase 6A.5 targeted acceptance
 
 The retained search implementation is the pre-experiment baseline. Phase 6A remains open with 151 of 236 mandatory local rows evidenced and 85 outstanding.

@@ -1,5 +1,9 @@
 # 本地验证记录
 
+## Phase 6A.5 continuation evidence
+
+The accepted checkpoint rerun passed five tests. The next focused group passed 54 tests. The updated acceptance module passed five tests including mocked extraction. Fresh Chrome covered overview navigation, search and audit recovery, desktop and 390 CSS px admin checklist checks, and experience-draft retry and account isolation.
+
 ## Phase 6A.5 targeted acceptance
 
 Restored search passed five focused tests, including exact parity and connected FI-3. Tests for authorization, bilingual search, maintenance and applicability passed 26 cases. Five additional focused tests passed for invalid Q&A input, ambiguity and clarification. Each run had one existing warning. The prior unified result and offline checkpoints remain historical evidence.

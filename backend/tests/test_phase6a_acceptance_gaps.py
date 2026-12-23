@@ -93,3 +93,71 @@ def test_qa_rejects_invalid_payload_before_retrieval_or_save(client, tokens, mon
         assert response.status_code in (404, 422), response.text
     with SessionLocal() as db:
         assert db.scalar(select(func.count(AnswerRecord.id))) == before
+
+
+def test_audit_recent_limit_scope_and_roles(client, tokens):
+    from app.models import OperationLog
+
+    admin = tokens("admin_demo")
+    path = "/api/admin/logs"
+    for role, status in ((None, 401), ("reader_demo", 403), ("contributor_demo", 403), ("reviewer_demo", 403)):
+        assert client.get(path, headers=tokens(role) if role else {}).status_code == status
+
+    with SessionLocal.begin() as db:
+        entries = [
+            OperationLog(action="acceptance.scope", target_type="system_setting", target_id="phase6a_cap")
+            for _ in range(101)
+        ]
+        db.add_all(entries)
+        db.flush()
+        ids = [entry.id for entry in reversed(entries)]
+
+    scope = {"target_type": "system_setting", "target_id": "phase6a_cap"}
+    try:
+        response = client.get(path, headers=admin, params=scope)
+        assert response.status_code == 200
+        payload = response.json()
+        assert payload["limit"] == 100 and payload["has_more"]["operation_logs"]
+        assert [item["id"] for item in payload["operation_logs"]] == ids[:100]
+        response = client.get(path, headers=admin, params=scope | {"limit": 500})
+        assert response.status_code == 200
+        assert not response.json()["has_more"]["operation_logs"]
+        assert [item["id"] for item in response.json()["operation_logs"]] == ids
+        denied = client.get(path, headers=admin, params=scope | {"limit": 501})
+        assert denied.status_code == 422
+        assert any(error["loc"] == ["query", "limit"] for error in denied.json()["detail"])
+    finally:
+        from sqlalchemy import delete
+
+        with SessionLocal.begin() as db:
+            db.execute(delete(OperationLog).where(OperationLog.id.in_(ids)))
+
+
+def test_extraction_sends_only_draft_inputs_and_preserves_original(client, tokens, monkeypatch):
+    import json
+
+    from app.models import Experience
+    from app.services import ai
+
+    course = next(item for item in client.get("/api/courses").json() if item["name"] == "线性代数")
+    owner = tokens("contributor_demo")
+    raw = "复习时用蓝色卡片整理例题。"
+    retained = {"difficulty": "未提及", "assignments": "未提及", "assessment": "未提及", "advice": raw}
+    outbound = []
+
+    async def capture(messages, *, temperature):
+        assert temperature == 0
+        outbound.append(json.loads(messages[1]["content"]))
+        return json.dumps(retained if len(outbound) == 1 else retained | {"advice": "虚构的项目要求。"})
+
+    monkeypatch.setattr(ai, "_chat", capture)
+    for mode in ("configured-model", "rule-fallback"):
+        draft = create_draft(client, owner, course_id=course["id"], raw_text=raw)
+        with SessionLocal() as db:
+            row = db.get(Experience, draft["id"])
+            assert row.original_raw_text == row.raw_text == raw
+            assert row.ai_mode == mode
+            assert row.advice != "虚构的项目要求。"
+            if mode == "configured-model":
+                assert row.advice == raw
+    assert outbound == [{"课程": "线性代数", "学期": "2026秋", "原文": raw}] * 2

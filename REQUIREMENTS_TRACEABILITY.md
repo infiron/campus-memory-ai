@@ -1,5 +1,9 @@
 # 需求追踪与实现状态（基线：项目需求规格说明书 V1.2，2026-12-07）
 
+## Phase 6A.5 continuation evidence
+
+Fresh evidence closes FR-01-10, FR-03-03, FR-13-03, FR-16-01, FR-16-02, FR-16-03 and FR-19-09. The matrix records 150 verified, 87 partial and 11 external-gate rows. Mandatory local acceptance is 158/236, with 78 outstanding.
+
 ## Phase 6A.5 targeted acceptance
 
 Fresh evidence closes AT-34, FR-01-03, FR-15-03 and AT-22. Overall verification is 143/248, or 143/237 outside the 11 external-gate rows. Mandatory local acceptance is 151/236. The batch matrix retains all 248 rows and AT-01–AT-52.
