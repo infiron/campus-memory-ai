@@ -1,5 +1,13 @@
 # Campus Memory AI development handover
 
+## Phase 6A.5 course workflow recovery
+
+Use the current 558f0bb checkpoint and preserve the pending feedback work. Continue FR-18-05 with citation feedback and appeal recovery. D6A-03 remains an approval gate for a separate focus-restoration change.
+
+## Phase 6A.5 feedback and protected-write acceptance
+
+Local commit 558f0bb checkpoints previously accepted source evidence. Protected write verification closes AT-09 and FR-10-03. Continue course edit and submission recovery in Chrome and request separate approval for D6A-03 focus restoration.
+
 ## Phase 6A.5 protected writes and source boundaries
 
 Local checkpoint b4d4df0 isolates the previously accepted documentation and tests. Continue remaining protected writes under AT-09 and FR-10-03, starting with feedback and appeal ownership and privileged source mutations. Experience edit and submit recovery now have browser evidence.

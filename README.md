@@ -1,5 +1,13 @@
 # 校园集体记忆 AI 传承助手
 
+## Phase 6A.5 course workflow recovery
+
+Phase 6A remains open with 168/236 mandatory local rows verified and 68 outstanding.
+
+## Phase 6A.5 feedback and protected-write acceptance
+
+Phase 6A remains open with 166/236 mandatory local rows accepted. The remaining 70 conditions include one confirmed keyboard focus defect.
+
 ## Phase 6A.5 protected writes and source boundaries
 
 Phase 6A remains open. The latest targeted checks close four more requirement rows and bring mandatory local acceptance to 162/236.

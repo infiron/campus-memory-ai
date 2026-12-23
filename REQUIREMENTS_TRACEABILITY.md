@@ -1,5 +1,13 @@
 # 需求追踪与实现状态（基线：项目需求规格说明书 V1.2，2026-12-07）
 
+## Phase 6A.5 course workflow recovery
+
+FR-19-04 and FR-06-02 are verified. The matrix records 160 verified, 76 partial, one confirmed defect and 11 external-gate rows.
+
+## Phase 6A.5 feedback and protected-write acceptance
+
+AT-09, FR-10-03, FR-11-02 and FR-11-05 are verified. The matrix records 158 verified, 78 partial, one confirmed defect and 11 external-gate rows. NFR-07 tracks D6A-03 and the distinct actual-mobile limitation.
+
 ## Phase 6A.5 protected writes and source boundaries
 
 FR-01-01, FR-07-01, FR-12-03 and AT-29 are verified. The matrix records 154 verified, 83 partially verified, and 11 external-gate rows. Mandatory local acceptance is 162/236, with 74 rows outstanding.

@@ -1,5 +1,13 @@
 # 跨学期课程经验可信评估与 AI 溯源问答平台
 
+## Phase 6A.5 course workflow recovery
+
+Local course-scope and recovery evidence advances Phase 6A. Physical mobile, D6A-03 and external gates remain open.
+
+## Phase 6A.5 feedback and protected-write acceptance
+
+Protected writes and feedback have additional local acceptance evidence. D6A-03 and actual mobile-browser evidence remain open. External delivery and model gates are unchanged.
+
 ## Phase 6A.5 protected writes and source boundaries
 
 Local source eligibility and validation evidence advances Phase 6A. Live provider, physical mobile and external delivery acceptance remain open.

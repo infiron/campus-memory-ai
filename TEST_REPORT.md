@@ -1,5 +1,13 @@
 # 本地验证记录
 
+## Phase 6A.5 course workflow recovery
+
+Fresh isolated selections passed 61 mixed-claim and Q&A tests and five scope tests with the existing warning. Chrome verified lost-response course edit and submission recovery and account isolation.
+
+## Phase 6A.5 feedback and protected-write acceptance
+
+Fresh selections passed 19 protected-write and feedback tests and 40 catalog, source and admin tests. Chrome confirmed ordinary feedback lost-response recovery, separate reports, account isolation and reviewer ordering. Source-detail Escape returned focus to BODY at desktop and 390 CSS px.
+
 ## Phase 6A.5 protected writes and source boundaries
 
 Fresh isolated selections passed 54 protected-write and related tests, 3 source-validation tests, and 7 eligibility and ranking tests, each with the existing warning. Chrome verified experience edit and submission response loss and same-name/disabled course filtering.
