@@ -1,5 +1,17 @@
 # 校园集体记忆 AI 传承助手
 
+## Phase 6A.5 targeted acceptance
+
+The retained search implementation is the pre-experiment baseline. Phase 6A remains open with 151 of 236 mandatory local rows evidenced and 85 outstanding.
+
+## Phase 6A exit review
+
+The Phase 6A exit assessment remains open. The latest matrix records 139 verified, 98 partial and 11 external-gate rows. The accompanying gap register lists the 89 rows with outstanding mandatory local evidence.
+
+## Phase 6A local acceptance in progress
+
+The administrator delivery checklist shows individual CR-01–CR-08 statuses. Search assembles response fields for the selected page after scoring and sorting all matches. See [TEST_REPORT.md](TEST_REPORT.md) for verified coverage and remaining acceptance work.
+
 ## Phase 6A.3 course draft retries
 
 If saving a new course application returns a connection error, retry from the same form with its original inputs. The browser reuses the same operation key and the server returns the existing application if the earlier save committed. If edits were made after an ambiguous error, restore the previous inputs or check My Records before starting another operation. Distinct drafts remain allowed. Duplicate formal applications are still rejected under the approved course rules.

@@ -1,5 +1,25 @@
 # 本地验证记录
 
+## Phase 6A.5 targeted acceptance
+
+Restored search passed five focused tests, including exact parity and connected FI-3. Tests for authorization, bilingual search, maintenance and applicability passed 26 cases. Five additional focused tests passed for invalid Q&A input, ambiguity and clarification. Each run had one existing warning. The prior unified result and offline checkpoints remain historical evidence.
+
+## Phase 6A exit review
+
+Fresh isolated focused evidence passed 39 tests with the existing warning. Two new paired runs measured 4.904 s to 4.556 s and 4.004 s to 4.370 s at five clients, with zero HTTP errors. Fresh compatibility checks preserved schema, sampled records and foreign keys. The prior unified run, accepted Chrome checks and both offline FI-3 demo stages are carried forward.
+
+## Phase 6A.3.4 targeted evidence
+
+- Focused backend run on an isolated copy passed 24 tests in 20.40 s with the existing Starlette/AnyIO deprecation warning.
+- The focused exact HTTP comparison against `f6c09c3` passed all 18 requests across anonymous and administrator access, ranking, pagination, empty results, and invalid parameters.
+- Headless Chrome at 1280 and 390 CSS px displayed all eight checklist rows without horizontal overflow or external success badges. Guest access was denied, the unauthenticated admin metrics API returned 401, Escape restored dialog trigger focus, and a simulated 503 recovered through page retry. The focused backend run also checked reader denial.
+- Both disposable FI-3 demo stages passed. The complete stage also produced feedback and a decision-linked appeal.
+
+- The unified suite completed with 419 passed, three opt-in Ollama skips, and the existing Starlette/AnyIO warning in 611.21 seconds. The connected FI-3 test was included.
+- Two startups of the isolated Phase 5D SQLite fixture preserved schema, sampled records and foreign-key integrity. Course draft replay retained one identity across lifespans.
+- Three additional disposable retry probes passed for course edit and submit conflicts, general feedback replay and intentional repeats, and concurrent account creation.
+- Two paired 638-source runs used the original workload and matched all 144 expanded baseline HTTP responses per optimized repetition. At five clients, P95 search latency was 3.894 s → 4.741 s and 4.284 s → 3.740 s. The advisory 3 s target remains open. The full run results and browser evidence are in the Phase 6A continuation bundle. Edge did not yield usable application evidence.
+
 ## Phase 6A.3 course draft and local acceptance
 
 | Check | Observed |

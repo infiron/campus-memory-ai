@@ -1,5 +1,13 @@
 # 跨学期课程经验可信评估与 AI 溯源问答平台
 
+## Phase 6A.5 targeted acceptance
+
+The targeted search experiment is closed and baseline search is retained. The advisory three-second target remains unmet. D6A-02 local evidence leaves CR-01–CR-08 external acceptance open. Physical mobile-browser coverage also remains outstanding.
+
+## Phase 6A exit review
+
+Local D6A-02 reporting is accepted. The underlying external CR gates require independent evidence. Phase 6B planning identifies a 30-case pinned-model evaluation, a capped fallback and retry budget, and two-person citation review. Provider revision, data authorization, quota and spending remain approval gates.
+
 ## Phase 6A delivery reporting
 
 管理与交付 displays separate CR-01–CR-08 states for CodeArts, cloud RDS, model services, Skills, Redis applicability, deployment and security, delivery and licensing, and cloud acceptance. Current local or mock evidence is identified in the relevant rows. Formal external verification remains pending.

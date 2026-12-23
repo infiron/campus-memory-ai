@@ -1,5 +1,17 @@
 # Campus Memory AI development handover
 
+## Phase 6A.5 targeted acceptance
+
+D6A-02 is checkpointed at 703f2a6. The approved rollback restored baseline search and closed the performance experiment. The next acceptance task is the AT-09 and FR-10-03 protected-route matrix. Phase 6B stays at its separate approval gate.
+
+## Phase 6A exit review
+
+Local checkpoint `703f2a6` records approved D6A-02. The search projection candidate remains uncommitted. Four paired runs had mixed P95 results and exceeded the advisory target. The recommendation is to restore baseline search after approval. Local evidence closure and FR-18-05 remain open.
+
+## Phase 6A continuation at `f6c09c3`
+
+The D6A-01 checkpoint is committed at `f6c09c3` on `rey`. Phase 6A.3.4A and Phase 6A.3.4B were approved after the historical review below. The delivery checklist now distinguishes the eight external requirements. The search change defers display-only projection until after pagination and preserves the existing request-local score groups. Cross-form retry verification, outstanding local evidence and unified acceptance remain open. Phases 6B–7 require separate approval.
+
 ## Phase 6A.3 review gate
 
 Baseline: clean local `rey` at `d0562ec`, with remote `rey` at `b1ae4ea`. D6A-01 is fixed using an optional UUID, owner and operation scope, an existing catalog write lock, and an audit receipt that commits with the draft. Replays read current state under the original identity and never rerun review or submission. Older records and unkeyed calls remain supported. Receipts follow existing audit retention. The new editor retains one attempt through a failure, rejects changed input for an unresolved attempt, and discards the in-page attempt on a new form, navigation or session switch. No schema change.

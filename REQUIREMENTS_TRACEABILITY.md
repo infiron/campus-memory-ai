@@ -1,5 +1,17 @@
 # 需求追踪与实现状态（基线：项目需求规格说明书 V1.2，2026-12-07）
 
+## Phase 6A.5 targeted acceptance
+
+Fresh evidence closes AT-34, FR-01-03, FR-15-03 and AT-22. Overall verification is 143/248, or 143/237 outside the 11 external-gate rows. Mandatory local acceptance is 151/236. The batch matrix retains all 248 rows and AT-01–AT-52.
+
+## Phase 6A exit review
+
+Direct regression evidence closes FR-01-07 and FR-15-02. The updated 248-entry matrix retains all AT-01–52 IDs. Overall verification is 139/248. Verification outside the 11 external-gate rows is 139/237. Mandatory local acceptance is 147/236, counting each row once and excluding NFR-05 as advisory. The 89 remaining mandatory local rows block the Phase 6A exit.
+
+## Phase 6A.3.4 reconciliation
+
+FR-18-07 is locally verified through separately rendered checklist states, admin access checks, and desktop and 390 CSS px Chrome evidence. CR-01–CR-08 remain external gates. FR-18-05 remains partial pending verification beyond the covered retry cases. The 248-row matrix now records 137 verified, 100 partially verified, zero confirmed defects, and 11 external gates. This is a requirements evidence rollup. Local acceptance completion requires verifying the local components of partial and external rows.
+
 ## Phase 6A.3 reconciliation
 
 All 248 detailed requirement rows and AT-01–52 were reconciled against the original V1.2 analysis and new evidence. The review bundle retains the original Chinese wording, prior evidence, local gaps and later gates.
