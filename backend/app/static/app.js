@@ -391,9 +391,14 @@ $("detail-dialog").addEventListener("close", () => {
   if ($("detail-dialog").open) return;
   const origin = sourceDetailOrigin;
   sourceDetailOrigin = undefined;
-  if (!origin || origin.token !== state.token || origin.sequence !== renderSequence) return;
+  restoreSourceDialogFocus(origin);
+});
+
+function restoreSourceDialogFocus(origin) {
+  if (!origin || origin.token !== state.token || origin.sequence !== renderSequence
+      || document.querySelector("dialog[open]")) return;
   const button = origin.button;
-  if (button.isConnected && !button.disabled && button.checkVisibility({visibilityProperty: true})) {
+  if (button?.isConnected && !button.disabled && button.checkVisibility({visibilityProperty: true})) {
     button.focus();
     return;
   }
@@ -402,7 +407,7 @@ $("detail-dialog").addEventListener("close", () => {
     heading.tabIndex = -1;
     heading.focus();
   }
-});
+}
 
 function showSourceDetail(item, button) {
   sourceDetailOrigin = {button, token: state.token, sequence: renderSequence};
@@ -950,7 +955,8 @@ host.innerHTML=pageHeading("SOURCE REGISTRY","来源管理",titles.sources[1])+f
   bindSourceDetails(host, true);
   host.querySelectorAll("[data-save-permission]").forEach(button => {
     button.addEventListener("click", () => readSourceForAction(
-      button, `/sources/${button.dataset.savePermission}/registry`, source => openSourcePermissionDialog(host, source)
+      button, `/sources/${button.dataset.savePermission}/registry`,
+      (source, opener) => openSourcePermissionDialog(host, source, opener)
     ));
   });
   host.querySelectorAll("[data-save-link-status]").forEach(button => {

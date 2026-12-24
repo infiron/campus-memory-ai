@@ -128,7 +128,13 @@ function openSourceRestorationDialog(host, source) {
   dialog.showModal();
 }
 
-function openSourcePermissionDialog(host, source) {
+function openSourcePermissionDialog(host, source, button) {
+  let origin = {button, token: state.token, sequence: renderSequence};
+  function restoreFocus() {
+    const previous = origin;
+    origin = undefined;
+    restoreSourceDialogFocus(previous);
+  }
   const dialog = document.createElement("dialog");
   dialog.className = "dialog-card wide-dialog";
   dialog.setAttribute("aria-labelledby", "source-permission-title");
@@ -187,7 +193,10 @@ function openSourcePermissionDialog(host, source) {
   dialog.querySelectorAll("[data-permission-close]").forEach(button => {
     button.addEventListener("click", () => dialog.close());
   });
-  dialog.addEventListener("close", () => dialog.remove());
+  dialog.addEventListener("close", () => {
+    dialog.remove();
+    restoreFocus();
+  });
 
   form.addEventListener("submit", async event => {
     event.preventDefault();
@@ -213,6 +222,7 @@ function openSourcePermissionDialog(host, source) {
         status.textContent = `许可已保存。目录刷新失败：${error.message}`;
       }
     }
+    if (!dialog.isConnected) restoreFocus();
   });
 
   sync();
