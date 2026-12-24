@@ -1,5 +1,9 @@
 # 跨学期课程经验可信评估与 AI 溯源问答平台
 
+## Phase 6A.5 permission focus and maintenance
+
+Local maintenance acceptance advanced without changing thresholds or source data rules. Mobile, final unified checks, and external gates remain open.
+
 ## Phase 6A.5 final write recovery groups
 
 FR-18-05 local retry acceptance is complete. Actual mobile, permission-editor focus remediation, final unified acceptance and external gates remain open.

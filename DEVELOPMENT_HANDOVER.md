@@ -1,5 +1,9 @@
 # Campus Memory AI development handover
 
+## Phase 6A.5 permission focus and maintenance
+
+Existing checkpoint e993bb3 records the accepted recovery evidence. Local 85ad359 isolates D6A-04. A maintenance source-detail opener omitted the trigger and still needs D6A-05 approval.
+
 ## Phase 6A.5 final write recovery groups
 
 Local checkpoint aa65704 records accepted reviewer and administrative evidence. The final FR-18-05 browser recovery groups passed. Continue keyboard workflows and seek separate approval for D6A-04 in the permission dialog.

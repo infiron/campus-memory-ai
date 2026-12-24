@@ -1,5 +1,9 @@
 # 本地验证记录
 
+## Phase 6A.5 permission focus and maintenance
+
+Fresh focused selection passed 22 tests with the existing warning. Chrome verified permission dialog exit and fallback, prior source-detail behavior, and maintenance cap, thresholds, role, error handling and audit checks. FR-06-09 also passed the separate Chrome Q&A loading, double-click, offline and timeout recovery checks.
+
 ## Phase 6A.5 final write recovery groups
 
 Fresh isolated selection passed 77 tests with the existing warning. Chrome and read-only SQLite verified source permission, withdrawal/reopen and catalog recovery. Permission editor Escape and Cancel reproduced loss of keyboard focus at desktop and 390 CSS px. FR-19-02 also passed the Chrome course application field checks.

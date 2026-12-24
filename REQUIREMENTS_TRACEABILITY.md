@@ -1,5 +1,9 @@
 # 需求追踪与实现状态（基线：项目需求规格说明书 V1.2，2026-12-07）
 
+## Phase 6A.5 permission focus and maintenance
+
+The 248-row matrix has 172 verified, 64 partial, one confirmed defect and 11 external gates. NFR-07 remains open for D6A-05, remaining keyboard journeys and actual mobile evidence.
+
 ## Phase 6A.5 final write recovery groups
 
 The 248-row matrix contains 168 verified, 68 partial, one confirmed defect and 11 external-gate rows. D6A-04 is tracked under NFR-07. D6A-03 remains accepted. FR-19-02 also passed the Chrome course application field checks.
