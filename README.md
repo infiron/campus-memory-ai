@@ -1,5 +1,9 @@
 # 校园集体记忆 AI 传承助手
 
+## Phase 6A.5 final write recovery groups
+
+Phase 6A remains open. FR-18-05, FR-05-10 and FR-20-02 are verified. Mandatory local acceptance is 176/236. FR-19-02 also passed the Chrome course application field checks.
+
 ## Phase 6A.5 reviewer and administrative recovery
 
 Phase 6A remains open. AT-03 is verified and mandatory local acceptance is 172/236, with 64 rows outstanding.

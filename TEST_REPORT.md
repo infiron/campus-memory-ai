@@ -1,5 +1,9 @@
 # 本地验证记录
 
+## Phase 6A.5 final write recovery groups
+
+Fresh isolated selection passed 77 tests with the existing warning. Chrome and read-only SQLite verified source permission, withdrawal/reopen and catalog recovery. Permission editor Escape and Cancel reproduced loss of keyboard focus at desktop and 390 CSS px. FR-19-02 also passed the Chrome course application field checks.
+
 ## Phase 6A.5 reviewer and administrative recovery
 
 The isolated focused group passed 44 tests with the existing warning. Chrome and read-only SQLite verified four reviewer outcomes and one transition per response-loss case, plus source invalidation and catalog deactivation. Chrome checked review keyboard navigation, validation and cancellation.

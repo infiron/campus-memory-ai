@@ -1,5 +1,9 @@
 # 跨学期课程经验可信评估与 AI 溯源问答平台
 
+## Phase 6A.5 final write recovery groups
+
+FR-18-05 local retry acceptance is complete. Actual mobile, permission-editor focus remediation, final unified acceptance and external gates remain open.
+
 ## Phase 6A.5 reviewer and administrative recovery
 
 Reviewer and privileged write evidence uses disposable synthetic records. Physical mobile, final local regression and external gates remain open.

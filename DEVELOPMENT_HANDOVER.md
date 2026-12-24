@@ -1,5 +1,9 @@
 # Campus Memory AI development handover
 
+## Phase 6A.5 final write recovery groups
+
+Local checkpoint aa65704 records accepted reviewer and administrative evidence. The final FR-18-05 browser recovery groups passed. Continue keyboard workflows and seek separate approval for D6A-04 in the permission dialog.
+
 ## Phase 6A.5 reviewer and administrative recovery
 
 Checkpoint 8e3ffae already preserves accepted appeal evidence. Reviewer decision, source invalidation and catalog deactivation recovery passed. Continue FR-18-05 with source permission changes and catalog edit recovery. NFR-07 stays partial.
