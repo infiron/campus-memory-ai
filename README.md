@@ -1,5 +1,9 @@
 # 校园集体记忆 AI 传承助手
 
+## Phase 6A.5 reviewer and administrative recovery
+
+Phase 6A remains open. AT-03 is verified and mandatory local acceptance is 172/236, with 64 rows outstanding.
+
 ## Phase 6A.5 focus and appeal acceptance
 
 Phase 6A remains open. D6A-03 is fixed, AT-33 is newly verified, and mandatory local acceptance is 171/236.

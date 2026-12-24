@@ -1,5 +1,9 @@
 # 跨学期课程经验可信评估与 AI 溯源问答平台
 
+## Phase 6A.5 reviewer and administrative recovery
+
+Reviewer and privileged write evidence uses disposable synthetic records. Physical mobile, final local regression and external gates remain open.
+
 ## Phase 6A.5 focus and appeal acceptance
 
 D6A-03 keyboard recovery passed local Chrome checks. Actual mobile-browser, live provider and external delivery acceptance remain open.

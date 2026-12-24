@@ -1,5 +1,9 @@
 # 本地验证记录
 
+## Phase 6A.5 reviewer and administrative recovery
+
+The isolated focused group passed 44 tests with the existing warning. Chrome and read-only SQLite verified four reviewer outcomes and one transition per response-loss case, plus source invalidation and catalog deactivation. Chrome checked review keyboard navigation, validation and cancellation.
+
 ## Phase 6A.5 focus and appeal acceptance
 
 Chrome verified D6A-03 focus restoration at desktop and 390 CSS px, appeal creation and resolution response loss, and AT-33 boundaries. The final focused backend group passed 15 tests with the existing warning. One earlier combined run failed in the citation concurrency fixture and was corrected by using an isolated synthetic decision without competing source data.

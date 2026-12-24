@@ -1,5 +1,9 @@
 # 需求追踪与实现状态（基线：项目需求规格说明书 V1.2，2026-12-07）
 
+## Phase 6A.5 reviewer and administrative recovery
+
+AT-03 is verified. The matrix has 164 verified, 73 partial and 11 external-gate rows. FR-18-05 is partial for remaining action-specific browser recovery.
+
 ## Phase 6A.5 focus and appeal acceptance
 
 AT-33 is verified. NFR-07 is partially verified after removing the D6A-03 defect status. The 248-row matrix has 163 verified, 74 partial and 11 external-gate entries.

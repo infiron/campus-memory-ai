@@ -1,5 +1,9 @@
 # Campus Memory AI development handover
 
+## Phase 6A.5 reviewer and administrative recovery
+
+Checkpoint 8e3ffae already preserves accepted appeal evidence. Reviewer decision, source invalidation and catalog deactivation recovery passed. Continue FR-18-05 with source permission changes and catalog edit recovery. NFR-07 stays partial.
+
 ## Phase 6A.5 focus and appeal acceptance
 
 Commit 24be05a checkpoints citation evidence. Commit 6dba24c isolates approved D6A-03. Continue FR-18-05 with browser review and administrative recovery and keep NFR-07 partial until remaining keyboard and actual mobile evidence is collected.
