@@ -122,7 +122,7 @@ function bindMaintenanceDetails(details, candidateId) {
     content.querySelectorAll("[data-maintenance-source]").forEach((button, index) => {
       button.addEventListener("click", () => readSourceForAction(button, path, current => {
         const source = current.sources.find(item => item.id === data.sources[index].id);
-        if (source) showSourceDetail(source);
+        if (source) showSourceDetail(source, button);
       }));
     });
     const history = content.querySelector("[data-maintenance-history]");
