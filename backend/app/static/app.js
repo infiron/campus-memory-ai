@@ -1008,7 +1008,7 @@ function credibilityTableBodies(rows) {
 }
 
 function credibilityTableRow(r) {
-  return `<tr><td><strong>${esc(r.source_code||r.id)} · ${esc(r.title)}</strong><div class="small muted" style="margin-top:5px">${esc(r.course_name||"")} ${esc(r.term||"")}</div>${r.duplicate_of_id?`<div style="margin-top:5px">${tag("转载已归并","purple")}</div>`:""}</td><td>${r.score_a == null ? "—" : `<strong>${r.score_a}</strong>
+  return `<tr><td><strong>${esc(r.source_code||r.id)} · ${esc(r.title)}</strong><div class="small muted" style="margin-top:5px;overflow-wrap:anywhere">${[r.school || "未指定学校", r.course_name || "未指定课程", r.term || "未指定学期"].map(esc).join(" · ")}</div>${r.duplicate_of_id?`<div style="margin-top:5px">${tag("转载已归并","purple")}</div>`:""}</td><td>${r.score_a == null ? "—" : `<strong>${r.score_a}</strong>
       <div class="small muted">${esc(agreementText(r.agreement))}</div>`}</td><td>${r.score_s == null ? "—" : `<strong>${r.score_s}</strong>${qualityScoreDetail(r.quality_breakdown?.traceability, "评分依据")}`}</td><td>${r.score_t == null ? "—" : `<strong>${r.score_t}</strong>${r.timeliness
       ? `<div class="small muted">${esc(timelinessText(r.timeliness))}</div>` : ""}`}</td><td>${r.score_d == null ? "—" : `<strong>${r.score_d}</strong>${qualityScoreDetail(r.quality_breakdown?.completeness, "评分依据")}`}</td><td>${r.score==null?"—":`<strong>${Number(r.score).toFixed(1)}</strong><div class="score-bar"><span style="width:${Math.max(0,Math.min(100,r.score))}%"></span></div>`}</td><td>${scorePill(r.score,r.grade)}${credibilityBadge(r)}${credibilityRank(r)}<div class="small muted" style="margin-top:5px;max-width:230px">${esc((r.limitations||[]).join("；"))}</div></td></tr>`;
 }
