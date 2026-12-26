@@ -205,33 +205,65 @@ def resolution_records(db: Session, feedback: Feedback, status: str, log_id: int
 FEEDBACK_HANDLE_ACTION = "feedback.handle"
 FEEDBACK_SUPPLEMENT_ACTION = "feedback.supplement"
 FEEDBACK_REOPEN_ACTION = "feedback.reopen"
-_SUPPLEMENT_DESCRIPTION_PREFIX = "feedback_supplement_description:"
+_PRIVATE_FEEDBACK_TEXT = {
+    FEEDBACK_SUPPLEMENT_ACTION: ("feedback_supplement_description:", "description"),
+    FEEDBACK_HANDLE_ACTION: ("feedback_handling_note:", "note"),
+}
 
 
-def record_supplement_description(db: Session, operation: OperationLog, description: str) -> None:
+def record_private_feedback_text(db: Session, operation: OperationLog, text: str) -> None:
+    prefix, field = _PRIVATE_FEEDBACK_TEXT[operation.action]
     db.flush()
-    # Reuse private key/value storage so supplement text stays separate without a schema change.
-    db.add(SystemSetting(key=f"{_SUPPLEMENT_DESCRIPTION_PREFIX}{operation.id}",
-                         value={"description": description}, updated_by=operation.actor_id))
+    # Keep case-history text separate from general audit details without a schema change.
+    db.add(SystemSetting(key=f"{prefix}{operation.id}", value={field: text}, updated_by=operation.actor_id))
 
 
 def operation_audit_details(row: OperationLog) -> dict:
-    if row.action != FEEDBACK_SUPPLEMENT_ACTION:
+    if row.action not in _PRIVATE_FEEDBACK_TEXT:
         return row.details
-    details = row.details or {}
-    return {key: details[key] for key in ("status", "previous_status", "requested_at") if key in details}
+    details = row.details if isinstance(row.details, dict) else {}
+    if row.action == FEEDBACK_SUPPLEMENT_ACTION:
+        return {key: details[key] for key in ("status", "previous_status", "requested_at") if key in details}
+    result = {}
+    if details.get("status") in ("maintained", "updated", "disputed", "withdrawn", "needs_more_evidence"):
+        result["status"] = details["status"]
+    if "resolution_log_id" in details and (details["resolution_log_id"] is None or type(details["resolution_log_id"]) is int):
+        result["resolution_log_id"] = details["resolution_log_id"]
+    if details.get("actor_type") == "system":
+        result["actor_type"] = "system"
+    if details.get("policy") == "feedback-governance-v1":
+        result["policy"] = details["policy"]
+    if type(details.get("report_id")) is int:
+        result["report_id"] = details["report_id"]
+    dispute = details.get("dispute")
+    if isinstance(dispute, dict):
+        safe = {key: dispute[key] for key in ("proof_id", "source_id", "previous_decision_id")
+                if key in dispute and (dispute[key] is None or type(dispute[key]) is int)}
+        for key, allowed in (("category", ("factual_conflict", "applicability", "provenance")),
+                             ("next_action", ("request_review", "retain_warning")), ("basis", ("unavailable",))):
+            if dispute.get(key) in allowed:
+                safe[key] = dispute[key]
+        version = dispute.get("source_version")
+        if isinstance(version, str) and re.fullmatch(r"[0-9a-f]{64}", version):
+            safe["source_version"] = version
+        result["dispute"] = safe
+    return result
 
 
-def _supplement_descriptions(db: Session, rows: list[OperationLog]) -> dict[int, str]:
-    descriptions = {row.id: (row.details or {}).get("description", "") for row in rows
-                    if row.action == FEEDBACK_SUPPLEMENT_ACTION}
-    if descriptions:
-        for key, value in db.execute(select(SystemSetting.key, SystemSetting.value).where(
-            SystemSetting.key.in_([f"{_SUPPLEMENT_DESCRIPTION_PREFIX}{row_id}" for row_id in descriptions])
-        )):
-            descriptions[int(key.removeprefix(_SUPPLEMENT_DESCRIPTION_PREFIX))] = value["description"]
-    return descriptions
-
+def _feedback_texts(db: Session, rows: list[OperationLog]) -> dict[int, str]:
+    texts = {}
+    keys = {}
+    for row in rows:
+        if row.action in _PRIVATE_FEEDBACK_TEXT:
+            prefix, field = _PRIVATE_FEEDBACK_TEXT[row.action]
+            keys[f"{prefix}{row.id}"] = (row.id, field)
+            details = row.details if isinstance(row.details, dict) else {}
+            texts[row.id] = details.get(field, "")
+    if keys:
+        for key, value in db.execute(select(SystemSetting.key, SystemSetting.value).where(SystemSetting.key.in_(keys))):
+            row_id, field = keys[key]
+            texts[row_id] = value[field]
+    return texts
 
 def feedback_events(feedback_id: int):
     return select(OperationLog).where(
@@ -253,9 +285,12 @@ def record_handling(db: Session, feedback: Feedback, *, status: str, note: str,
     ).values(status=status, handling_note=note, handled_by=actor_id, handled_at=utcnow(), resolution_log_id=resolution_id))
     if saved.rowcount != 1:
         return False
-    db.add(OperationLog(actor_id=actor_id, action=FEEDBACK_HANDLE_ACTION, target_type="feedback",
-                        target_id=str(feedback.id), result="success",
-                        details={"status": status, "note": note, "resolution_log_id": resolution_id, **(details or {})}))
+    operation = OperationLog(actor_id=actor_id, action=FEEDBACK_HANDLE_ACTION, target_type="feedback",
+                             target_id=str(feedback.id), result="success")
+    operation.details = {"status": status, "resolution_log_id": resolution_id, **(details or {})}
+    operation.details = operation_audit_details(operation)
+    db.add(operation)
+    record_private_feedback_text(db, operation, note)
     return True
 
 
@@ -264,7 +299,7 @@ def feedback_history(db: Session, feedback: Feedback) -> list[dict]:
         OperationLog.action.in_([FEEDBACK_HANDLE_ACTION, FEEDBACK_SUPPLEMENT_ACTION, FEEDBACK_REOPEN_ACTION])
     ).order_by(OperationLog.created_at, OperationLog.id)
     rows = list(db.scalars(statement))
-    descriptions = _supplement_descriptions(db, rows)
+    texts = _feedback_texts(db, rows)
     results = []
     for row in rows:
         is_review = row.action == FEEDBACK_HANDLE_ACTION
@@ -275,7 +310,7 @@ def feedback_history(db: Session, feedback: Feedback) -> list[dict]:
             "status": details.get("status"),
             **({"actor_type": "system"} if row.actor_id is None else
                {"actor_type": "staff"} if reopened or details.get("dispute") else {}),
-            "description": details.get("note", "") if is_review or reopened else descriptions[row.id],
+            "description": details.get("note", "") if reopened else texts[row.id],
             **({"dispute_status": details["dispute"]["next_action"]} if details.get("dispute") else {}),
             "created_at": row.created_at.isoformat(),
         })
@@ -294,4 +329,4 @@ def matching_supplement(db: Session, feedback_id: int, requested_at: str | None,
         OperationLog.action == FEEDBACK_SUPPLEMENT_ACTION,
         OperationLog.details["requested_at"].as_string() == requested_at,
     )))
-    return description in _supplement_descriptions(db, rows).values()
+    return description in _feedback_texts(db, rows).values()

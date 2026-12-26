@@ -177,7 +177,9 @@ def test_appeal_is_owner_only_and_keeps_original_decision(workflow):
     assert resolved.status_code == 200, resolved.text
     with SessionLocal() as db:
         assert db.get(Feedback, case).status == "maintained"
-        assert db.get(OperationLog, decision["id"]).details["note"] == "合成原有处理结论"
+        assert "note" not in db.get(OperationLog, decision["id"]).details
+    history = client.get(f"/api/feedback/{case}/history", headers=roles["reader"]).json()["results"]
+    assert history[-1]["description"] == "合成原有处理结论"
 
 
 def test_feedback_cap_two_distinct_gaps_survives_new_reply(workflow, monkeypatch):

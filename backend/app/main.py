@@ -47,7 +47,7 @@ from .services.feedback import (
     CitationReference, FeedbackID, FEEDBACK_SUPPLEMENT_ACTION, LEGACY_CONTEXT_MARKER,
     TARGET_UNAVAILABLE, citation_feedback_view, citation_snapshot, current_feedback_citation, feedback_digest,
     feedback_history, matching_supplement, needs_resolution, operation_audit_details, record_handling,
-    record_supplement_description, resolution_records, self_review, verified_citation,
+    record_private_feedback_text, resolution_records, self_review, verified_citation,
 )
 from .services.input_policy import privacy_warnings as _privacy_warnings, validate_source_url as _validate_source_url
 from .services.permission_records import (
@@ -1921,7 +1921,7 @@ def create_app() -> FastAPI:
             operation = _record_operation(db, owner_id, FEEDBACK_SUPPLEMENT_ACTION, "feedback", feedback_id, details={
                 "status": "pending", "previous_status": "needs_more_evidence", "requested_at": _iso(requested_at),
             })
-            record_supplement_description(db, operation, body.description)
+            record_private_feedback_text(db, operation, body.description)
             case = db.get(Feedback, feedback_id, populate_existing=True)
             workflow_queue.enqueue_feedback(db, case, user)
             db.commit()
@@ -2011,7 +2011,7 @@ def create_app() -> FastAPI:
                                actor_id=user.id, resolution_id=resolution_id, details=details):
             raise HTTPException(status_code=409, detail="反馈已更新，请刷新后重试")
         if feedback.target_type == "experience":
-            db.add(ReviewLog(reviewer_id=user.id, experience_id=feedback.target_id, action=f"feedback.{body.status}", reason=body.handling_note.strip()))
+            db.add(ReviewLog(reviewer_id=user.id, experience_id=feedback.target_id, action=f"feedback.{body.status}", reason=""))
         db.commit()
         db.refresh(feedback)
         return {"id": feedback.id, "status": feedback.status, "handling_note": feedback.handling_note,
@@ -2298,7 +2298,8 @@ def create_app() -> FastAPI:
             ],
             "review_logs": [
                 {"id": row.id, "reviewer_id": row.reviewer_id, "experience_id": row.experience_id,
-                 "action": row.action, "reason": row.reason, "created_at": _iso(row.created_at)}
+                 "action": row.action, "reason": "" if row.action.startswith("feedback.") else row.reason,
+                 "created_at": _iso(row.created_at)}
                 for row in review_rows[:limit]
             ],
             "limit": limit,
