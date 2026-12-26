@@ -46,7 +46,8 @@ from .services.claim_review import (
 from .services.feedback import (
     CitationReference, FeedbackID, FEEDBACK_SUPPLEMENT_ACTION, LEGACY_CONTEXT_MARKER,
     TARGET_UNAVAILABLE, citation_feedback_view, citation_snapshot, current_feedback_citation, feedback_digest,
-    feedback_history, matching_supplement, needs_resolution, record_handling, resolution_records, self_review, verified_citation,
+    feedback_history, matching_supplement, needs_resolution, operation_audit_details, record_handling,
+    record_supplement_description, resolution_records, self_review, verified_citation,
 )
 from .services.input_policy import privacy_warnings as _privacy_warnings, validate_source_url as _validate_source_url
 from .services.permission_records import (
@@ -385,7 +386,9 @@ def _experience_dict(exp: Experience, include_raw: bool = True) -> dict:
 
 
 def _record_operation(db: Session, actor_id: int | None, action: str, target_type: str, target_id, result="success", details=None):
-    db.add(OperationLog(actor_id=actor_id, action=action, target_type=target_type, target_id=str(target_id), result=result, details=details or {}))
+    row = OperationLog(actor_id=actor_id, action=action, target_type=target_type, target_id=str(target_id), result=result, details=details or {})
+    db.add(row)
+    return row
 
 
 def _experience_evidence_history(db: Session, experience_ids: list[int] | Select) -> dict[int, list[dict]]:
@@ -1915,11 +1918,10 @@ def create_app() -> FastAPI:
             Feedback.status == "needs_more_evidence", Feedback.handled_at == requested_at,
         ).values(status="pending", resolution_log_id=None).execution_options(synchronize_session=False))
         if saved.rowcount == 1:
-            _record_operation(db, owner_id, FEEDBACK_SUPPLEMENT_ACTION, "feedback", feedback_id, details={
-                "status": "pending", "previous_status": "needs_more_evidence",
-                "requested_at": _iso(requested_at), "description": body.description,
+            operation = _record_operation(db, owner_id, FEEDBACK_SUPPLEMENT_ACTION, "feedback", feedback_id, details={
+                "status": "pending", "previous_status": "needs_more_evidence", "requested_at": _iso(requested_at),
             })
-            db.flush()
+            record_supplement_description(db, operation, body.description)
             case = db.get(Feedback, feedback_id, populate_existing=True)
             workflow_queue.enqueue_feedback(db, case, user)
             db.commit()
@@ -2291,7 +2293,7 @@ def create_app() -> FastAPI:
         return {
             "operation_logs": [
                 {"id": row.id, "actor_id": row.actor_id, "action": row.action, "target_type": row.target_type,
-                 "target_id": row.target_id, "result": row.result, "details": row.details, "created_at": _iso(row.created_at)}
+                 "target_id": row.target_id, "result": row.result, "details": operation_audit_details(row), "created_at": _iso(row.created_at)}
                 for row in operation_rows[:limit]
             ],
             "review_logs": [

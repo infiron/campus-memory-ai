@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.orm import Session
 
-from ..models import AnswerRecord, EvidenceLink, Experience, Feedback, FeedbackCitationContext, OperationLog, SourceRecord, utcnow
+from ..models import AnswerRecord, EvidenceLink, Experience, Feedback, FeedbackCitationContext, OperationLog, SourceRecord, SystemSetting, utcnow
 from .ai_review import _source_version
 from .source_policy import VISIBLE_PERMISSIONS, ai_evidence_filters, public_source_filters
 
@@ -205,6 +205,32 @@ def resolution_records(db: Session, feedback: Feedback, status: str, log_id: int
 FEEDBACK_HANDLE_ACTION = "feedback.handle"
 FEEDBACK_SUPPLEMENT_ACTION = "feedback.supplement"
 FEEDBACK_REOPEN_ACTION = "feedback.reopen"
+_SUPPLEMENT_DESCRIPTION_PREFIX = "feedback_supplement_description:"
+
+
+def record_supplement_description(db: Session, operation: OperationLog, description: str) -> None:
+    db.flush()
+    # Reuse private key/value storage so supplement text stays separate without a schema change.
+    db.add(SystemSetting(key=f"{_SUPPLEMENT_DESCRIPTION_PREFIX}{operation.id}",
+                         value={"description": description}, updated_by=operation.actor_id))
+
+
+def operation_audit_details(row: OperationLog) -> dict:
+    if row.action != FEEDBACK_SUPPLEMENT_ACTION:
+        return row.details
+    details = row.details or {}
+    return {key: details[key] for key in ("status", "previous_status", "requested_at") if key in details}
+
+
+def _supplement_descriptions(db: Session, rows: list[OperationLog]) -> dict[int, str]:
+    descriptions = {row.id: (row.details or {}).get("description", "") for row in rows
+                    if row.action == FEEDBACK_SUPPLEMENT_ACTION}
+    if descriptions:
+        for key, value in db.execute(select(SystemSetting.key, SystemSetting.value).where(
+            SystemSetting.key.in_([f"{_SUPPLEMENT_DESCRIPTION_PREFIX}{row_id}" for row_id in descriptions])
+        )):
+            descriptions[int(key.removeprefix(_SUPPLEMENT_DESCRIPTION_PREFIX))] = value["description"]
+    return descriptions
 
 
 def feedback_events(feedback_id: int):
@@ -237,8 +263,10 @@ def feedback_history(db: Session, feedback: Feedback) -> list[dict]:
     statement = feedback_events(feedback.id).where(
         OperationLog.action.in_([FEEDBACK_HANDLE_ACTION, FEEDBACK_SUPPLEMENT_ACTION, FEEDBACK_REOPEN_ACTION])
     ).order_by(OperationLog.created_at, OperationLog.id)
+    rows = list(db.scalars(statement))
+    descriptions = _supplement_descriptions(db, rows)
     results = []
-    for row in db.scalars(statement):
+    for row in rows:
         is_review = row.action == FEEDBACK_HANDLE_ACTION
         details = row.details or {}
         reopened = row.action == FEEDBACK_REOPEN_ACTION
@@ -247,7 +275,7 @@ def feedback_history(db: Session, feedback: Feedback) -> list[dict]:
             "status": details.get("status"),
             **({"actor_type": "system"} if row.actor_id is None else
                {"actor_type": "staff"} if reopened or details.get("dispute") else {}),
-            "description": details.get("note" if is_review or reopened else "description", ""),
+            "description": details.get("note", "") if is_review or reopened else descriptions[row.id],
             **({"dispute_status": details["dispute"]["next_action"]} if details.get("dispute") else {}),
             "created_at": row.created_at.isoformat(),
         })
@@ -262,8 +290,8 @@ def feedback_history(db: Session, feedback: Feedback) -> list[dict]:
 
 
 def matching_supplement(db: Session, feedback_id: int, requested_at: str | None, description: str) -> bool:
-    return db.scalar(feedback_events(feedback_id).with_only_columns(OperationLog.id).where(
+    rows = list(db.scalars(feedback_events(feedback_id).where(
         OperationLog.action == FEEDBACK_SUPPLEMENT_ACTION,
         OperationLog.details["requested_at"].as_string() == requested_at,
-        OperationLog.details["description"].as_string() == description,
-    ).limit(1)) is not None
+    )))
+    return description in _supplement_descriptions(db, rows).values()
