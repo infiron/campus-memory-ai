@@ -1,5 +1,9 @@
 # 跨学期课程经验可信评估与 AI 溯源问答平台
 
+## Phase 6A.5 maintenance focus and answer presentation
+
+Synthetic local Q&A and maintenance dialog checks passed. Actual mobile, final unified checks, formal performance, independent AI quality and external gates remain open.
+
 ## Phase 6A.5 permission focus and maintenance
 
 Local maintenance acceptance advanced without changing thresholds or source data rules. Mobile, final unified checks, and external gates remain open.

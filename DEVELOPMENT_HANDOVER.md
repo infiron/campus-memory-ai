@@ -1,5 +1,9 @@
 # Campus Memory AI development handover
 
+## Phase 6A.5 maintenance focus and answer presentation
+
+Local 41a7bcb is the one-line D6A-05 code fix. The preceding dc28355 checkpoint contains accepted documentation. Continue Q&A scoring-rule and citation metadata checks. NFR-07 remains partial.
+
 ## Phase 6A.5 permission focus and maintenance
 
 Existing checkpoint e993bb3 records the accepted recovery evidence. Local 85ad359 isolates D6A-04. A maintenance source-detail opener omitted the trigger and still needs D6A-05 approval.

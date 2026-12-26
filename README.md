@@ -1,5 +1,9 @@
 # 校园集体记忆 AI 传承助手
 
+## Phase 6A.5 maintenance focus and answer presentation
+
+D6A-05 is fixed locally. FR-06-10 and FR-06-12 are verified. Phase 6A remains open with 183/236 mandatory local rows evidenced. FR-09-09 also passed with distinct current and fixed demo scoring descriptions.
+
 ## Phase 6A.5 permission focus and maintenance
 
 D6A-04 is fixed locally. AT-38, FR-15-01 and FR-15-05 are verified. Phase 6A remains open with 180/236 local rows accepted and 56 outstanding.

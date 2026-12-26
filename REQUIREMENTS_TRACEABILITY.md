@@ -1,5 +1,9 @@
 # 需求追踪与实现状态（基线：项目需求规格说明书 V1.2，2026-12-07）
 
+## Phase 6A.5 maintenance focus and answer presentation
+
+FR-06-10 and FR-06-12 are verified. The 248-row matrix has 175 verified, 62 partial and 11 external gates, with 53 mandatory local rows outstanding. FR-09-09 also passed with distinct current and fixed demo scoring descriptions.
+
 ## Phase 6A.5 permission focus and maintenance
 
 The 248-row matrix has 172 verified, 64 partial, one confirmed defect and 11 external gates. NFR-07 remains open for D6A-05, remaining keyboard journeys and actual mobile evidence.

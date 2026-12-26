@@ -1,5 +1,9 @@
 # 本地验证记录
 
+## Phase 6A.5 maintenance focus and answer presentation
+
+Fresh isolated selection passed 24 tests with the existing warning. Chrome verified maintenance dialog focus before and after, D6A-03 and D6A-04 regressions, local Q&A presentation and revoked historical citation handling. FR-09-09 also passed with distinct current and fixed demo scoring descriptions.
+
 ## Phase 6A.5 permission focus and maintenance
 
 Fresh focused selection passed 22 tests with the existing warning. Chrome verified permission dialog exit and fallback, prior source-detail behavior, and maintenance cap, thresholds, role, error handling and audit checks. FR-06-09 also passed the separate Chrome Q&A loading, double-click, offline and timeout recovery checks.
