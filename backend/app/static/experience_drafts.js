@@ -231,11 +231,11 @@ function bindExperienceDraftWorkflow(host, experience) {
       publication_authorized: fieldsForm.elements.publication_authorized.checked
     };
     runSave(fieldStatus, "正在提交审核…", async () => {
-      await api(`/experiences/${experience.id}/confirm`, { method: "POST", body });
+      const { experience: submitted } = await api(`/experiences/${experience.id}/confirm`, { method: "POST", body });
       experienceDraftChanges.delete(key);
       state.draft = null;
       await renderPage();
-      toast("已送审，未审核前不会公开。");
+      toast(`#EXP-${submitted.id} 已送审，未审核前不会公开。`);
     });
   });
 }
