@@ -355,8 +355,9 @@ function resultCard(item, index) {
     linkStatus,
     credibilityBadge(item)
   ].join("");
+  const limitations = [...new Set([...(item.limitations || []), item.permission_note].filter(Boolean))];
   return `<article class="result-item"><div class="result-top"><div><h3 class="result-title">${esc(item.title)}</h3><div class="result-meta"><span>${esc(sourceInfo)}</span><span>编号 ${esc(item.source_code || item.id)}</span>${item.timeliness?.date
-    ? `<span>${item.timeliness.basis === "experience_date" ? "经历日期" : "发布日期"} ${esc(item.timeliness.date)}</span>` : "<span>日期未注明</span>"}</div></div><div class="tag-line">${tags}${item.score != null ? scorePill(item.score,item.grade) : tag("未评分", "gray")}</div></div>${credibilityRank(item)}<p class="result-excerpt">${esc((item.content_excerpt || "该来源未登记可显示的正文。").slice(0,500))}</p><div class="result-actions"><button class="btn btn-ghost btn-inline" data-source-details="${item.id}">查看详情</button>${item.url ? `<a class="btn btn-ghost btn-inline" href="${esc(item.url)}" target="_blank" rel="noopener noreferrer">打开原始链接 ↗</a>` : ""}${item.scope_note ? `<span class="small muted">${esc(item.scope_note)}</span>` : ""}</div></article>`;
+    ? `<span>${item.timeliness.basis === "experience_date" ? "经历日期" : "发布日期"} ${esc(item.timeliness.date)}</span>` : "<span>日期未注明</span>"}</div></div><div class="tag-line">${tags}${item.score != null ? scorePill(item.score,item.grade) : tag("未评分", "gray")}</div></div>${credibilityRank(item)}<p class="result-excerpt">${esc((item.content_excerpt || "该来源未登记可显示的正文。").slice(0,500))}</p>${limitations.length ? `<p class="small muted">限制：${esc(limitations.join("；"))}</p>` : ""}<div class="result-actions"><button class="btn btn-ghost btn-inline" data-source-details="${item.id}">查看详情</button>${item.url ? `<a class="btn btn-ghost btn-inline" href="${esc(item.url)}" target="_blank" rel="noopener noreferrer">打开原始链接 ↗</a>` : ""}${item.scope_note ? `<span class="small muted">${esc(item.scope_note)}</span>` : ""}</div></article>`;
 }
 async function readSourceForAction(button, path, show) {
   const token = state.token, sequence = renderSequence;
