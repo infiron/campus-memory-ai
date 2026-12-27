@@ -46,6 +46,7 @@ ENUMS = {
     "actor_type": {"system"}, "decision": words("maintained needs_more_evidence follow_up"),
     "basis_action": words("reuse replace"),
 }
+ENUMS["previous_status"] = ENUMS["status"]
 DATE_KEYS = words("publication_authorized_at requested_at experience_date reviewed_at verified_at")
 
 

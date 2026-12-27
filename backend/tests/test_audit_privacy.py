@@ -1,6 +1,14 @@
 from app.database import SessionLocal
+from app.audit_privacy import audit_details
 from app.models import OperationLog, ReviewLog
 from test_course_management import course_fields
+
+
+def test_previous_feedback_status_is_limited_to_known_states():
+    assert audit_details("feedback.supplement", {
+        "status": "pending", "previous_status": "needs_more_evidence", "description": "private text",
+    }) == {"status": "pending", "previous_status": "needs_more_evidence"}
+    assert audit_details("feedback.supplement", {"previous_status": "private@example.org"}) == {}
 
 
 def test_general_audit_redacts_new_and_legacy_decisions(client, tokens):
