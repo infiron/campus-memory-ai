@@ -1174,7 +1174,10 @@ def create_app() -> FastAPI:
             visited.add(duplicate_id)
             parent = db.get(SourceRecord, duplicate_id)
             if not parent:
-                raise HTTPException(status_code=404, detail="重复来源指向的原始来源不存在")
+                raise HTTPException(
+                    status_code=404, detail="重复来源指向的原始来源不存在",
+                    headers={"X-Validation-Field": "duplicate_of_id"},
+                )
             if (parent.school, parent.course_id, parent.course_name, parent.term, parent.claim_group) != (
                 school, body.course_id, course_name, body.term, body.claim_group
             ):

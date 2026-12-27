@@ -150,7 +150,10 @@ def test_canonical_registration_rejects_invalid_references_without_creating_sour
     upload = PAYLOAD | BASIS | {"title": "非法转载校验", "term": "2026春"}
     assert client.get(f"/api/sources/{repost['id']}").status_code == 404
     assert client.post("/api/sources", headers=admin, json=upload | {"duplicate_of_id": 2**63}).status_code == 422
-    assert client.post("/api/sources", headers=admin, json=upload | {"duplicate_of_id": 2**63 - 1}).status_code == 404
+    missing = client.post("/api/sources", headers=admin, json=upload | {"duplicate_of_id": 2**63 - 1})
+    assert missing.status_code == 404
+    assert missing.headers["X-Validation-Field"] == "duplicate_of_id"
+    assert missing.json()["detail"] == "重复来源指向的原始来源不存在"
     with SessionLocal() as db:
         db.get(SourceRecord, original["id"]).duplicate_of_id = repost["id"]
         db.commit()
