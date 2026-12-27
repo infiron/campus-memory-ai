@@ -340,7 +340,9 @@ def test_withdrawn_experience_reopens_privately_and_requires_fresh_approval(clie
     audit = client.get("/api/admin/logs", headers=admin,
                        params={"target_type": "experience", "target_id": experience_id}).json()
     entries = [row for row in audit["operation_logs"] if row["action"] == "experience.reopen_revision"]
-    assert len(entries) == 1 and entries[0]["details"]["withdrawal_reason"] == withdraw["reason"]
+    assert len(entries) == 1 and "withdrawal_reason" not in entries[0]["details"]
+    history = client.get(f"/api/admin/logs/{entries[0]['id']}/domain-history", headers=admin).json()
+    assert history["details"]["withdrawal_reason"] == withdraw["reason"]
 
     assert client.post(review, headers=reviewer, json=withdraw).status_code == 200
     with SessionLocal() as db:
@@ -443,7 +445,9 @@ def test_rejected_experience_can_only_be_reopened_by_administrators(client, toke
     audit = client.get("/api/admin/logs", headers=admin,
                        params={"target_type": "experience", "target_id": exp_id}).json()["operation_logs"]
     reopened, = [row for row in audit if row["action"] == "experience.reopen_rejected"]
-    assert reopened["details"]["rejection_reason"] == rejected["reason"]
+    assert "rejection_reason" not in reopened["details"]
+    history = client.get(f"/api/admin/logs/{reopened['id']}/domain-history", headers=admin).json()
+    assert history["details"]["rejection_reason"] == rejected["reason"]
 
 
 @pytest.mark.parametrize(("conflict", "course_change"), [(False, False), (True, False), (False, True), (True, True)])
@@ -484,9 +488,11 @@ def test_approval_requires_reason_only_for_selected_flags(client, tokens, course
         assert (source.unresolved_conflict, source.major_course_change) == (conflict, course_change)
     audit = client.get("/api/admin/logs", headers=admin, params=audit_params).json()
     operation, = [row for row in audit["operation_logs"] if row["action"] == "experience.approve"]
-    assert operation["details"] == {"reason": reason, "claim_group": group, **flags}
+    assert operation["details"] == flags
+    history = client.get(f"/api/admin/logs/{operation['id']}/domain-history", headers=admin).json()
+    assert history["details"] == {"reason": reason, "claim_group": group, **flags}
     review_log, = [row for row in audit["review_logs"] if row["action"] == "approve"]
-    assert review_log["reason"] == reason
+    assert review_log["reason"] == ""
 
 
 @pytest.mark.parametrize("legacy", [False, True])
@@ -702,4 +708,6 @@ def test_concurrent_withdrawal_updates_public_views_and_audit_once(client, token
                                                     OperationLog.target_id == str(experience_id),
                                                     OperationLog.action == "experience.unpublish")).all()
         assert len(review_rows) == len(logs) == 1
-        assert review_rows[0].reason == logs[0].details["reason"] == body["reason"]
+        from app.audit_privacy import domain_details
+        assert review_rows[0].reason == domain_details(db, logs[0])["reason"] == body["reason"]
+        assert "reason" not in logs[0].details

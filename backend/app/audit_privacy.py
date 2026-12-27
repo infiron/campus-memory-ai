@@ -31,7 +31,7 @@ FIELDS = {
     "workflow_appeal": "decision_id workflow target_id status",
 }
 NESTED = words("previous new claim_review previous_claim_review invalidated_claim_review quality_review previous_quality_review previous_permission_record permission_record restoration dispute candidate execution old_weights new_weights")
-KEYS = words("id active version scope origin original_source_id reviewed_by reviewed_at verified_by verified_at source_id proof_id previous_decision_id category next_action source_version permission evidence_id report_id application_id status type source_ids decision_id action executed mode")
+KEYS = words("id active version scope origin original_source_id reviewed_by reviewed_at verified_by verified_at source_id proof_id previous_decision_id category next_action source_version permission evidence_id report_id application_id status type source_ids decision_id action executed mode confirm_reviewed basis_action previous_permission_record permission_record course_id experience_id")
 ENUMS = {
     "scope": words("term_specific general_advice"), "origin": words("independent shared unverified"),
     "category": words("factual_conflict applicability provenance"), "next_action": words("request_review retain_warning"),
@@ -43,6 +43,7 @@ ENUMS = {
     "before": words("draft pending pending_review pending_admin returned rejected approved"),
     "after": words("draft pending pending_review pending_admin returned rejected approved"),
     "actor_type": {"system"}, "decision": words("maintained needs_more_evidence follow_up"),
+    "basis_action": words("reuse replace"),
 }
 DATE_KEYS = words("publication_authorized_at requested_at experience_date reviewed_at verified_at")
 
