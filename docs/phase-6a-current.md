@@ -1,11 +1,9 @@
 # Phase 6A current checkpoint
 
-Phase 6A remains open. D6A-19 is accepted at `966248b`. Closed FR-05-02, FR-18-04, NFR-01. The focused candidate evidence is in the batch progress record and matrix under the existing Targeted acceptance folder.
+Phase 6A remains open. D6A-20 is accepted at `166a614` and D6A-21 at `847d49c`. FR-18-02, FR-18-03 and AT-39 are verified. The batch matrix and progress record cite the focused Edge and pytest evidence.
 
-**Totals.** 210/248 verified overall, 210/237 excluding external gates, 218/236 mandatory local rows closed. 18 mandatory local gaps remain.
+**Totals.** 213/248 verified overall, 213/237 excluding external gates, and 221/236 mandatory local rows closed. 15 mandatory local gaps remain, ten owner-dependent and five external.
 
-**Local blockers.** FR-18-02 is blocked by D6A-20. FR-18-03 and AT-39 are blocked by D6A-21. See the gap register for the remaining classifications. Edge provided responsive evidence after bounded Chrome diagnostics.
+**Owner gates.** Confirm the local Linux Docker context and target platform, approved Python base repository and platform digest, effective pip index and distribution decision. Follow the existing owner checklist and final acceptance sequence for Docker, historical SQLite, physical mobile and keyboard, authorized review/load evaluation and final candidate sign-off. Release and Azure require separate authorization.
 
-**Owner gates.** Confirm the approved local Docker engine/context, `python:3.12-slim` base and package index, and prototype distribution/license decision in the existing owner checklist. Review the two separately scoped defects before final freeze. The established sequence covers historical SQLite fixtures, physical mobile, authorized review/load evidence and final candidate sign-off. Release and Azure remain separate authorization gates.
-
-**Preserved evidence.** FR-13-01/02, FR-05-03, FI-3 and accepted delivery evidence retain their disposition. The preceding checkpoint is `79c1a47`.
+**Preserved evidence.** Accepted audit, FI-3, authorization, accessibility and delivery evidence remains applicable. See the existing Targeted acceptance folder. The preceding checkpoint is `0e1561e`.
