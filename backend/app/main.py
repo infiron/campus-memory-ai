@@ -42,7 +42,7 @@ from .services.ai_review_decision import (
 from .services.publication import experience_metadata as _experience_metadata, make_internal_source
 from .services.automatic_publication import requires_governance_restore
 from .services.claim_review import (
-    UNSPECIFIED, comparison_text,
+    UNSPECIFIED, comparison_text, known_term,
     ClaimMatches, ClaimReviewInput, ClaimReviewUpdate, claim_review_record, review_suggestions, score_eligibility_reason,
 )
 from .services.feedback import (
@@ -1024,6 +1024,8 @@ def create_app() -> FastAPI:
             group = body.claim_group.strip()
             if len(group) < 2 or comparison_text(group) in UNSPECIFIED | {"general_course_experience"}:
                 raise HTTPException(status_code=422, detail="通过发布前，审核员需填写该资料所支持的具体主张/主题组，避免把不同主张混算为独立证据")
+            if not known_term(exp.term) and not (body.claim_review and body.claim_review.scope == "general_advice"):
+                raise HTTPException(422, "适用学期不明确，请核实学期或明确审核为一般建议。")
             exp.status = "published"
             exp.review_reason = reason
             details.update(claim_group=group, unresolved_conflict=body.unresolved_conflict,
