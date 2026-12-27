@@ -345,17 +345,18 @@ function credibilityRank(item) {
 }
 
 function resultCard(item, index) {
-  const sourceInfo = `${sourceTypeLabel(item.source_type)}${item.course_name ? " · " + item.course_name : ""}${item.term ? " · " + item.term : ""}`;
+  const sourceInfo = [sourceTypeLabel(item.source_type), item.school || "学校未注明", item.course_name || "课程未指定", item.term || "学期未注明"].join(" · ");
   const linkStatus = item.url ? tag(linkStatusLabels[item.link_status] || "链接状态未知",
     item.link_status === "verified" ? "green" : "amber") : "";
   const tags = [
     item.demo_data ? tag("演示数据", "amber") : "",
     item.navigation_only ? tag("仅链接导航", "gray") : "",
+    tag(permissionLabels[item.permission] || "许可未注明", "blue"),
     linkStatus,
     credibilityBadge(item)
   ].join("");
   return `<article class="result-item"><div class="result-top"><div><h3 class="result-title">${esc(item.title)}</h3><div class="result-meta"><span>${esc(sourceInfo)}</span><span>编号 ${esc(item.source_code || item.id)}</span>${item.timeliness?.date
-    ? `<span>${item.timeliness.basis === "experience_date" ? "经历日期" : "发布日期"} ${esc(item.timeliness.date)}</span>` : ""}</div></div><div class="tag-line">${tags}${item.score != null ? scorePill(item.score,item.grade) : tag("未评分", "gray")}</div></div>${credibilityRank(item)}<p class="result-excerpt">${esc((item.content_excerpt || "该来源未登记可显示的正文。").slice(0,500))}</p><div class="result-actions"><button class="btn btn-ghost btn-inline" data-source-details="${item.id}">查看详情</button>${item.url ? `<a class="btn btn-ghost btn-inline" href="${esc(item.url)}" target="_blank" rel="noopener noreferrer">打开原始链接 ↗</a>` : ""}${item.scope_note ? `<span class="small muted">${esc(item.scope_note)}</span>` : ""}</div></article>`;
+    ? `<span>${item.timeliness.basis === "experience_date" ? "经历日期" : "发布日期"} ${esc(item.timeliness.date)}</span>` : "<span>日期未注明</span>"}</div></div><div class="tag-line">${tags}${item.score != null ? scorePill(item.score,item.grade) : tag("未评分", "gray")}</div></div>${credibilityRank(item)}<p class="result-excerpt">${esc((item.content_excerpt || "该来源未登记可显示的正文。").slice(0,500))}</p><div class="result-actions"><button class="btn btn-ghost btn-inline" data-source-details="${item.id}">查看详情</button>${item.url ? `<a class="btn btn-ghost btn-inline" href="${esc(item.url)}" target="_blank" rel="noopener noreferrer">打开原始链接 ↗</a>` : ""}${item.scope_note ? `<span class="small muted">${esc(item.scope_note)}</span>` : ""}</div></article>`;
 }
 async function readSourceForAction(button, path, show) {
   const token = state.token, sequence = renderSequence;
