@@ -23,13 +23,13 @@ FIELDS = {
     "user": "roles old_roles new_roles status old_status new_status old_active new_active must_change_password",
     "scoring_config": "old_weights old_version new_weights new_version",
     "feedback": "status previous_status requested_at resolution_log_id actor_type policy report_id dispute decision_id proof_id source_id answer_id original_id replacement_id",
-    "feedback_governance": "actor_type policy report_id decision_id proof_id source_id status",
+    "feedback_governance": "actor_type report_id decision_id proof_id source_id status",
     "maintenance": "candidate decision",
-    "ai_review": "job_id revision attempts policy_version",
+    "ai_review": "job_id revision attempts",
     "ai4": "policy revision report_id",
     "ai_credibility": "review_id report_id claim_id policy_version revision_id",
-    "ai_workflow": "task_id initiated_by state attempts workflow target_id revision",
-    "workflow_appeal": "decision_id workflow target_id status",
+    "ai_workflow": "task_id initiated_by attempts workflow target_id revision",
+    "workflow_appeal": "decision_id target_id status",
 }
 NESTED = words("previous new claim_review previous_claim_review invalidated_claim_review quality_review previous_quality_review previous_permission_record permission_record restoration dispute candidate execution old_weights new_weights")
 KEYS = words("id active version scope origin original_source_id reviewed_by reviewed_at verified_by verified_at source_id proof_id previous_decision_id category next_action source_version permission evidence_id report_id application_id status type source_ids decision_id action executed mode confirm_reviewed basis_action previous_permission_record permission_record course_id experience_id")
@@ -79,6 +79,35 @@ def _value(key, value, depth=0):
 _OMIT = object()
 
 
+STRUCTURED_FIELDS = {
+    "workflow_appeal": {
+        "workflow": words("experience course_application feedback"),
+        "outcome": words("upheld revalidation_needed restoration_review"),
+    },
+    "ai_review": {"policy_version": words("shadow-v1 shadow-v2 shadow-v3 shadow-v4.2")},
+    "ai_credibility.activate": {"source_id": None, "confirmation_ids": None, "rule_version": None},
+    "ai_workflow": {
+        "actor_type": words("human system"),
+        "policy": {"synthetic-workflow-v1"},
+        "state": words("queued running held stale completed"),
+    },
+    "feedback_governance": {
+        "receipt_id": None, "affected_id": None, "affected_type": words("source experience"),
+        "policy": {"feedback-governance-v1"},
+    },
+}
+
+
+def _structured_value(key, value, choices):
+    if choices is not None:
+        return isinstance(value, str) and value in choices
+    if key == "rule_version":
+        return isinstance(value, str) and re.fullmatch(RULE_VERSION_PATTERN, value)
+    if key == "confirmation_ids":
+        return isinstance(value, list) and 1 <= len(value) <= 24 and all(type(v) is int and v > 0 for v in value)
+    return type(value) is int and value > 0
+
+
 def audit_details(action, details):
     if not isinstance(details, dict):
         return {}
@@ -95,8 +124,11 @@ def audit_details(action, details):
         if "policy" in details:
             result["policy"] = details["policy"]
         return result
-    return {k: clean for k, v in details.items() if k in allowed
-            and (clean := _value(k, v)) is not _OMIT}
+    structured = STRUCTURED_FIELDS.get(action, STRUCTURED_FIELDS.get(family, {}))
+    return {
+        k: clean for k, v in details.items() if k in allowed and k not in structured
+        and (clean := _value(k, v)) is not _OMIT
+    } | {k: v for k, v in details.items() if k in structured and _structured_value(k, v, structured[k])}
 
 
 def record_domain_details(db, operation, details):

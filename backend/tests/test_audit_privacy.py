@@ -44,3 +44,21 @@ def test_general_audit_redacts_new_and_legacy_decisions(client, tokens):
     assert legacy["operation_logs"][0]["details"] == {"claim_review": {"scope": "term_specific"}}
     assert mark not in str(client.get("/api/admin/logs", headers=admin, params={"target_type": "experience", "target_id": created}).json())
     assert client.get("/api/admin/logs", headers=owner).status_code == 403
+
+def test_structured_audit_fields_reject_untrusted_values_and_stay_in_family():
+    private = "private@example.org"
+    assert audit_details("workflow_appeal.resolve", {"workflow": private, "outcome": 1, "reason": private}) == {}
+    assert audit_details("ai_review.completed", {"policy_version": "shadow-v99"}) == {}
+    assert audit_details("ai_credibility.activate", {
+        "source_id": True, "confirmation_ids": [1, True], "rule_version": private,
+    }) == {}
+    assert audit_details("ai_workflow.claimed", {
+        "actor_type": "system", "policy": "synthetic-workflow-v1", "state": "running", "reason": private,
+    }) == {"actor_type": "system", "policy": "synthetic-workflow-v1", "state": "running"}
+    assert audit_details("feedback_governance.suspend", {
+        "receipt_id": 1, "affected_type": "experience", "affected_id": 2, "policy": "feedback-governance-v1",
+    }) == {"receipt_id": 1, "affected_type": "experience", "affected_id": 2, "policy": "feedback-governance-v1"}
+    assert audit_details("feedback_governance.request_evidence", {
+        "receipt_id": 0, "affected_type": private, "affected_id": "2", "policy": private,
+    }) == {}
+    assert audit_details("feedback.handle", {"actor_type": "human", "receipt_id": 1, "policy": "feedback-governance-v1"}) == {}
