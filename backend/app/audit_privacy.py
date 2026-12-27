@@ -26,7 +26,7 @@ FIELDS = {
     "feedback_governance": "actor_type policy report_id decision_id proof_id source_id status",
     "maintenance": "candidate decision",
     "ai_review": "job_id revision attempts policy_version",
-    "ai4": "policy revision",
+    "ai4": "policy revision report_id",
     "ai_credibility": "review_id report_id claim_id policy_version revision_id",
     "ai_workflow": "task_id initiated_by state attempts workflow target_id revision",
     "workflow_appeal": "decision_id workflow target_id status",
@@ -86,6 +86,15 @@ def audit_details(action, details):
     if family not in FIELDS:
         family = action.split(".", 1)[0]
     allowed = words(FIELDS.get(family, ""))
+    if family == "ai4":
+        details = {k: v for k, v in details.items()
+                   if (k != "report_id" or type(v) is int and v > 0)
+                   and (k != "policy" or v in ("synthetic-decision-v1", "synthetic-mixed-decision-v1"))}
+        result = {k: clean for k, v in details.items() if k in allowed and k != "policy"
+                  and (clean := _value(k, v)) is not _OMIT}
+        if "policy" in details:
+            result["policy"] = details["policy"]
+        return result
     return {k: clean for k, v in details.items() if k in allowed
             and (clean := _value(k, v)) is not _OMIT}
 
