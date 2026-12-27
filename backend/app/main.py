@@ -345,11 +345,11 @@ def _experience_course_locked(exp: Experience) -> bool:
     return exp.source is not None or exp.published_metadata is not None or exp.status == "published"
 
 
-def _experience_metadata_comparison(exp: Experience) -> dict | None:
+def _experience_metadata_comparison(exp: Experience, *, original: bool = False) -> dict | None:
     current = _experience_metadata(exp)
-    previous = exp.published_metadata
-    baseline = "published" if previous or exp.source else "original"
-    if not previous and exp.source:
+    previous = None if original else exp.published_metadata
+    baseline = "published" if not original and (previous or exp.source) else "original"
+    if not original and not previous and exp.source:
         occurrence = source_occurrence_date(exp.source)
         previous = {
             "course_id": exp.source.course_id, "course_name": exp.source.course_name, "school": exp.source.school,
@@ -1122,7 +1122,10 @@ def create_app() -> FastAPI:
         revisions = _experience_revision_history(db, ids)
         return {
             "results": [dict(_experience_dict(row), original_raw_text=row.original_raw_text or row.raw_text,
-                             metadata_comparison=_experience_metadata_comparison(row) if queue_status == "pending_review" else None,
+                             metadata_comparison=_experience_metadata_comparison(row) or (
+                                 _experience_metadata_comparison(row, original=True)
+                                 if queue_status != "pending_review" else None
+                             ),
                              evidence_requests=evidence.get(row.id, []),
                              reopen_block_reason=_reopen_revision_block(row, user.id)
                              if queue_status in {"withdrawn", "rejected"} else None,
