@@ -8,6 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload
 
 from .database import get_db
+from .audit_privacy import domain_details, record_domain_details
 from .models import OperationLog, SourceRecord, User, utcnow
 from .security import require_roles
 from .services.retrieval import source_dict, tokenize
@@ -124,9 +125,10 @@ def current_candidate(db, candidate_id):
     return candidate, sources
 
 
-def serialize_review(log):
+def serialize_review(db, log):
+    details = domain_details(db, log)
     return {"id": log.id, "actor_id": log.actor_id, "created_at": log.created_at.isoformat() + "Z",
-            "decision": log.details["decision"], "reason": log.details["reason"]}
+            "decision": details["decision"], "reason": details["reason"]}
 
 
 @router.get("/candidates")
@@ -152,7 +154,7 @@ def get_candidate(candidate_id: CandidateID, db: Session = Depends(get_db), _: U
         ).order_by(OperationLog.id.desc()).limit(HISTORY_LIMIT + 1)
     ).all()
     return {"sources": [source_dict(db, source) for source in sources],
-            "reviews": [serialize_review(log) for log in rows[:HISTORY_LIMIT]],
+            "reviews": [serialize_review(db, log) for log in rows[:HISTORY_LIMIT]],
             "history_limit": HISTORY_LIMIT, "has_more": len(rows) > HISTORY_LIMIT}
 
 
@@ -169,7 +171,7 @@ def record_review(
         details={"candidate": candidate, **body.model_dump()},
     )
     db.add(log)
-    db.flush()
-    review = serialize_review(log)
+    record_domain_details(db, log, log.details)
+    review = serialize_review(db, log)
     db.commit()
     return review

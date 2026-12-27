@@ -208,6 +208,7 @@ FEEDBACK_REOPEN_ACTION = "feedback.reopen"
 _PRIVATE_FEEDBACK_TEXT = {
     FEEDBACK_SUPPLEMENT_ACTION: ("feedback_supplement_description:", "description"),
     FEEDBACK_HANDLE_ACTION: ("feedback_handling_note:", "note"),
+    FEEDBACK_REOPEN_ACTION: ("feedback_reopening_note:", "note"),
 }
 
 
@@ -222,6 +223,9 @@ def operation_audit_details(row: OperationLog) -> dict:
     if row.action not in _PRIVATE_FEEDBACK_TEXT:
         return row.details
     details = row.details if isinstance(row.details, dict) else {}
+    if row.action == FEEDBACK_REOPEN_ACTION:
+        return {key: details[key] for key in ("status", "previous_status", "decision_id", "proof_id", "appeal_id",
+                "evidence_source_id", "evidence_version") if key in details}
     if row.action == FEEDBACK_SUPPLEMENT_ACTION:
         return {key: details[key] for key in ("status", "previous_status", "requested_at") if key in details}
     result = {}
@@ -310,7 +314,7 @@ def feedback_history(db: Session, feedback: Feedback) -> list[dict]:
             "status": details.get("status"),
             **({"actor_type": "system"} if row.actor_id is None else
                {"actor_type": "staff"} if reopened or details.get("dispute") else {}),
-            "description": details.get("note", "") if reopened else texts[row.id],
+            "description": texts[row.id],
             **({"dispute_status": details["dispute"]["next_action"]} if details.get("dispute") else {}),
             "created_at": row.created_at.isoformat(),
         })

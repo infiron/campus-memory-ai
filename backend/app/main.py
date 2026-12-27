@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session, joinedload
 from sqlalchemy.sql import Select
 
 from .admin_insights import router as insights_router
+from .audit_privacy import audit_details, domain_details, record_domain_details
 from .config import settings
 from .course_management import OPEN_STATES, router as course_router, initialize_catalog_lock, lock_catalog
 from .maintenance import router as maintenance_router
@@ -388,6 +389,8 @@ def _experience_dict(exp: Experience, include_raw: bool = True) -> dict:
 def _record_operation(db: Session, actor_id: int | None, action: str, target_type: str, target_id, result="success", details=None):
     row = OperationLog(actor_id=actor_id, action=action, target_type=target_type, target_id=str(target_id), result=result, details=details or {})
     db.add(row)
+    if target_type == "source" or action == "user.status.update":
+        record_domain_details(db, row, details or {})
     return row
 
 
@@ -1063,7 +1066,8 @@ def create_app() -> FastAPI:
             exp.review_reason = reason
         exp.updated_at = utcnow()
         db.add(ReviewLog(reviewer_id=user.id, experience_id=exp.id, action=body.action, reason=reason))
-        _record_operation(db, user.id, f"experience.{body.action}", "experience", exp.id, details=details)
+        operation = _record_operation(db, user.id, f"experience.{body.action}", "experience", exp.id)
+        record_domain_details(db, operation, details)
         if body.action in {'approve', 'unpublish', 'return', 'reject'}:
             suspend_invalid_publications(db)
         db.commit(); db.refresh(exp)
@@ -2264,6 +2268,16 @@ def create_app() -> FastAPI:
         db.commit()
         return {"weights": weights, "version": next_version, "formula": score_formula(weights), "message": "评分规则已更新。"}
 
+    @app.get("/api/admin/logs/{operation_id}/domain-history")
+    def admin_domain_history(operation_id: int, db: Session = Depends(get_db), user: User = Depends(require_roles("admin"))):
+        row = db.get(OperationLog, operation_id)
+        if not row:
+            raise HTTPException(404, "日志不存在")
+        if not (row.details or {}).get("_domain_ref"):
+            raise HTTPException(404, "无单独保存的历史依据")
+        return {"id": row.id, "actor_id": row.actor_id, "action": row.action, "target_type": row.target_type,
+                "target_id": row.target_id, "created_at": _iso(row.created_at), "details": domain_details(db, row)}
+
     @app.get("/api/admin/logs")
     def list_operation_logs(
         limit: int = Query(100, ge=1, le=500),
@@ -2293,12 +2307,12 @@ def create_app() -> FastAPI:
         return {
             "operation_logs": [
                 {"id": row.id, "actor_id": row.actor_id, "action": row.action, "target_type": row.target_type,
-                 "target_id": row.target_id, "result": row.result, "details": operation_audit_details(row), "created_at": _iso(row.created_at)}
+                 "target_id": row.target_id, "result": row.result, "details": audit_details(row.action, operation_audit_details(row)), "created_at": _iso(row.created_at)}
                 for row in operation_rows[:limit]
             ],
             "review_logs": [
                 {"id": row.id, "reviewer_id": row.reviewer_id, "experience_id": row.experience_id,
-                 "action": row.action, "reason": "" if row.action.startswith("feedback.") else row.reason,
+                 "action": row.action, "reason": "",
                  "created_at": _iso(row.created_at)}
                 for row in review_rows[:limit]
             ],

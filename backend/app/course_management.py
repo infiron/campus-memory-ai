@@ -10,6 +10,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from .database import get_db
+from .audit_privacy import domain_details, record_domain_details
 from .models import Course, CourseApplication, CourseAutomaticAdmission, CourseCatalogState, Experience, OperationLog, SourceRecord, User, utcnow
 from .security import has_role, require_roles
 from .services.input_policy import privacy_warnings, validate_source_url
@@ -138,9 +139,22 @@ def check_fields(fields, *, complete: bool = False, require_evidence: bool = Tru
 def audit(db, actor, action, target, target_id, **details):
     if actor is None:
         details["actor_type"] = "system"
-    db.add(OperationLog(actor_id=actor.id if actor is not None else None,
-                        action=action, target_type=target, target_id=str(target_id),
-                        result="success", details=details))
+    operation = OperationLog(actor_id=actor.id if actor is not None else None,
+                             action=action, target_type=target, target_id=str(target_id),
+                             result="success", details=details)
+    db.add(operation)
+    if "reason" in details or "verification" in details:
+        record_domain_details(db, operation, details)
+
+
+@router.get("/admin/courses/{course_id}/history")
+def course_audit_history(course_id: int, db: Session = Depends(get_db), user: User = Depends(admin_role)):
+    if not db.get(Course, course_id):
+        raise HTTPException(404, "课程不存在")
+    rows = db.scalars(select(OperationLog).where(OperationLog.target_type == "course",
+        OperationLog.target_id == str(course_id)).order_by(OperationLog.id))
+    return [{"id": row.id, "actor_id": row.actor_id, "action": row.action,
+             "created_at": row.created_at, "details": domain_details(db, row)} for row in rows]
 
 
 def application_view(row, *, include_review_basis: bool = False):

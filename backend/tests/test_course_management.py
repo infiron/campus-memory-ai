@@ -272,9 +272,10 @@ def test_catalog_deactivation_preserves_history_and_restores_only_eligible_conte
     assert [row["id"] for row in filtered["results"]] == [id_]
     course_logs = client.get("/api/admin/logs", headers=admin,
                              params={"target_type": "course", "target_id": id_}).json()["operation_logs"]
-    events = list(reversed(course_logs))
+    assert all("reason" not in entry["details"] for entry in course_logs)
+    events = client.get(f"/api/admin/courses/{id_}/history", headers=admin).json()
     assert [entry["action"] for entry in events] == ["course.create", "course.edit", "course.visibility", "course.visibility"]
-    assert all(entry["actor_id"] and entry["created_at"] and entry["result"] == "success" for entry in events)
+    assert all(entry["actor_id"] and entry["created_at"] for entry in events)
     assert events[1]["details"]["previous"]["name"] == details["name"]
     assert events[1]["details"]["new"]["name"] == "合成目录新显示名"
     assert [(event["details"]["previous"], event["details"]["new"], event["details"]["reason"])
@@ -302,16 +303,16 @@ def test_approval_rolls_back_and_concurrent_retry_creates_one_course(client, tok
     pending = submit(client, owner, application(client, owner, fields)).json()
     verified = decide(client, reviewer, pending, "verify", verification="已查看合成课程大纲").json()
 
-    def fail_approval(session):
+    def fail_approval(session, *_):
         if any(isinstance(row, OperationLog) and row.action == "course_application.approve" for row in session.new):
             raise HTTPException(503, "模拟保存失败")
 
-    event.listen(Session, "before_commit", fail_approval)
+    event.listen(Session, "before_flush", fail_approval)
     try:
         failed = decide(client, admin, verified, "approve")
         assert failed.status_code == 503, failed.text
     finally:
-        event.remove(Session, "before_commit", fail_approval)
+        event.remove(Session, "before_flush", fail_approval)
     assert all(row["code"] != fields["code"] for row in client.get("/api/courses").json())
     stored = next(item for item in client.get("/api/course-applications/queue", headers=admin,
                                              params={"stage":"pending_admin"}).json()["results"] if item["id"] == verified["id"])
@@ -446,8 +447,7 @@ def test_admin_links_selected_existing_course_with_verification_and_audit(client
     }).json()["operation_logs"]
     decisions = [record for record in logs if record["action"] == "course_application.direct_approve"]
     assert len(decisions) == 1
-    assert decisions[0]["details"] == {"before": "pending_review", "after": "approved", "reason": reason,
-                                       "verification": verification, "course_id": second["id"]}
+    assert decisions[0]["details"] == {"before": "pending_review", "after": "approved", "course_id": second["id"]}
 
 
 @pytest.mark.parametrize("stage, action", [("review", "return"), ("review", "reject"),
@@ -509,7 +509,8 @@ def test_course_application_transition_privacy_and_audit(client, tokens, stage, 
     transitions = [entry for entry in log_response.json()["operation_logs"] if entry["action"] == f"course_application.{action}"]
     assert len(transitions) == 1
     details = transitions[0]["details"]
-    assert (details["before"], details["after"], details["reason"]) == (item["status"], status, explanation)
+    assert (details["before"], details["after"]) == (item["status"], status)
+    assert "reason" not in details
     assert client.get("/api/admin/logs", headers=owner, params=filters).status_code == 403
 
 
@@ -527,7 +528,7 @@ def test_visibility_filters_provider_inputs_and_preserves_linked_application(cli
     catalog_path = f"/api/admin/courses/{course_id}"
     created_logs = client.get("/api/admin/logs", headers=admin, params={"target_type": "course", "target_id": course_id}).json()["operation_logs"]
     assert any(event["action"] == "course.create" and event["details"]["application_id"] == app_id
-               and event["details"]["reason"] for event in created_logs)
+               for event in created_logs)
 
     def add_source(tag, excerpt):
         created = client.post("/api/sources", headers=admin, json={

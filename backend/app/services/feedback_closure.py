@@ -12,6 +12,7 @@ from .ai_review_claims import canonical_term
 from .permission_records import current_permission_evidence
 from .feedback import (
     FEEDBACK_HANDLE_ACTION, FEEDBACK_REOPEN_ACTION, FeedbackID, feedback_events, resolution_records,
+    _feedback_texts, record_private_feedback_text,
 )
 from .input_policy import privacy_warnings
 from .source_policy import ai_evidence_filters
@@ -190,7 +191,8 @@ def reopen(db, case, actor, body):
     details = {"decision_id": body.decision_id, "proof_id": body.proof_id,
                "appeal_id": body.appeal_id, "evidence_source_id": body.evidence_source_id, "note": body.reason}
     if latest and latest.action == FEEDBACK_REOPEN_ACTION and latest.actor_id == actor.id and all(
-            latest.details.get(key) == value for key, value in details.items()):
+            (_feedback_texts(db, [latest])[latest.id] if key == "note" else latest.details.get(key)) == value
+            for key, value in details.items()):
         return False
     if (case.status in OPEN or prior is None or prior.id != body.decision_id
             or prior.details["status"] != case.status):
@@ -214,8 +216,11 @@ def reopen(db, case, actor, body):
         raise HTTPException(409, "需要结案后产生的可核验新依据或对当前决定的复核结论。")
     db.execute(update(Feedback).where(Feedback.id == case.id).values(
         status="pending", handling_note="", handled_by=None, handled_at=None, resolution_log_id=None))
-    db.add(OperationLog(actor_id=actor.id, action=FEEDBACK_REOPEN_ACTION, target_type="feedback",
-                        target_id=str(case.id), details=details | {"status": "pending", "previous_status": prior.details["status"]}))
+    note = details.pop("note")
+    operation = OperationLog(actor_id=actor.id, action=FEEDBACK_REOPEN_ACTION, target_type="feedback",
+                             target_id=str(case.id), details=details | {"status": "pending", "previous_status": prior.details["status"]})
+    db.add(operation)
+    record_private_feedback_text(db, operation, note)
     return True
 
 
