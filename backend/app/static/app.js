@@ -156,8 +156,10 @@ async function renderPage() {
   if (sequence !== renderSequence) return;
   state.courses = courses.status === "fulfilled" ? courses.value : [];
   const counts = dashboard.status === "fulfilled" ? dashboard.value : null;
+  const catalogUnavailable = page === "submit" && roleHas("contributor") && courses.status === "rejected";
   $("review-count").textContent = roleHas("reviewer", "admin") ? counts?.pending_review ?? "—" : "—";
   try {
+    if (catalogUnavailable) throw new Error(`课程目录读取失败。${courses.reason.message}`);
     const filters = ["search", "qa"].includes(state.page) ? await api("/search/terms") : null;
     if (sequence !== renderSequence) return;
     switch (state.page) {
@@ -189,7 +191,12 @@ async function renderPage() {
     host.innerHTML = pageHeading("请求出错", titles[state.page][0], "当前页面没有正常加载。请先检查后端连接，再重试。") +
       `<section class="request-error-band"><div class="notice danger"><span class="notice-icon">!</span><div>${esc(e.message)}</div></div><div class="request-error-actions"><button class="btn btn-primary" id="retry-page-load" type="button">重试此页面</button><a class="btn btn-quiet" href="/api/health" target="_blank" rel="noopener noreferrer">检查后端健康状态 ↗</a></div></section>`;
     const retry = $("retry-page-load");
-    if (retry) retry.addEventListener("click", () => navigate(state.page));
+    if (catalogUnavailable) {
+      retry.addEventListener("click", renderPage);
+      retry.focus();
+    } else {
+      retry.addEventListener("click", () => navigate(state.page));
+    }
   }
 }
 function applyPageSectionSurfaces(host) {
