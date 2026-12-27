@@ -4,6 +4,7 @@ from uuid import uuid4
 
 from sqlalchemy import select
 from .models import OperationLog, SystemSetting
+from .services.scoring import RULE_VERSION_PATTERN
 
 
 def words(value):
@@ -53,6 +54,8 @@ def _value(key, value, depth=0):
         return value
     if isinstance(value, str):
         if value in ENUMS.get(key, ()):
+            return value
+        if key in {"old_version", "new_version"} and re.fullmatch(RULE_VERSION_PATTERN, value):
             return value
         if key in DATE_KEYS and re.fullmatch(r"\d{4}-\d\d-\d\d(?:T[\d:.+Z-]+)?", value):
             return value
