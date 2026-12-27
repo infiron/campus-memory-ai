@@ -1,19 +1,15 @@
 # Phase 6A current checkpoint
 
-Phase 6A remains open at candidate b0bf2bf. The approved corrections are 56c8f7d for D6A-14 and b0bf2bf for D6A-15.
+Phase 6A remains open. D6A-16 is accepted at 475b6e4. The validated previous_status is restored to the general audit projection without exposing free text or changing stored history.
 
 **Current totals.** 205/248 verified overall, 205/237 excluding external gates, 213/236 mandatory local rows closed. 23 mandatory local gaps remain.
 
-**New closures.** FR-05-05, FR-11-09, FR-14-02 and FR-20-01. BR-03–05 and FR-13-02 remain verified.
+**Audit.** Seven focused tests passed. Per-action verification reproduced D6A-17, which omits report_id from the authorized ai4.publish projection. The shared suspension writer also needs a projection check. FR-13-01 remains open pending approval and correction. FR-13-02 remains verified.
 
-**Audit blocker.** D6A-16 omits previous_status from the general feedback audit projection. The same regression failed on the unchanged baseline. FR-13-01 remains open pending separate approval and necessary-difference verification. No credential exposure was established by this failure.
+**Independent evidence.** Seven evidence-integrity and eight negative-selection tests passed. AT-23 remains partial pending complete claim-applicability and human/provider review. Edge native keyboard search and Q&A passed at 1280/390 CSS pixels. Physical mobile and remaining submission/review keyboard journeys remain open. The complete synthetic FI-3 evidence is retained.
 
-**FI-3.** The complete synthetic procedure passed. Chrome verified owner appeal submission, administrator resolution, owner-visible outcome, restored course and masked original answer. Restoration used authenticated browser API calls with fresh synthetic proof.
+**Delivery and owners.** The tracked archive passed local health and six direct dependency pin checks. Docker was unavailable. Image build, license decision and deployed verification remain open. Genuine legacy backups require owner provenance. The Azure privacy-only plan remains conditional on separate authorization and deployed-artifact verification.
 
-**Evidence.** See the Targeted acceptance folder for the matrix, gap register, batch progress, audit inventory, D6A reports and FI-3 reconciliation. Use [the verification guide](development-verification.md) for row lookup and consistency checks. The previous checkpoint is retained at 6b6adf8.
+**Evidence.** The Targeted acceptance folder contains the updated matrix, gap register, audit action matrix, D6A-16/17 reports, focused logs, keyboard and delivery evidence, legacy owner checklist, security-release plan and final acceptance sequence. The preceding checkpoint is retained at 83fecaa.
 
-**Next actions.** Review D6A-16 before changing application code. Complete FR-13-01 after correction. NFR-07 still needs physical mobile and remaining complete keyboard journeys. Local delivery archive smoke passed, while Docker, license selection and deployed verification remain open. Genuine legacy SQLite requires owner provenance. Azure deployment and exposure remain unverified and separately authorized. Final candidate, load and human AI/citation gates remain open.
-
-## Handoff
-
-Preserve accepted evidence and historical records. Continue with disposable synthetic fixtures. No Azure access, deployment, push, merge, historical cleanup, live-provider calls or normal-database writes occurred.
+**Next actions.** Review D6A-17, then verify publish and suspend attribution if approved. Continue the remaining local gaps, obtain sanitized legacy backups, complete physical mobile and Docker checks, and freeze a candidate for the final acceptance sequence. No Azure access, deployment, push, merge, historical cleanup, live-provider calls or normal-database writes occurred.
