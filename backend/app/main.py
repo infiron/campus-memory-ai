@@ -42,6 +42,7 @@ from .services.ai_review_decision import (
 from .services.publication import experience_metadata as _experience_metadata, make_internal_source
 from .services.automatic_publication import requires_governance_restore
 from .services.claim_review import (
+    UNSPECIFIED, comparison_text,
     ClaimMatches, ClaimReviewInput, ClaimReviewUpdate, claim_review_record, review_suggestions, score_eligibility_reason,
 )
 from .services.feedback import (
@@ -1021,7 +1022,7 @@ def create_app() -> FastAPI:
             if privacy:
                 raise HTTPException(status_code=422, detail="发布前检测到可能的个人信息（" + "、".join(privacy) + "）。请退回或让贡献者修订文本并再次审核。")
             group = body.claim_group.strip()
-            if len(group) < 2:
+            if len(group) < 2 or comparison_text(group) in UNSPECIFIED | {"general_course_experience"}:
                 raise HTTPException(status_code=422, detail="通过发布前，审核员需填写该资料所支持的具体主张/主题组，避免把不同主张混算为独立证据")
             exp.status = "published"
             exp.review_reason = reason
