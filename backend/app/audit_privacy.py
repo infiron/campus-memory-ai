@@ -38,7 +38,8 @@ ENUMS = {
     "category": words("factual_conflict applicability provenance"), "next_action": words("request_review retain_warning"),
     "status": words("draft pending pending_review pending_admin approved returned rejected published withdrawn active inactive maintained updated disputed needs_more_evidence"),
     "permission": words("full_text_allowed link_only pending prohibited"),
-    "old_permission": words("full_text_allowed link_only pending prohibited"), "new_permission": words("full_text_allowed link_only pending prohibited"),
+    "old_permission": words("full_text_allowed abstract_allowed link_only pending prohibited"),
+    "new_permission": words("full_text_allowed abstract_allowed link_only pending prohibited"),
     "old_status": words("verified unchecked invalid active pending withdrawn"), "new_status": words("verified unchecked invalid active pending withdrawn"),
     "old_source_status": words("active pending withdrawn"), "new_source_status": words("active pending withdrawn"),
     "before": words("draft pending pending_review pending_admin returned rejected approved"),
@@ -80,6 +81,11 @@ _OMIT = object()
 
 
 STRUCTURED_FIELDS = {
+    "course_application.auto_approved": {"actor_type": {"system"}},
+    "course_application.auto_returned": {
+        "actor_type": {"system"},
+        "gap": words("missing_code missing_official missing_official_code"),
+    },
     "workflow_appeal": {
         "workflow": words("experience course_application feedback"),
         "outcome": words("upheld revalidation_needed restoration_review"),

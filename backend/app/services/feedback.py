@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.orm import Session
 
+from ..audit_privacy import domain_details
 from ..models import AnswerRecord, EvidenceLink, Experience, Feedback, FeedbackCitationContext, OperationLog, SourceRecord, SystemSetting, utcnow
 from .ai_review import _source_version
 from .source_policy import VISIBLE_PERMISSIONS, ai_evidence_filters, public_source_filters
@@ -179,6 +180,16 @@ def resolution_records(db: Session, feedback: Feedback, status: str, log_id: int
         if row.action == "experience.unpublish" and experience.status != "withdrawn":
             continue
         if row.action == "source.permission.update":
+            if ("old_permission" not in details or "new_permission" not in details) and details.get("_domain_ref"):
+                historical = domain_details(db, row)
+                if not isinstance(historical, dict) or historical.get("source_version") != _source_version(source):
+                    continue
+                old_permission = historical.get("old_permission")
+                new_permission = historical.get("new_permission")
+                if not all(isinstance(value, str) and value in (*VISIBLE_PERMISSIONS, "pending", "prohibited")
+                           for value in (old_permission, new_permission)):
+                    continue
+                details = historical
             new_permission = details.get("new_permission")
             if status == "withdrawn":
                 if (new_permission != source.permission or new_permission not in {"prohibited", "link_only"}
