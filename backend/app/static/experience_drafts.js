@@ -2,7 +2,7 @@ const experienceDraftChanges = new Map();
 const draftFieldNames = ["difficulty", "assignments", "assessment", "advice"];
 let experienceCreateAttempt = null;
 let experienceSaving = false;
-let experienceLeaveDialog = null;
+let unsavedFormDialog = null;
 
 function warnBeforeLeavingDraft(event) {
   event.preventDefault();
@@ -10,7 +10,7 @@ function warnBeforeLeavingDraft(event) {
 }
 
 function syncExperienceUnloadWarning() {
-  if (experienceSaving || experienceDraftChanges.size || experienceCreateAttempt) {
+  if (experienceSaving || experienceDraftChanges.size || experienceCreateAttempt || courseApplicationUnsaved()) {
     window.addEventListener("beforeunload", warnBeforeLeavingDraft);
   } else {
     window.removeEventListener("beforeunload", warnBeforeLeavingDraft);
@@ -25,12 +25,12 @@ function clearExperienceDraftSession() {
 }
 
 function changeExperienceAccount() {
-  if (experienceSaving) {
-    toast("正在保存经验，请等待保存完成。");
+  if (experienceSaving || courseApplicationEditor?.saving) {
+    toast("正在保存表单，请等待保存完成。");
     return false;
   }
-  if ((experienceDraftChanges.size || experienceCreateAttempt) &&
-    !confirm("退出或切换账号会丢弃本页未保存的经验编辑。已保存的草稿仍可在我的记录中查看。确定继续吗？")) {
+  if ((experienceDraftChanges.size || experienceCreateAttempt || courseApplicationUnsaved()) &&
+    !confirm("退出或切换账号会丢弃本页未保存的编辑。已保存的草稿仍可在我的记录中查看。确定继续吗？")) {
     return false;
   }
   clearExperienceDraftSession();
@@ -48,32 +48,37 @@ function leaveExperienceEditor(next) {
     next();
     return;
   }
-  if (experienceLeaveDialog?.open) return;
+  confirmUnsavedForm("经验还有未保存的编辑", retryPending, () => {
+    experienceDraftChanges.delete(key);
+    if (key === "new") experienceCreateAttempt = null;
+    syncExperienceUnloadWarning();
+  }, next, true);
+}
+
+function confirmUnsavedForm(title, retryPending, discard, next, allowKeep = false) {
+  if (unsavedFormDialog?.open) return;
   const dialog = document.createElement("dialog");
   dialog.className = "dialog-card";
   dialog.setAttribute("aria-labelledby", "experience-leave-title");
   dialog.innerHTML = `<form method="dialog">
-    <h2 id="experience-leave-title">经验还有未保存的编辑</h2>
-    <p>可以留在这里编辑，或把编辑暂留在当前页面会话中。刷新或关闭页面会清除这些编辑。</p>
+    <h2 id="experience-leave-title">${title}</h2>
+    <p>${allowKeep ? "可以留在这里编辑，或把编辑暂留在当前页面会话中。刷新或关闭页面会清除这些编辑。"
+      : "可以继续编辑，或放弃本次未保存的修改。已保存的草稿不会被删除。"}</p>
     ${retryPending ? "<p>上次保存结果尚未确认。服务器已保存的草稿仍可在我的记录中查看。</p>" : ""}
     <div class="result-actions">
       <button class="btn btn-primary" value="stay" autofocus>继续编辑</button>
-      <button class="btn btn-ghost" value="keep">保留并离开</button>
+      ${allowKeep ? '<button class="btn btn-ghost" value="keep">保留并离开</button>' : ""}
       <button class="btn btn-ghost" value="discard">放弃并离开</button>
     </div>
   </form>`;
   dialog.addEventListener("close", () => {
     const choice = dialog.returnValue;
     dialog.remove();
-    experienceLeaveDialog = null;
-    if (choice === "discard") {
-      experienceDraftChanges.delete(key);
-      if (key === "new") experienceCreateAttempt = null;
-      syncExperienceUnloadWarning();
-    }
+    unsavedFormDialog = null;
+    if (choice === "discard") discard();
     if (choice === "keep" || choice === "discard") next();
   });
-  experienceLeaveDialog = dialog;
+  unsavedFormDialog = dialog;
   document.body.append(dialog);
   dialog.showModal();
 }

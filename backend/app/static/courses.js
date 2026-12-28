@@ -20,12 +20,13 @@ function courseFormFields(item = {}, admin = false) {
 }
 const courseFormMessage = '<p class="small" role="status" data-course-error></p>';
 function courseValues(form) { return Object.fromEntries(new FormData(form)); }
-function bindCourseForm(form, task) {
+function bindCourseForm(form, task, setSaving = () => {}) {
   let saving = false;
   form.addEventListener("submit", async event => {
     event.preventDefault();
     if (saving) return;
     saving = true;
+    setSaving(true);
     const buttons = [...form.querySelectorAll("button")];
     const error = form.querySelector("[data-course-error]");
     for (const button of buttons) button.disabled = true;
@@ -34,6 +35,7 @@ function bindCourseForm(form, task) {
     catch (failure) { error.textContent = failure.message; }
     finally {
       saving = false;
+      setSaving(false);
       for (const button of buttons) button.disabled = false;
     }
   });
@@ -83,7 +85,44 @@ function showCourseMatches(output, result) {
   }
 }
 
+let courseApplicationEditor;
+
+function courseApplicationUnsaved() {
+  const editor = courseApplicationEditor;
+  return editor?.form.isConnected && (
+    editor.saving || editor.createAttempt || editor.saved !== JSON.stringify(courseValues(editor.form))
+  );
+}
+
+function clearCourseApplicationEditor() {
+  courseApplicationEditor = null;
+  syncExperienceUnloadWarning();
+}
+
+function leaveCourseApplicationEditor(next) {
+  if (courseApplicationEditor?.saving) {
+    toast("正在保存课程申请，请等待保存完成。");
+    return;
+  }
+  if (!courseApplicationUnsaved()) {
+    next();
+    return;
+  }
+  const editor = courseApplicationEditor;
+  confirmUnsavedForm("课程申请还有未保存的编辑", editor.createAttempt, () => {
+    if (courseApplicationEditor !== editor) return;
+    editor.panel.classList.add("hidden");
+    editor.panel.replaceChildren();
+    clearCourseApplicationEditor();
+  }, next);
+}
+
 function openCourseApplication(panel, item = null, refresh = null) {
+  leaveCourseApplicationEditor(() => showCourseApplication(panel, item, refresh));
+}
+
+function showCourseApplication(panel, item, refresh) {
+  if (!panel.isConnected) return;
   panel.classList.remove("hidden");
   panel.innerHTML = `<h3 class="card-title">${item ? "编辑 " + esc(item.application_code) : "申请新增课程"}</h3>
     <p class="card-subtitle">送审时需要学校、课程名及可核查的课程说明或链接。</p>
@@ -91,6 +130,8 @@ function openCourseApplication(panel, item = null, refresh = null) {
     <button type="button" class="btn btn-ghost" data-check-course>查找匹配课程</button>
     <button class="btn btn-ghost" value="draft">保存草稿</button><button class="btn btn-primary" value="submit">保存并提交审核</button></div></form>`;
   const form = panel.querySelector("form");
+  const editor = {form, panel, saved: JSON.stringify(courseValues(form)), saving: false, createAttempt: null};
+  courseApplicationEditor = editor;
   const output = form.querySelector("[data-course-matches]");
   const check = form.querySelector("[data-check-course]");
   let request = 0;
@@ -104,6 +145,7 @@ function openCourseApplication(panel, item = null, refresh = null) {
     return matches;
   }
   form.addEventListener("input", event => {
+    syncExperienceUnloadWarning();
     if (["school", "name", "code"].includes(event.target.name)) {
       request++;
       output.textContent = "";
@@ -115,11 +157,10 @@ function openCourseApplication(panel, item = null, refresh = null) {
     catch (error) { if (form.isConnected) output.textContent = error.message; }
     finally { check.disabled = false; }
   };
-  let createAttempt;
   bindCourseForm(form, async action => {
     const body = courseValues(form);
     const payload = JSON.stringify(body);
-    if (!item && createAttempt && createAttempt.payload !== payload) {
+    if (!item && editor.createAttempt && editor.createAttempt.payload !== payload) {
       throw new Error("上次保存结果未知。请还原原填写内容并重试，或先到我的记录核对草稿。");
     }
     if (action === "submit") {
@@ -129,22 +170,30 @@ function openCourseApplication(panel, item = null, refresh = null) {
     if (item) {
       item = await api(`/course-applications/${item.id}`, {method:"PATCH",body:{...body,version:item.version}});
     } else {
-      createAttempt ??= {payload, key: createRequestId()};
+      editor.createAttempt ??= {payload, key: createRequestId()};
       try {
         item = await api("/course-applications", {
-          method: "POST", headers: {"Idempotency-Key": createAttempt.key}, body
+          method: "POST", headers: {"Idempotency-Key": editor.createAttempt.key}, body
         });
-        createAttempt = undefined;
+        editor.createAttempt = null;
       } catch (error) {
-        if (error.status === 422) createAttempt = undefined;
+        if (error.status === 422) editor.createAttempt = null;
         throw error;
       }
     }
+    editor.saved = payload;
     if (action === "submit") item = await api(`/course-applications/${item.id}/submit`, {method:"POST",body:{version:item.version}});
+    if (!panel.isConnected || courseApplicationEditor !== editor) return;
     toast(`${item.application_code} ${action === "submit" ? "已提交审核" : "已保存"}。`);
-    if (!panel.isConnected) return;
-    if (refresh) await refresh();
-    else if (action === "submit") navigate("mine");
+    if (refresh || action === "submit") {
+      clearCourseApplicationEditor();
+      if (refresh) await refresh();
+      else navigate("mine");
+    }
+  }, saving => {
+    editor.saving = saving;
+    for (const control of form.querySelectorAll("input, textarea")) control.readOnly = saving;
+    syncExperienceUnloadWarning();
   });
   panel.scrollIntoView({block:"nearest"});
 }

@@ -85,6 +85,7 @@ function setUser(user, token, persist = true) {
       (token !== undefined && state.token !== token)) {
     ++authGeneration;
     ++renderSequence;
+    clearCourseApplicationEditor();
     clearExperienceDraftSession();
     state.feedbackDraft = null;
     state.reviewQueue = "pending_review";
@@ -250,14 +251,14 @@ function applyPageSectionSurfaces(host) {
 }
 
 function navigate(page) {
-  if (state.page === "submit") {
-    leaveExperienceEditor(() => goToPage(page));
-    return;
-  }
-  goToPage(page);
+  leaveCourseApplicationEditor(() => {
+    if (state.page === "submit") leaveExperienceEditor(() => goToPage(page));
+    else goToPage(page);
+  });
 }
 
 function goToPage(page) {
+  clearCourseApplicationEditor();
   // A citation report is a one-time hand-off. Keep it while opening Feedback,
   // but discard it if the user leaves Feedback without submitting or clearing it.
   if (state.page === "feedback" && page !== "feedback") state.feedbackDraft = null;
@@ -831,7 +832,10 @@ async function renderMine(host) {
       ${data.results.length ? `<div class="result-list">${data.results.map(mineExperienceCard).join("")}</div>`
         : emptyState("你还没有提交经验","从“提交经验”开始，先保存原文，再确认 AI 整理结果。","＋")}</section>` : "");
   host.querySelector("[data-owner-feedback]").onclick = () => navigate("feedback");
-  if (maySubmit) host.querySelector("#new-experience").onclick = () => { state.draft = null; navigate("submit"); };
+  if (maySubmit) host.querySelector("#new-experience").onclick = () => leaveCourseApplicationEditor(() => {
+    state.draft = null;
+    navigate("submit");
+  });
   bindMineExperienceActions(host);
 }
 
@@ -853,7 +857,12 @@ function bindMineExperienceActions(root) {
       button.disabled = false;
     }
   }));
-  root.querySelectorAll("[data-edit-exp]").forEach(b=>b.addEventListener("click",async()=>{try{state.draft=await api(`/experiences/${b.dataset.editExp}`);navigate("submit");}catch(e){toast(e.message,true);}}));
+  root.querySelectorAll("[data-edit-exp]").forEach(b=>b.addEventListener("click", () => leaveCourseApplicationEditor(async () => {
+    try {
+      state.draft = await api(`/experiences/${b.dataset.editExp}`);
+      navigate("submit");
+    } catch (error) { toast(error.message, true); }
+  })));
 }
 
 async function renderReview(host) {
