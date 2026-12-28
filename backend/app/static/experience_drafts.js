@@ -147,7 +147,11 @@ function bindExperienceDraftWorkflow(host, experience) {
   if (!experience && experienceCreateAttempt) showCreateRetry();
 
   async function runSave(status, progress, action, onError) {
-    if (experienceSaving) return;
+    if (experienceSaving || !rawForm.isConnected) return;
+    if (courseApplicationUnsaved()) {
+      leaveCourseApplicationEditor(() => runSave(status, progress, action, onError));
+      return;
+    }
     experienceSaving = true;
     const controls = [rawForm, fieldsForm].filter(Boolean).flatMap(form => [...form.elements])
       .filter(element => !element.disabled);

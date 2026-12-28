@@ -158,6 +158,7 @@ function showCourseApplication(panel, item, refresh) {
     finally { check.disabled = false; }
   };
   bindCourseForm(form, async action => {
+    if (experienceSaving) throw new Error("正在保存经验，请等待保存完成。");
     const body = courseValues(form);
     const payload = JSON.stringify(body);
     if (!item && editor.createAttempt && editor.createAttempt.payload !== payload) {
@@ -252,7 +253,7 @@ function mountMyCourseApplications(host) {
     try {
       const {results} = await api("/course-applications/mine");
       if (!panel.isConnected) return;
-      editor.classList.add("hidden");
+      if (courseApplicationEditor?.panel !== editor) editor.classList.add("hidden");
       panel.classList.toggle("hidden", !mayApply && !results.length);
       list.innerHTML = results.length ? results.map(item => `<article class="result-item">${courseApplicationDetails(item)}
         ${mayApply && ["draft","returned"].includes(item.status) ? `<button type="button" class="btn btn-ghost" data-edit="${item.id}">继续填写申请</button>` : ""}</article>`).join("")
