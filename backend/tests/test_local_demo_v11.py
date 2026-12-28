@@ -7,6 +7,10 @@ import httpx
 import pytest
 
 from conftest import SYNTHETIC_PROOF
+from sqlalchemy import select
+
+from app.database import SessionLocal
+from app.models import OperationLog
 
 from app.services import ai, llm, retrieval
 
@@ -492,7 +496,8 @@ def test_private_and_unscoped_course_questions_skip_retrieval(client, monkeypatc
 
 
 
-def test_source_feedback_requires_a_matching_correction_record(client, tokens):
+@pytest.mark.parametrize("legacy_projection", [False, True])
+def test_source_feedback_requires_a_matching_correction_record(client, tokens, legacy_projection):
     admin, reviewer, reader = (tokens(role) for role in ("admin_demo", "reviewer_demo", "reader_demo"))
     def create_source(name):
         response = client.post("/api/sources", headers=admin, json={
@@ -536,6 +541,15 @@ def test_source_feedback_requires_a_matching_correction_record(client, tokens):
     wrong = client.patch(url, headers=reviewer, json=decision | {"resolution_log_id": unrelated["id"]})
     assert wrong.status_code == 409
     update_excerpt(target_id, "提交反馈后实际修订的获准摘要。")
+    if legacy_projection:
+        with SessionLocal.begin() as db:
+            operation = db.scalar(select(OperationLog).where(
+                OperationLog.action == "source.permission.update",
+                OperationLog.target_id == str(target_id),
+            ).order_by(OperationLog.id.desc()).limit(1))
+            assert operation.details["old_permission"] == operation.details["new_permission"] == "abstract_allowed"
+            operation.details = {key: value for key, value in operation.details.items()
+                                 if key not in {"old_permission", "new_permission"}}
     record, = client.get(options, headers=reviewer).json()["results"]
     assert record["action"] == "source.permission.update"
     assert "details" not in record
