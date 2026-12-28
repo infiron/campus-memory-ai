@@ -178,7 +178,9 @@ def test_failed_commit_rolls_back_course_dependency_and_audit(execution, mock_pr
     official(execution, item, raw)
 
     def rollback(session):
-        if any(isinstance(row, CourseAutomaticAdmission) for row in session.new):
+        # The audit writer may flush the admission before this commit hook.
+        if session.scalar(select(CourseAutomaticAdmission.id).where(
+                CourseAutomaticAdmission.application_id == item["id"])) is not None:
             raise RuntimeError("synthetic commit failure")
 
     event.listen(SessionLocal, "before_commit", rollback)

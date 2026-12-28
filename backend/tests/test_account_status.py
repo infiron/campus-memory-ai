@@ -10,7 +10,8 @@ from sqlalchemy import create_engine, inspect, text
 
 from app import database, security
 from app.database import SessionLocal
-from app.models import User
+from app.models import OperationLog, User
+from app.audit_privacy import domain_details
 
 
 USERS = "/api/admin/users"
@@ -82,8 +83,15 @@ def test_both_admin_levels_manage_non_admin_accounts_and_revoke_existing_session
     operations = logs.json()["operation_logs"]
     assert [entry["action"] for entry in operations] == ["user.status.update"] * 4
     assert operations[-1]["details"] == {
-        "old_active": True, "new_active": False, "reason": "按申请暂停账号",
+        "old_active": True, "new_active": False,
     }
+    with SessionLocal() as db:
+        operation = db.get(OperationLog, operations[-1]["id"])
+        assert operation.target_id == str(target)
+        assert operation.actor_id == client.get("/api/auth/me", headers=ordinary).json()["id"]
+        assert domain_details(db, operation) == {
+            "old_active": True, "new_active": False, "reason": "按申请暂停账号",
+        }
 
 
 def test_admin_account_status_requires_super_admin_and_super_admin_is_protected(client, tokens):

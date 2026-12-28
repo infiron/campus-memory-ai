@@ -55,8 +55,8 @@ def submit_course(workflow, raw):
     return next(row.json() for row in responses if row.status_code == 200)
 
 
-def test_course_intake_waits_for_authorized_evidence_then_approves(workflow, monkeypatch):
-    raw = fields("AI8-READY")
+def test_course_intake_waits_for_authorized_evidence_then_approves(workflow, monkeypatch, suffix="AI8-READY"):
+    raw = fields(suffix)
     item = submit_course(workflow, raw)
     with SessionLocal() as db:
         assert len(list(db.scalars(select(AIWorkflowTask.id).where(
