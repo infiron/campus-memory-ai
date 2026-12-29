@@ -26,11 +26,16 @@ def test_protected_writes_recheck_owner_session_role_and_state(client, tokens):
             return state, totals
 
     course_edit = fields | {"version": course["version"], "evidence_note": "补充核对大纲的合成证明。"}
-    for headers, status in ((None, 401), (reader, 403), (reviewer, 403)):
+    for headers, status in ((None, 401), (reviewer, 403)):
         before = snapshot()
         assert client.patch(course_url, headers=headers, json=course_edit).status_code == status
         assert client.patch(exp_url, headers=headers, json=raw_change).status_code == status
         assert snapshot() == before
+
+    before = snapshot()
+    assert client.patch(course_url, headers=reader, json=course_edit).status_code == 404
+    assert client.patch(exp_url, headers=reader, json=raw_change).status_code == 403
+    assert snapshot() == before
 
     with add_contributor_role("reviewer_demo"):
         before = snapshot()

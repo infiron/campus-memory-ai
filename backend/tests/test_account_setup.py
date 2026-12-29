@@ -62,7 +62,16 @@ def test_invite_grants_and_first_sign_in_use_a_single_use_secret(client, tokens)
     assert result.status_code == 200, result.text
     assert result.json() == {"username": username}
     assert redeem(client, token).status_code == 410
-    assert login(client, username).json()["user"]["id"] == invited["id"]
+    identity = login(client, username).json()
+    assert identity["user"]["id"] == invited["id"]
+    bearer = {"Authorization": f"Bearer {identity['access_token']}"}
+    course = client.get("/api/courses").json()[0]
+    draft = client.post("/api/experiences", headers=bearer, json={
+        "course_id": course["id"], "term": "2026秋", "raw_text": "合成测试：按章节整理复习记录和练习疑问。",
+    })
+    assert draft.status_code == 200 and draft.json()["experience"]["status"] == "draft"
+    application = client.post("/api/course-applications", headers=bearer, json={})
+    assert application.status_code == 201 and application.json()["status"] == "draft"
     with SessionLocal() as db:
         target = db.get(User, invited["id"])
         assert target.password_hash and target.password_hash != PASSWORD

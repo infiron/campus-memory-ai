@@ -50,8 +50,8 @@ def test_qa_without_evidence_does_not_invent_citations(client):
     assert "暂未找到足够" in body["answer"]
 
 
-def test_submit_confirm_review_publish_cycle(client, tokens):
-    headers = tokens("contributor_demo")
+def test_former_viewer_can_submit_confirm_and_be_published(client, tokens):
+    headers = tokens("reader_demo")
     courses = client.get("/api/courses").json()
     course = next(c for c in courses if c["name"] == "离散数学")
     created = client.post("/api/experiences", headers=headers, json={
@@ -62,18 +62,21 @@ def test_submit_confirm_review_publish_cycle(client, tokens):
     assert exp["raw_text"].startswith("我复习离散数学")
     assert exp["status"] == "draft"
     assert created.json()["saved_original_first"] is True
+    search_path = f"/api/search?course_id={course['id']}&term=2026秋&q=真值表"
+    assert all(x["experience_id"] != exp["id"] for x in client.get(search_path).json()["results"])
     confirmed = client.post(f"/api/experiences/{exp['id']}/confirm", headers=headers, json={
         "difficulty":"逻辑题容易遗漏步骤", "assignments":"未提及", "assessment":"未提及", "advice":"先整理定义，再逐步写出证明过程，先画真值表", "confirm":True, "publication_authorized":True
     })
     assert confirmed.status_code == 200, confirmed.text
     assert confirmed.json()["experience"]["status"] == "pending_review"
+    assert all(x["experience_id"] != exp["id"] for x in client.get(search_path).json()["results"])
     reviewer = tokens("reviewer_demo")
     decision = client.post(f"/api/experiences/{exp['id']}/review", headers=reviewer, json={
         "action":"approve", "claim_group":"离散数学-证明题复习方法", "reason":"示例验收：内容适宜公开", "unresolved_conflict":False
     })
     assert decision.status_code == 200, decision.text
     assert decision.json()["experience"]["status"] == "published"
-    search = client.get(f"/api/search?course_id={course['id']}&term=2026秋&q=真值表")
+    search = client.get(search_path)
     assert any(x["experience_id"] == exp["id"] for x in search.json()["results"])
 
 
@@ -82,10 +85,8 @@ def test_contributor_without_login_is_blocked(client):
     assert response.status_code == 401
 
 
-def test_reader_cannot_submit_or_administer_sources(client, tokens):
+def test_ordinary_user_cannot_administer_sources(client, tokens):
     reader = tokens("reader_demo")
-    response = client.post("/api/experiences", headers=reader, json={"course_id":1,"term":"2026春","raw_text":"这是一条足够长的课程经验内容。"})
-    assert response.status_code == 403
     response2 = client.post("/api/sources", headers=reader, json={"title":"Unauthorized source","claim_group":"test","permission":"pending"})
     assert response2.status_code == 403
 

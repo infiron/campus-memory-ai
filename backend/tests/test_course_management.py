@@ -128,10 +128,10 @@ def test_course_draft_retry_after_audit_transaction_failure(client, tokens):
 
 def test_course_application_privacy_and_three_stage_flow(client, tokens):
     owner, reader, reviewer, admin = (
-        tokens(name) for name in ("contributor_demo", "reader_demo", "reviewer_demo", "admin_demo")
+        tokens(name) for name in ("reader_demo", "contributor_demo", "reviewer_demo", "admin_demo")
     )
     details = course_fields()
-    assert client.post("/api/course-applications", headers=reader, json=details).status_code == 403
+    assert client.post("/api/course-applications", headers=reviewer, json=details).status_code == 403
     draft = application(client, owner, {})
     assert submit(client, owner, draft).status_code == 422
     url = f"/api/course-applications/{draft['id']}"
@@ -344,7 +344,7 @@ def test_catalog_schema_upgrade_keeps_legacy_course_id(tmp_path, monkeypatch):
         legacy.dispose()
 
 
-def test_only_contributors_can_change_applications_and_legacy_owner_can_read(client, tokens):
+def test_staff_without_ordinary_grant_cannot_apply_but_owner_can_read(client, tokens):
     reviewer = tokens("reviewer_demo")
     fields = course_fields(name="合成贡献权限验证", code="APPLICANT-ROLE")
     with add_contributor_role("reviewer_demo"):
@@ -352,7 +352,7 @@ def test_only_contributors_can_change_applications_and_legacy_owner_can_read(cli
     url = f"/api/course-applications/{draft['id']}"
 
     assert client.post("/api/course-applications", json=fields).status_code == 401
-    for role in ("reviewer_demo", "admin_demo", "super_admin_demo", "reader_demo"):
+    for role in ("reviewer_demo", "admin_demo", "super_admin_demo"):
         headers = tokens(role)
         assert client.post("/api/course-applications", headers=headers, json=fields).status_code == 403
         assert client.patch(url, headers=headers, json=fields | {"version": draft["version"]}).status_code == 403
@@ -490,7 +490,9 @@ def test_course_application_transition_privacy_and_audit(client, tokens, stage, 
     assert bool(history["decided_at"]) == (stage == "confirm")
     assert history["evidence_note"] == fields["evidence_note"] and history["linked_course"] is None
     assert history["verification"] == "" and history["reviewer_id"] is None and history["decided_by"] is None
-    assert client.get("/api/course-applications/mine", headers=reader).status_code == 403
+    other_history = client.get("/api/course-applications/mine", headers=reader)
+    assert other_history.status_code == 200
+    assert all(row["id"] != item["id"] for row in other_history.json()["results"])
 
     changed = client.patch(f"/api/course-applications/{item['id']}", headers=owner,
                            json=fields | {"version": outcome["version"], "evidence_note": "补充新的合成验证依据。"})
