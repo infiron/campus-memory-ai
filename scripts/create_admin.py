@@ -33,7 +33,7 @@ def main():
     with SessionLocal() as db:
         if db.query(User).filter(User.username == username).first():
             raise SystemExit("A user with that username already exists.")
-        roles = ["reader", "reviewer", "super_admin" if args.super_admin else "admin"]
+        roles = sorted(("reviewer", "super_admin" if args.super_admin else "admin"))
         user = User(username=username, display_name=display, password_hash=hash_password(password),
                     roles=roles, active=True)
         db.add(user)

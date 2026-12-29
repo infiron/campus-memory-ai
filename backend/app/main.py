@@ -26,7 +26,7 @@ from .models import (AIAutomatedEvidenceRequest, AuthSession, User, Course, Cour
                      ReviewLog, Feedback, FeedbackCitationContext, OperationLog, SystemSetting, utcnow)
 from .security import (
     DEMO_ACCOUNTS, DEMO_USERNAMES, LEGACY_ROLES, RoleInput, RoleName, can_manage_account_status,
-    compatibility_roles, demo_accounts_enabled,
+    demo_accounts_enabled,
     editable_roles_for, get_current_session, get_current_user, hash_password,
     get_optional_user, has_role, identity_allowed, issue_token, last_usable_administrator,
     require_roles, resolve_roles, serialize_user, user_can_sign_in, verify_password,
@@ -2086,7 +2086,7 @@ def create_app() -> FastAPI:
             raise HTTPException(status_code=409, detail=duplicate_username)
         target = User(
             username=body.username, display_name=body.display_name or body.username,
-            password_hash="", roles=compatibility_roles(roles), active=True, password_setup_pending=True,
+            password_hash="", roles=sorted(roles), active=True, password_setup_pending=True,
         )
         setup_token = issue_setup_token(target)
         db.add(target)
@@ -2175,7 +2175,7 @@ def create_app() -> FastAPI:
             if "admin" in (old_roles ^ new_roles):
                 clear_setup_token(target)
             stored_old_roles = target.roles
-            target.roles = compatibility_roles(new_roles, stored_old_roles)
+            target.roles = sorted(new_roles)
             _record_operation(db, user.id, "user.roles.update", "user", target.id, details={
                 "old_roles": sorted(old_roles), "new_roles": sorted(new_roles),
                 "stored_old_roles": stored_old_roles, "stored_new_roles": target.roles,

@@ -43,11 +43,11 @@ def compatibility_roles(roles: set[RoleName], previous: list[str] | tuple[str, .
 
 DEMO_SUPER_ADMIN_USERNAME = "super_admin_demo"
 DEMO_ACCOUNTS = {
-    "reader_demo": ("查询者", ["reader"]),
-    "contributor_demo": ("贡献者", ["reader", "contributor"]),
-    "reviewer_demo": ("审核员", ["reader", "reviewer"]),
-    "admin_demo": ("管理员", ["reader", "admin", "reviewer"]),
-    DEMO_SUPER_ADMIN_USERNAME: ("超级管理员", ["reader", "super_admin"]),
+    "reader_demo": ("普通用户", ["ordinary_user"]),
+    "contributor_demo": ("普通用户（提交演示）", ["ordinary_user"]),
+    "reviewer_demo": ("审核员", ["reviewer"]),
+    "admin_demo": ("管理员", ["admin", "reviewer"]),
+    DEMO_SUPER_ADMIN_USERNAME: ("超级管理员", ["super_admin"]),
 }
 DEMO_USERNAMES = frozenset(DEMO_ACCOUNTS)
 

@@ -52,7 +52,7 @@ def test_invite_grants_and_first_sign_in_use_a_single_use_secret(client, tokens)
     assert login(client, username).status_code == 401
     with SessionLocal() as db:
         target = db.get(User, invited["id"])
-        assert target.roles == ["reader"]
+        assert target.roles == ["ordinary_user"]
         assert target.setup_token_digest == setup_token_digest(token)
         assert target.password_hash == ""
 
@@ -76,7 +76,7 @@ def test_invite_grants_and_first_sign_in_use_a_single_use_secret(client, tokens)
         target = db.get(User, invited["id"])
         assert target.password_hash and target.password_hash != PASSWORD
         assert not target.password_setup_pending
-        assert target.roles == ["reader"]
+        assert target.roles == ["ordinary_user"]
         assert target.setup_token_digest is None and target.setup_expires_at is None
     assert client.post(f"{USERS}/{invited['id']}/setup-link", headers=ordinary).status_code == 409
     logs = client.get("/api/admin/logs", headers=elevated, params={"target_type": "user", "target_id": invited["id"]})

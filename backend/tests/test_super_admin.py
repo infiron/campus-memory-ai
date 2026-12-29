@@ -79,7 +79,7 @@ def test_super_admin_inherits_admin_access_and_controls_admin_grants(client, tok
     assert granted.status_code == 200, granted.text
     assert client.get("/api/experiences/mine", headers=existing_token).status_code == 200
     with SessionLocal() as db:
-        assert db.get(User, target_id).roles == ["admin", "contributor", "reader"]
+        assert db.get(User, target_id).roles == ["admin", "ordinary_user"]
     assert client.get("/api/admin/metrics", headers=existing_token).status_code == 200
     assert client.patch(target, headers=ordinary, json={"roles": ordinary_roles,
                         "expected_roles": granted.json()["roles"]}).status_code == 403
@@ -135,7 +135,7 @@ def test_demo_upgrade_adds_a_separate_account_and_preserves_existing_roles():
             seed_database(db)
             seed_database(db)
             rows = dict(db.execute(select(User.username, User.roles)).all())
-            assert rows == {"admin_demo": ["reader", "admin"], SUPER_DEMO: ["reader", "super_admin"]}
+            assert rows == {"admin_demo": ["reader", "admin"], SUPER_DEMO: ["super_admin"]}
     finally:
         engine.dispose()
 
@@ -158,6 +158,6 @@ def test_bootstrap_creates_production_super_admin_without_demo_credentials(tmp_p
     engine = create_engine(database_url)
     try:
         with Session(engine) as db:
-            assert db.scalar(select(User)).roles == ["reader", "reviewer", "super_admin"]
+            assert db.scalar(select(User)).roles == ["reviewer", "super_admin"]
     finally:
         engine.dispose()

@@ -135,5 +135,5 @@ def test_malformed_stored_roles_block_existing_sessions_and_role_edits(client, t
         }).status_code == 409
     finally:
         with SessionLocal.begin() as db:
-            db.get(User, target_id).roles = ["reader"]
+            db.get(User, target_id).roles = ["ordinary_user"]
     assert client.get("/api/auth/me", headers=bearer).json()["roles"] == ["ordinary_user"]

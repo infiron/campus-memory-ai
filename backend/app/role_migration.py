@@ -1,4 +1,4 @@
-"""Normalize or reverse ordinary-user roles on an explicitly selected SQLite copy."""
+"""Normalize or reverse ordinary-user roles in an explicitly selected SQLite database."""
 import argparse
 import json
 from pathlib import Path
@@ -50,7 +50,7 @@ def migrate_roles(copy_path: Path, *, reverse: bool = False) -> int:
     """Return the number of changed users. This never uses the configured app database."""
     path = copy_path.resolve(strict=True)
     if not path.is_file():
-        raise RoleMigrationError("Select an existing disposable SQLite copy.")
+        raise RoleMigrationError("Select an existing SQLite database.")
     engine = create_engine("sqlite://", creator=lambda: sqlite3.connect(path.as_uri() + "?mode=rw", uri=True))
     try:
         with Session(engine) as db, db.begin():
@@ -100,10 +100,10 @@ def migrate_roles(copy_path: Path, *, reverse: bool = False) -> int:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("operation", choices=("normalize", "reverse"))
-    parser.add_argument("--sqlite-copy", type=Path, required=True)
+    parser.add_argument("--sqlite-file", "--sqlite-copy", dest="sqlite_file", type=Path, required=True)
     args = parser.parse_args()
     try:
-        changed = migrate_roles(args.sqlite_copy, reverse=args.operation == "reverse")
+        changed = migrate_roles(args.sqlite_file, reverse=args.operation == "reverse")
     except (OSError, RoleMigrationError) as error:
         parser.exit(1, f"{error}\n")
     print(f"{VERSION} {args.operation}: {changed} user role arrays changed")

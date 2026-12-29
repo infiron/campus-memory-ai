@@ -31,7 +31,7 @@ def dt(value: str) -> datetime:
 def demo_super_admin() -> User:
     return User(
         username=DEMO_SUPER_ADMIN_USERNAME, display_name="演示超级管理员",
-        password_hash=hash_password(DEMO_PASSWORD), roles=["reader", "super_admin"], active=True,
+        password_hash=hash_password(DEMO_PASSWORD), roles=DEMO_ACCOUNTS[DEMO_SUPER_ADMIN_USERNAME][1], active=True,
     )
 
 

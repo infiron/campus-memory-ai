@@ -3,7 +3,7 @@ from contextlib import closing
 import sqlite3
 
 import pytest
-from sqlalchemy import create_engine, select
+from sqlalchemy import create_engine, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -22,6 +22,17 @@ def role_copy(client, tmp_path, monkeypatch):
         original.backup(copy)
 
     isolated = create_engine(f"sqlite:///{path.as_posix()}", connect_args={"check_same_thread": False})
+
+    legacy_roles = {
+        "reader_demo": ["reader"],
+        "contributor_demo": ["reader", "contributor"],
+        "reviewer_demo": ["reader", "reviewer"],
+        "admin_demo": ["reader", "admin", "reviewer"],
+        "super_admin_demo": ["reader", "super_admin"],
+    }
+    with isolated.begin() as db:
+        for username, stored in legacy_roles.items():
+            db.execute(update(User).where(User.username == username).values(roles=stored))
 
     def use_copy():
         with Session(isolated) as db:
@@ -119,7 +130,7 @@ def test_normalize_and_reverse_preserve_sessions_grants_and_owned_work(client, t
     assert edit(identities["admin_demo"], ["reviewer"], ["admin", "reviewer"]).status_code == 200
     assert edit(signed_in["user"], ["ordinary_user", "admin"], ["ordinary_user"]).status_code == 200
     assert edit(signed_in["user"], ["ordinary_user"], ["admin", "ordinary_user"]).status_code == 200
-    assert read_roles(isolated)["reversal_new_ordinary"] == ["contributor", "reader"]
+    assert read_roles(isolated)["reversal_new_ordinary"] == ["ordinary_user"]
 
     assert migrate_roles(path, reverse=True) > 0
     assert migrate_roles(path, reverse=True) == 0
