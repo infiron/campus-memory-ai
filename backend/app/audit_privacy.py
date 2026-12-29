@@ -21,6 +21,8 @@ FIELDS = {
     "course_application": "before after course_id verification_report_id course_verification_exception report_id policy",
     "course_verification": "evidence_id authorized_for_ai application_id report_id previous new initiated_by state execution",
     "user": "roles old_roles new_roles status old_status new_status old_active new_active must_change_password",
+    "user.roles.normalize": "actor_type changed_count",
+    "user.roles.reverse": "actor_type changed_count",
     "scoring_config": "old_weights old_version new_weights new_version",
     "feedback": "status previous_status requested_at resolution_log_id actor_type policy report_id dispute decision_id proof_id source_id answer_id original_id replacement_id",
     "feedback_governance": "actor_type report_id decision_id proof_id source_id status",

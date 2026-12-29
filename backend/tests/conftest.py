@@ -1,14 +1,13 @@
 import os
 import sys
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BACKEND_DIR))
 
-TEST_DB = Path(__file__).resolve().parent / "test_campus_memory.db"
-
-if TEST_DB.exists():
-    TEST_DB.unlink()
+TEST_DIRECTORY = TemporaryDirectory(prefix="campus-test-")
+TEST_DB = Path(TEST_DIRECTORY.name) / "test_campus_memory.db"
 
 os.environ["DATABASE_URL"] = f"sqlite:///{TEST_DB.as_posix()}"
 os.environ["APP_ENV"] = "test"
@@ -59,8 +58,7 @@ def client():
     finally:
         engine.dispose()
 
-        if TEST_DB.exists():
-            TEST_DB.unlink()
+        TEST_DIRECTORY.cleanup()
 
 
 @pytest.fixture
