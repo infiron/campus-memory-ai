@@ -16,8 +16,8 @@ from .security import has_role, require_roles
 from .services.input_policy import privacy_warnings, validate_source_url
 
 router = APIRouter(prefix="/api")
-applicant_role = require_roles("contributor")
-application_history_role = require_roles("contributor", "reviewer", "admin")
+applicant_role = require_roles("ordinary_user")
+application_history_role = require_roles("ordinary_user", "reviewer", "admin")
 reviewer_role = require_roles("reviewer", "admin")
 admin_role = require_roles("admin")
 OPEN_STATES = ("pending_review", "pending_admin")

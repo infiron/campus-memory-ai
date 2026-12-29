@@ -13,7 +13,34 @@ from .database import get_db
 from .models import AuthSession, User, utcnow
 
 
-RoleName = Literal["reader", "contributor", "reviewer", "admin", "super_admin"]
+RoleName = Literal["ordinary_user", "reviewer", "admin", "super_admin"]
+RoleInput = Literal["ordinary_user", "reader", "contributor", "reviewer", "admin", "super_admin"]
+STAFF_ROLES = {"reviewer", "admin", "super_admin"}
+LEGACY_ROLES = {"reader", "contributor"}
+KNOWN_ROLES = STAFF_ROLES | LEGACY_ROLES | {"ordinary_user"}
+
+
+def resolve_roles(stored_roles: object) -> set[RoleName]:
+    if not isinstance(stored_roles, list) or not stored_roles or any(
+        not isinstance(role, str) or role not in KNOWN_ROLES for role in stored_roles
+    ):
+        return set()
+    assigned = set(stored_roles)
+    staff = assigned & STAFF_ROLES
+    if {"ordinary_user", "contributor"} & assigned or (not staff and "reader" in assigned):
+        staff.add("ordinary_user")
+    return staff
+
+
+def compatibility_roles(roles: set[RoleName], previous: list[str] | tuple[str, ...] = ()) -> list[str]:
+    stored = roles & STAFF_ROLES
+    if "ordinary_user" in roles:
+        stored.add("reader")
+        if stored & STAFF_ROLES or "contributor" in previous:
+            stored.add("contributor")
+    return sorted(stored)
+
+
 DEMO_SUPER_ADMIN_USERNAME = "super_admin_demo"
 DEMO_ACCOUNTS = {
     "reader_demo": ("查询者", ["reader"]),
@@ -34,23 +61,26 @@ def identity_allowed(username: str) -> bool:
 
 
 def user_can_sign_in(user: User) -> bool:
-    return user.active and not user.password_setup_pending and identity_allowed(user.username)
+    return (user.active and not user.password_setup_pending and identity_allowed(user.username)
+            and bool(resolve_roles(user.roles)))
 
 
 def has_role(user: User, *roles: RoleName) -> bool:
-    assigned = set(user.roles or ())
+    assigned = resolve_roles(user.roles)
     if "super_admin" in assigned:
         assigned.add("admin")
     return bool(assigned.intersection(roles))
 
 
 def can_manage_account_status(actor: User, target: User) -> bool:
-    return (actor.id != target.id and not has_role(target, "super_admin")
+    return (bool(resolve_roles(target.roles)) and actor.id != target.id and not has_role(target, "super_admin")
             and has_role(actor, "admin") and (has_role(actor, "super_admin") or not has_role(target, "admin")))
 
 
 def editable_roles_for(actor: User, target: User) -> list[RoleName]:
-    editable: list[RoleName] = ["reader", "contributor", "reviewer"]
+    if not resolve_roles(target.roles):
+        return []
+    editable: list[RoleName] = ["ordinary_user", "reviewer"]
     if actor.id != target.id and has_role(actor, "super_admin") and not has_role(target, "super_admin"):
         editable.append("admin")
     return editable
@@ -134,4 +164,4 @@ def require_roles(*roles: RoleName):
 
 
 def serialize_user(user: User) -> dict:
-    return {"id": user.id, "username": user.username, "display_name": user.display_name, "roles": user.roles, "active": user.active}
+    return {"id": user.id, "username": user.username, "display_name": user.display_name, "roles": sorted(resolve_roles(user.roles)), "active": user.active}

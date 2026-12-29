@@ -1,5 +1,5 @@
 const courseStatuses = {draft:"草稿",pending_review:"待审核",returned:"退回修改",pending_admin:"待管理员确认",approved:"已通过",rejected:"已拒绝"};
-function mayApplyForCourse() { return roleHas("contributor"); }
+function mayApplyForCourse() { return roleHas("ordinary_user"); }
 function coursePanel(host, title, html, first = false) {
   const panel = document.createElement("section");
   panel.className = "card card-pad";

@@ -70,9 +70,8 @@ function openAdminSetupDialog(host, user = null, reset = false) {
         <input class="input" name="display_name" maxlength="120">
       </label>
       <fieldset><legend>分配角色</legend>
-        ${roles.map(role => `<label class="checkline"><input type="checkbox" name="roles" value="${role}"
-          ${role === "reader" ? "checked" : ""}> ${roleLabels[role]}</label>`).join("")}
-      </fieldset>`}
+        ${roles.map(role => `<label class="checkline"><input type="checkbox" name="roles" value="${role}"> ${roleLabels[role]}</label>`).join("")}
+      </fieldset><p class="small">未选择角色时，账号默认为普通用户。</p>`}
     <p class="small" role="status"></p>
     <div class="form-footer">
       <button class="btn btn-ghost" type="button" data-setup-close>取消</button>
@@ -103,8 +102,8 @@ function openAdminSetupDialog(host, user = null, reset = false) {
     const body = user ? undefined : {
       username: data.get("username").trim(), display_name: data.get("display_name").trim(), roles: data.getAll("roles")
     };
-    if (body && (!body.username || !body.roles.length)) {
-      status.textContent = "请填写用户名并选择至少一个角色。";
+    if (body && !body.username) {
+      status.textContent = "请填写用户名。";
       return;
     }
     saving = true;

@@ -61,7 +61,7 @@ def test_guest_and_effective_roles_have_distinct_endpoint_access(client, tokens)
     scopes = {
         "/api/answers": [401,200,200,200,200,200],
         "/api/feedback": [401,200,200,200,200,200],
-        "/api/experiences/mine": [401,403,200,403,403,403],
+        "/api/experiences/mine": [401,200,200,403,403,403],
         "/api/review/queue": [401,403,403,200,200,200],
         "/api/admin/users": [401,403,403,403,200,200],
     }
@@ -117,3 +117,23 @@ def test_login_session_rolls_back_if_write_fails(client):
         event.remove(SessionLocal,"before_flush",fail)
     with SessionLocal() as db:
         assert set(db.scalars(select(AuthSession.token_digest))) == existing
+
+
+def test_malformed_stored_roles_block_existing_sessions_and_role_edits(client, tokens):
+    bearer = tokens("reader_demo")
+    admin = tokens("super_admin_demo")
+    target_id = client.get("/api/auth/me", headers=bearer).json()["id"]
+    with SessionLocal.begin() as db:
+        db.get(User, target_id).roles = ["admin", {"unexpected": "value"}]
+    try:
+        assert client.get("/api/auth/me", headers=bearer).status_code == 401
+        assert client.post("/api/auth/login", json={
+            "username": "reader_demo", "password": "demo123!",
+        }).status_code == 401
+        assert client.patch(f"/api/admin/users/{target_id}/roles", headers=admin, json={
+            "roles": ["ordinary_user"], "expected_roles": [],
+        }).status_code == 409
+    finally:
+        with SessionLocal.begin() as db:
+            db.get(User, target_id).roles = ["reader"]
+    assert client.get("/api/auth/me", headers=bearer).json()["roles"] == ["ordinary_user"]

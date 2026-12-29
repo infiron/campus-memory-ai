@@ -25,10 +25,11 @@ from .database import Base, engine, get_db, SessionLocal, ensure_schema_compatib
 from .models import (AIAutomatedEvidenceRequest, AuthSession, User, Course, CourseApplication, Experience, ExperienceEvidenceReply, SourcePermissionEvidence, SourceRecord, AnswerRecord, EvidenceLink,
                      ReviewLog, Feedback, FeedbackCitationContext, OperationLog, SystemSetting, utcnow)
 from .security import (
-    DEMO_ACCOUNTS, DEMO_USERNAMES, RoleName, can_manage_account_status, demo_accounts_enabled,
+    DEMO_ACCOUNTS, DEMO_USERNAMES, LEGACY_ROLES, RoleInput, RoleName, can_manage_account_status,
+    compatibility_roles, demo_accounts_enabled,
     editable_roles_for, get_current_session, get_current_user, hash_password,
     get_optional_user, has_role, identity_allowed, issue_token, last_usable_administrator,
-    require_roles, serialize_user, user_can_sign_in, verify_password,
+    require_roles, resolve_roles, serialize_user, user_can_sign_in, verify_password,
 )
 from .seed import seed_database
 from .services.account_setup import clear_setup_token, issue_setup_token, valid_password_link
@@ -288,15 +289,15 @@ class FeedbackHandle(BaseModel):
     dispute: feedback_closure.Dispute | None = None
 
 class RoleUpdate(BaseModel):
-    roles: list[RoleName]
-    expected_roles: list[RoleName] | None = None
+    roles: list[RoleInput]
+    expected_roles: list[RoleInput] | None = None
 
 class AccountCreate(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
 
     username: str = Field(min_length=1, max_length=80)
     display_name: str = Field(default="", max_length=120)
-    roles: list[RoleName] = Field(min_length=1)
+    roles: list[RoleName] = Field(default_factory=lambda: ["ordinary_user"])
 
 
 class PasswordSetup(BaseModel):
@@ -523,7 +524,7 @@ def create_app() -> FastAPI:
             for user in db.scalars(select(User).where(User.username.in_(DEMO_USERNAMES)).order_by(User.id)):
                 if user_can_sign_in(user):
                     accounts.append({"username": user.username, "label": DEMO_ACCOUNTS[user.username][0],
-                                     "roles": user.roles})
+                                     "roles": sorted(resolve_roles(user.roles))})
         return {"local_demo_only": enabled, "accounts": accounts}
 
     @app.post("/api/auth/login")
@@ -561,7 +562,7 @@ def create_app() -> FastAPI:
         password_hash = hash_password(password)
         lock_catalog(db)
         target = db.scalar(valid_password_link(body.token, initial_setup=initial_setup))
-        if not target or not identity_allowed(target.username):
+        if not target or not identity_allowed(target.username) or not resolve_roles(target.roles):
             raise HTTPException(status_code=410, detail=unusable_link)
         target.password_hash = password_hash
         target.password_setup_pending = False
@@ -649,7 +650,7 @@ def create_app() -> FastAPI:
     @app.post("/api/experiences")
     async def create_experience(
         body: ExperienceCreate, request_id: UUID | None = Header(None, alias="Idempotency-Key"),
-        db: Session = Depends(get_db), user: User = Depends(require_roles("contributor")),
+        db: Session = Depends(get_db), user: User = Depends(require_roles("ordinary_user")),
     ):
         initial_text = body.raw_text.strip()
         term = body.term.strip()
@@ -699,7 +700,7 @@ def create_app() -> FastAPI:
                 "saved_original_first": True}
 
     @app.get("/api/experiences/mine")
-    def my_experiences(db: Session = Depends(get_db), user: User = Depends(require_roles("contributor"))):
+    def my_experiences(db: Session = Depends(get_db), user: User = Depends(require_roles("ordinary_user"))):
         reconcile_publications(SessionLocal)
         rows = db.scalars(select(Experience).options(joinedload(Experience.course), joinedload(Experience.submitter), joinedload(Experience.source)).where(Experience.submitter_id == user.id).order_by(Experience.updated_at.desc())).all()
         owned_ids = select(Experience.id).where(Experience.submitter_id == user.id)
@@ -775,7 +776,7 @@ def create_app() -> FastAPI:
 
     @app.post("/api/experiences/{experience_id}/revise")
     def start_experience_revision(experience_id: int, db: Session = Depends(get_db),
-                                  user: User = Depends(require_roles("contributor"))):
+                                  user: User = Depends(require_roles("ordinary_user"))):
         exp = db.get(Experience, experience_id)
         if not exp or exp.submitter_id != user.id:
             raise HTTPException(status_code=404, detail="经验记录不存在或不可访问")
@@ -795,7 +796,7 @@ def create_app() -> FastAPI:
         return _experience_dict(exp)
 
     @app.patch("/api/experiences/{experience_id}")
-    async def edit_experience(experience_id: int, body: ExperienceEdit, db: Session = Depends(get_db), user: User = Depends(require_roles("contributor"))):
+    async def edit_experience(experience_id: int, body: ExperienceEdit, db: Session = Depends(get_db), user: User = Depends(require_roles("ordinary_user"))):
         exp = db.scalar(select(Experience).options(joinedload(Experience.course), joinedload(Experience.submitter), joinedload(Experience.source)).where(Experience.id == experience_id))
         if not exp:
             raise HTTPException(status_code=404, detail="经验记录不存在")
@@ -856,7 +857,7 @@ def create_app() -> FastAPI:
         return {"experience": _experience_dict(exp), "message": "当前文本与结构化字段已保存；首次提交快照保留，不会被覆盖。"}
 
     @app.post("/api/experiences/{experience_id}/confirm")
-    def confirm_experience(experience_id: int, body: ConfirmExperience, db: Session = Depends(get_db), user: User = Depends(require_roles("contributor"))):
+    def confirm_experience(experience_id: int, body: ConfirmExperience, db: Session = Depends(get_db), user: User = Depends(require_roles("ordinary_user"))):
         lock_catalog(db)
         exp = db.scalar(select(Experience).options(joinedload(Experience.course), joinedload(Experience.submitter)).where(Experience.id == experience_id))
         if not exp:
@@ -905,7 +906,7 @@ def create_app() -> FastAPI:
     @app.post("/api/experiences/{experience_id}/evidence-requests/{request_id}/reply")
     def reply_to_experience_evidence_request(
         experience_id: int, request_id: int, body: ExperienceEvidenceSubmit,
-        db: Session = Depends(get_db), user: User = Depends(require_roles("contributor")),
+        db: Session = Depends(get_db), user: User = Depends(require_roles("ordinary_user")),
     ):
         lock_catalog(db)
         exp = db.get(Experience, experience_id)
@@ -2074,7 +2075,7 @@ def create_app() -> FastAPI:
         if not body.username.isprintable() or body.username.casefold() in DEMO_USERNAMES:
             raise HTTPException(status_code=422, detail="请使用可显示且非演示账号的用户名。")
         lock_admin_account_edit(db, user)
-        roles = set(body.roles)
+        roles = set(body.roles) or {"ordinary_user"}
         if "super_admin" in roles:
             raise HTTPException(status_code=403, detail="超级管理员账号由部署人员创建。")
         if "admin" in roles and not has_role(user, "super_admin"):
@@ -2085,14 +2086,14 @@ def create_app() -> FastAPI:
             raise HTTPException(status_code=409, detail=duplicate_username)
         target = User(
             username=body.username, display_name=body.display_name or body.username,
-            password_hash="", roles=sorted(roles), active=True, password_setup_pending=True,
+            password_hash="", roles=compatibility_roles(roles), active=True, password_setup_pending=True,
         )
         setup_token = issue_setup_token(target)
         db.add(target)
         try:
             db.flush()
             _record_operation(db, user.id, "user.create", "user", target.id, details={
-                "username": target.username, "roles": target.roles, "setup_expires_at": _iso(target.setup_expires_at),
+                "username": target.username, "roles": sorted(roles), "setup_expires_at": _iso(target.setup_expires_at),
             })
             db.commit()
         except IntegrityError:
@@ -2157,8 +2158,11 @@ def create_app() -> FastAPI:
         target = db.get(User, target_user_id)
         if not target:
             raise HTTPException(status_code=404, detail="用户不存在")
-        old_roles = set(target.roles or ())
-        if body.expected_roles is not None and set(body.expected_roles) != old_roles:
+        old_roles = resolve_roles(target.roles)
+        if not old_roles:
+            raise HTTPException(409, "该账号含有无法识别的角色配置。")
+        if (body.expected_roles is None or LEGACY_ROLES & new_roles
+                or set(body.expected_roles) != old_roles):
             raise HTTPException(status_code=409, detail="该账号的角色已更新，请刷新列表后重试。")
         restricted = (old_roles ^ new_roles) - set(editable_roles_for(user, target))
         if "super_admin" in restricted:
@@ -2170,9 +2174,11 @@ def create_app() -> FastAPI:
                 raise HTTPException(409, "至少需要保留一个可登录的真实管理员。")
             if "admin" in (old_roles ^ new_roles):
                 clear_setup_token(target)
-            target.roles = sorted(new_roles)
+            stored_old_roles = target.roles
+            target.roles = compatibility_roles(new_roles, stored_old_roles)
             _record_operation(db, user.id, "user.roles.update", "user", target.id, details={
-                "old_roles": sorted(old_roles), "new_roles": target.roles,
+                "old_roles": sorted(old_roles), "new_roles": sorted(new_roles),
+                "stored_old_roles": stored_old_roles, "stored_new_roles": target.roles,
             })
             db.commit()
         return serialize_user(target)

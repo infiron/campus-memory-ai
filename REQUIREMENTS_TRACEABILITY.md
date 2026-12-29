@@ -445,3 +445,11 @@ Verified on 2026-12-13 with synthetic SQLite data and targeted headless Chrome c
 | FR-19-15、FR-20-11 / AT-52 | 申请及课程变更记录审核或管理动作，可按课程或申请 ID 查询。 |
 
 V1.2 本地采用文字验证及可选 HTTP(S) 链接。同校同代码判为重复；缺代码时同校同名称提示现有课程，由管理员核对。附件留存与学校正式验收待确认。
+
+## Proposed V1.3 Phase 6B
+
+V1.2 evidence and all 13 open formal gaps remain frozen. V1.3 baseline source is the hash-verified archive of 2f30418, with checkpoint fe13de4 cited in the handoff.
+
+| Batch | Requirements and scope | Evidence |
+| --- | --- | --- |
+| 1 | FR-10-01–08, FR-13-01, FR-18-01, AT-39, NFR-01. Ordinary User is the canonical account role. Admin provisioning defaults to it. Legacy arrays remain readable and writable through the compatibility encoder. Staff contribution still requires a separate grant. Active sessions resolve current roles, and legacy or stale role edits require refresh. Historical role projections retain legacy values. | Offline account setup/status/reset, super-administrator, session and audit privacy tests. 27 passed, exit 0. |

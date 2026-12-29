@@ -13,7 +13,7 @@ const titles = {
   feedback: ["反馈与纠错", "反馈待审核，不会直接改写知识库。反馈处理属于 P1。"],
   admin: ["管理与交付", "维护账号角色、规则版本、日志和交付前核查项。"]
 };
-const roleLabels = { reader: "查询者", contributor: "贡献者", reviewer: "审核员", admin: "管理员", super_admin: "超级管理员" };
+const roleLabels = { ordinary_user: "普通用户", reviewer: "审核员", admin: "管理员", super_admin: "超级管理员" };
 const statusLabels = { draft: "草稿", pending_review: "待审核", returned: "退回修改", rejected: "已拒绝", published: "已发布", withdrawn: "已下架", pending: "待确认", active: "有效", maintained: "维持原样", updated: "已更正", disputed: "存在争议", needs_more_evidence: "需要补证" };
 const permissionLabels = { link_only: "仅可展示链接", abstract_allowed: "允许摘要用于生成", full_text_allowed: "允许全文用于生成", pending: "待确认", prohibited: "禁止使用" };
 const feedbackCategoryLabels = { outdated: "资料过时", incorrect: "内容错误", irrelevant_citation: "引用不相关", privacy: "隐私问题", other: "其他" };
@@ -123,7 +123,7 @@ function renderHeader() {
   }
   document.querySelectorAll(".nav-item").forEach(btn => {
     const p = btn.dataset.view;
-    const gated = (p === "submit" && !roleHas("contributor")) || (p === "mine" && !state.user);
+    const gated = (p === "submit" && !roleHas("ordinary_user")) || (p === "mine" && !state.user);
     const reviewer = p === "review" && !roleHas("reviewer", "admin");
     const admin = p === "admin" && !roleHas("admin");
     btn.classList.toggle("nav-restricted", gated || reviewer || admin);
@@ -157,7 +157,7 @@ async function renderPage() {
   if (sequence !== renderSequence) return;
   state.courses = courses.status === "fulfilled" ? courses.value : [];
   const counts = dashboard.status === "fulfilled" ? dashboard.value : null;
-  const catalogUnavailable = page === "submit" && roleHas("contributor") && courses.status === "rejected";
+  const catalogUnavailable = page === "submit" && roleHas("ordinary_user") && courses.status === "rejected";
   $("review-count").textContent = roleHas("reviewer", "admin") ? counts?.pending_review ?? "—" : "—";
   try {
     if (catalogUnavailable) throw new Error(`课程目录读取失败。${courses.reason.message}`);
@@ -693,8 +693,8 @@ function experienceCourseOptions(exp) {
 }
 
 async function renderSubmit(host) {
-  if (!roleHas("contributor")) {
-    host.innerHTML = pageHeading("CONTRIBUTE", "提交课程经验", titles.submit[1]) + `<div class="card card-pad">${emptyState("请先使用贡献者账号登录", "提交和修改记录需要贡献者权限。点击右上角登录，并选择贡献者演示账号。", "＋")}<div class="form-footer"><button class="btn btn-primary" id="submit-login">登录为贡献者</button></div></div>`;
+  if (!roleHas("ordinary_user")) {
+    host.innerHTML = pageHeading("CONTRIBUTE", "提交课程经验", titles.submit[1]) + `<div class="card card-pad">${emptyState("请先使用贡献者账号登录", "提交和修改记录需要普通用户权限。点击右上角登录，并选择贡献者演示账号。", "＋")}<div class="form-footer"><button class="btn btn-primary" id="submit-login">登录为贡献者</button></div></div>`;
     $("submit-login").addEventListener("click",()=>openLogin()); return;
   }
   const edit = state.draft;
@@ -820,7 +820,7 @@ async function renderMine(host) {
     $("mine-login").onclick = () => openLogin();
     return;
   }
-  const maySubmit = roleHas("contributor");
+  const maySubmit = roleHas("ordinary_user");
   const sequence = renderSequence;
   const data = maySubmit ? await api("/experiences/mine") : null;
   if (sequence !== renderSequence) return;
@@ -899,7 +899,7 @@ async function renderReview(host) {
 }
 
 async function renderSources(host) {
-  if (!roleHas("admin","reviewer")) {host.innerHTML=pageHeading("SOURCE REGISTRY","来源管理",titles.sources[1])+`<div class="card card-pad">${emptyState("来源管理需要授权角色","查询者不能登记或修改来源许可。","↗")}<div class="form-footer"><button class="btn btn-primary" id="source-login">登录管理员</button></div></div>`;$("source-login").addEventListener("click",()=>openLogin());return;}
+  if (!roleHas("admin","reviewer")) {host.innerHTML=pageHeading("SOURCE REGISTRY","来源管理",titles.sources[1])+`<div class="card card-pad">${emptyState("来源管理需要授权角色","普通用户不能登记或修改来源许可。","↗")}<div class="form-footer"><button class="btn btn-primary" id="source-login">登录管理员</button></div></div>`;$("source-login").addEventListener("click",()=>openLogin());return;}
   const requestToken = state.token;
   const data=await api("/sources");
   if (state.page !== "sources" || requestToken !== state.token) return;

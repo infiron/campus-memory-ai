@@ -98,7 +98,7 @@ def test_password_reset_respects_account_roles_and_setup_state(client, tokens):
     super_id = next(row["id"] for row in admin_list if row["username"] == "super_admin_demo")
     assert client.post(f"{USERS}/{super_id}/reset-link", headers=elevated).status_code == 403
 
-    invited = client.post(USERS, headers=ordinary, json={"username": "reset_initial_setup_only", "roles": ["reader"]})
+    invited = client.post(USERS, headers=ordinary, json={"username": "reset_initial_setup_only"})
     info = invited.json()
     assert client.post(f"{USERS}/{info['user']['id']}/reset-link", headers=ordinary).status_code == 409
     assert redeem(client, info["setup_token"]).status_code == 410
@@ -125,7 +125,7 @@ def test_expiry_disabling_and_admin_grants_invalidate_outstanding_reset_links(cl
     assert redeem(client, fresh).status_code == 410
 
     pre_grant = reset_link(client, user_id, ordinary)
-    assert client.patch(f"{USERS}/{user_id}/roles", headers=elevated, json={"roles": ["reader", "admin"]}).status_code == 200
+    assert client.patch(f"{USERS}/{user_id}/roles", headers=elevated, json={"roles": ["ordinary_user", "admin"], "expected_roles": ["ordinary_user"]}).status_code == 200
     assert redeem(client, pre_grant).status_code == 410
     assert client.post(f"{USERS}/{user_id}/reset-link", headers=ordinary).status_code == 403
     assert redeem(client, reset_link(client, user_id, elevated)).status_code == 200

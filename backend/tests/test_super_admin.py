@@ -48,7 +48,7 @@ def test_super_admin_inherits_admin_access_and_controls_admin_grants(client, tok
         assert response.status_code == 200, (path, response.text)
 
     users = role_rows(client, elevated)
-    assert users[SUPER_DEMO]["roles"] == ["reader", "super_admin"]
+    assert users[SUPER_DEMO]["roles"] == ["super_admin"]
     assert users["disabled_role_status_test"]["id"] == inactive_id
     assert users["disabled_role_status_test"]["active"] is False
     assert "admin" in users[username]["editable_roles"]
@@ -57,29 +57,37 @@ def test_super_admin_inherits_admin_access_and_controls_admin_grants(client, tok
     assert "super_admin" not in users[SUPER_DEMO]["editable_roles"]
 
     target = f"{USERS}/{target_id}/roles"
-    assert client.patch(target, headers=reviewer, json={"roles": ["reader", "reviewer"]}).status_code == 403
-    assert client.patch(target, headers=ordinary, json={"roles": ["reader", "admin"]}).status_code == 403
+    ordinary_roles = ["ordinary_user"]
+    assert client.patch(target, headers=elevated, json={"roles": ["reader"], "expected_roles": ["reader"]}).status_code == 409
+    assert client.patch(target, headers=elevated, json={"roles": ordinary_roles}).status_code == 409
+    assert client.patch(target, headers=reviewer, json={"roles": ["reviewer"], "expected_roles": ordinary_roles}).status_code == 403
+    assert client.patch(target, headers=ordinary, json={"roles": ["admin"], "expected_roles": ordinary_roles}).status_code == 403
     assert client.patch(f"{USERS}/{users['admin_demo']['id']}/roles", headers=ordinary,
-                        json={"roles": ["reader", "reviewer"]}).status_code == 403
-    assert client.patch(target, headers=elevated, json={"roles": ["reader", "super_admin"]}).status_code == 403
+                        json={"roles": ["reviewer"], "expected_roles": ["admin", "reviewer"]}).status_code == 403
+    assert client.patch(target, headers=elevated, json={"roles": ["super_admin"], "expected_roles": ordinary_roles}).status_code == 403
     assert client.patch(f"{USERS}/{users[SUPER_DEMO]['id']}/roles", headers=elevated,
-                        json={"roles": ["reader"]}).status_code == 403
+                        json={"roles": ordinary_roles, "expected_roles": ["super_admin"]}).status_code == 403
     assert client.patch(target, headers=elevated, json={"roles": []}).status_code == 422
     assert client.patch(target, headers=elevated, json={"roles": ["not-a-role"]}).status_code == 422
 
-    assigned = client.patch(target, headers=ordinary, json={"roles": ["reader", "contributor"]})
-    assert set(assigned.json()["roles"]) == {"reader", "contributor"}
+    assigned = client.patch(target, headers=ordinary, json={"roles": ["reviewer"], "expected_roles": ordinary_roles})
+    assert assigned.json()["roles"] == ["reviewer"]
+    assert client.get("/api/experiences/mine", headers=existing_token).status_code == 403
     assert client.get("/api/admin/metrics", headers=existing_token).status_code == 403
-    granted = client.patch(target, headers=elevated, json={"roles": ["admin", "reader", "contributor"],
+    granted = client.patch(target, headers=elevated, json={"roles": ["admin", "ordinary_user"],
                                                            "expected_roles": assigned.json()["roles"]})
     assert granted.status_code == 200, granted.text
+    assert client.get("/api/experiences/mine", headers=existing_token).status_code == 200
+    with SessionLocal() as db:
+        assert db.get(User, target_id).roles == ["admin", "contributor", "reader"]
     assert client.get("/api/admin/metrics", headers=existing_token).status_code == 200
-    assert client.patch(target, headers=ordinary, json={"roles": ["reader", "contributor"]}).status_code == 403
-    removed = client.patch(target, headers=elevated, json={"roles": ["reader", "contributor"],
+    assert client.patch(target, headers=ordinary, json={"roles": ordinary_roles,
+                        "expected_roles": granted.json()["roles"]}).status_code == 403
+    removed = client.patch(target, headers=elevated, json={"roles": ordinary_roles,
                                                            "expected_roles": granted.json()["roles"]})
     assert removed.status_code == 200, removed.text
     assert client.get("/api/admin/metrics", headers=existing_token).status_code == 403
-    assert client.get("/api/auth/me", headers=existing_token).json()["roles"] == removed.json()["roles"]
+    assert client.get("/api/auth/me", headers=existing_token).json()["roles"] == ordinary_roles
     logs = client.get("/api/admin/logs", headers=elevated, params={"target_type": "user", "target_id": target_id})
     rows = logs.json()["operation_logs"]
     assert [row["action"] for row in rows] == ["user.roles.update"] * 3
@@ -95,7 +103,7 @@ def test_simultaneous_role_edits_reject_the_stale_preview(client, tokens):
 
     def edit(role):
         ready.wait(timeout=5)
-        return client.patch(path, headers=elevated, json={"roles": ["reader", role], "expected_roles": ["reader"]})
+        return client.patch(path, headers=elevated, json={"roles": ["ordinary_user", role], "expected_roles": ["ordinary_user"]})
 
     with ThreadPoolExecutor(max_workers=2) as executor:
         results = [future.result(timeout=10) for future in [executor.submit(edit, "admin"), executor.submit(edit, "reviewer")]]

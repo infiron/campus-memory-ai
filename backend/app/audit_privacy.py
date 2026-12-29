@@ -69,7 +69,8 @@ def _value(key, value, depth=0):
     if key in {"evidence_ids", "source_ids"} and isinstance(value, list) and all(type(v) is int for v in value):
         return value
     if key in {"roles", "old_roles", "new_roles"} and isinstance(value, list) and all(
-        v in {"reader", "contributor", "reviewer", "admin", "super_admin"} for v in value
+        isinstance(v, str) and v in {"reader", "contributor", "ordinary_user", "reviewer", "admin", "super_admin"}
+        for v in value
     ):
         return value
     if key in {"old_weights", "new_weights"} and isinstance(value, dict):

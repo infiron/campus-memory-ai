@@ -33,21 +33,26 @@ def redeem(client, token, password=PASSWORD):
 def test_invite_grants_and_first_sign_in_use_a_single_use_secret(client, tokens):
     ordinary, elevated, reviewer = (tokens(name) for name in ("admin_demo", "super_admin_demo", "reviewer_demo"))
     username = "invite_reader"
-    assert client.post(USERS, headers=reviewer, json={"username": username, "roles": ["reader"]}).status_code == 403
+    assert client.post(USERS, headers=reviewer, json={"username": username}).status_code == 403
     assert client.post(USERS, headers=ordinary, json={"username": username, "roles": ["admin"]}).status_code == 403
     assert client.post(USERS, headers=elevated, json={"username": username, "roles": ["super_admin"]}).status_code == 403
-    assert client.post(USERS, headers=elevated, json={"username": "super_admin_demo", "roles": ["reader"]}).status_code == 422
-    invite_data = invite(client, ordinary, username, ["reader", "contributor"])
+    assert client.post(USERS, headers=elevated, json={"username": "super_admin_demo"}).status_code == 422
+    response = client.post(USERS, headers=ordinary, json={"username": username})
+    assert response.status_code == 201
+    assert response.headers["Cache-Control"] == "no-store"
+    invite_data = response.json()
     invited, token = invite_data["user"], invite_data["setup_token"]
     assert invited["password_setup_pending"] is True
+    assert invited["roles"] == ["ordinary_user"]
     assert invited["display_name"] == username
     assert invited["can_reissue_setup"] is True
     expiry = datetime.fromisoformat(invite_data["expires_at"]).replace(tzinfo=None)
     assert timedelta(hours=23, minutes=59) < expiry - utcnow() <= timedelta(hours=24)
-    assert client.post(USERS, headers=ordinary, json={"username": f" {username} ", "roles": ["reader"]}).status_code == 409
+    assert client.post(USERS, headers=ordinary, json={"username": f" {username} "}).status_code == 409
     assert login(client, username).status_code == 401
     with SessionLocal() as db:
         target = db.get(User, invited["id"])
+        assert target.roles == ["reader"]
         assert target.setup_token_digest == setup_token_digest(token)
         assert target.password_hash == ""
 
@@ -62,6 +67,7 @@ def test_invite_grants_and_first_sign_in_use_a_single_use_secret(client, tokens)
         target = db.get(User, invited["id"])
         assert target.password_hash and target.password_hash != PASSWORD
         assert not target.password_setup_pending
+        assert target.roles == ["reader"]
         assert target.setup_token_digest is None and target.setup_expires_at is None
     assert client.post(f"{USERS}/{invited['id']}/setup-link", headers=ordinary).status_code == 409
     logs = client.get("/api/admin/logs", headers=elevated, params={"target_type": "user", "target_id": invited["id"]})
@@ -74,7 +80,7 @@ def test_invite_grants_and_first_sign_in_use_a_single_use_secret(client, tokens)
 
 def test_expiry_and_reissue_invalidate_previous_setup_links(client, tokens):
     ordinary, elevated = (tokens(name) for name in ("admin_demo", "super_admin_demo"))
-    info = invite(client, elevated, "invite_admin", ["reader", "admin"])
+    info = invite(client, elevated, "invite_admin", ["admin"])
     user_id = info["user"]["id"]
     expired = info["setup_token"]
     path = f"{USERS}/{user_id}/setup-link"
@@ -99,7 +105,7 @@ def test_expiry_and_reissue_invalidate_previous_setup_links(client, tokens):
 
 def test_disabling_or_granting_admin_access_invalidates_pending_setup(client, tokens):
     ordinary, elevated = (tokens(name) for name in ("admin_demo", "super_admin_demo"))
-    info = invite(client, ordinary, "invite_promoted_reader", ["reader"])
+    info = invite(client, ordinary, "invite_promoted_reader", ["ordinary_user"])
     user_id = info["user"]["id"]
     link = f"{USERS}/{user_id}/setup-link"
     status = f"{USERS}/{user_id}/status"
@@ -110,7 +116,7 @@ def test_disabling_or_granting_admin_access_invalidates_pending_setup(client, to
     assert redeem(client, info["setup_token"]).status_code == 410
     renewed = client.post(link, headers=ordinary).json()["setup_token"]
     role_path = f"{USERS}/{user_id}/roles"
-    assert client.patch(role_path, headers=elevated, json={"roles": ["reader", "admin"]}).status_code == 200
+    assert client.patch(role_path, headers=elevated, json={"roles": ["ordinary_user", "admin"], "expected_roles": ["ordinary_user"]}).status_code == 200
     assert redeem(client, renewed).status_code == 410
     assert client.post(link, headers=ordinary).status_code == 403
     assert redeem(client, client.post(link, headers=elevated).json()["setup_token"]).status_code == 200
@@ -118,7 +124,7 @@ def test_disabling_or_granting_admin_access_invalidates_pending_setup(client, to
 
 def test_concurrent_setup_only_consumes_one_token(client, tokens):
     ordinary = tokens("admin_demo")
-    info = invite(client, ordinary, "invite_concurrent_reader", ["reader"])
+    info = invite(client, ordinary, "invite_concurrent_reader", ["ordinary_user"])
     ready = Barrier(2)
 
     def submit():

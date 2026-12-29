@@ -78,7 +78,7 @@ def test_both_admin_levels_manage_non_admin_accounts_and_revoke_existing_session
     assert change_status(client, ordinary, target, True, 3).json()["active"] is True
     assert client.get("/api/auth/me", headers=freshly_signed_in).status_code == 401
     assert change_status(client, ordinary, target, False, 2).status_code == 409
-    assert account(client, ordinary, target)["roles"] == ["reader"]
+    assert account(client, ordinary, target)["roles"] == ["ordinary_user"]
     logs = client.get("/api/admin/logs", headers=elevated, params={"target_type": "user", "target_id": target})
     operations = logs.json()["operation_logs"]
     assert [entry["action"] for entry in operations] == ["user.status.update"] * 4
