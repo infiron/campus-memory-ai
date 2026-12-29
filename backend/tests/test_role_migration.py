@@ -1,15 +1,15 @@
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
-import sqlite3
 
 import pytest
 from sqlalchemy import create_engine, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.database import engine, get_db
+from app.course_management import initialize_catalog_lock
+from app.database import Base, get_db
 from app.models import OperationLog, User
 from app.role_migration import NORMALIZE, REVERSE, VERSION, RoleMigrationError, migrate_roles
+from app.seed import seed_database
 from test_account_setup import login, redeem
 from test_course_management import application, course_fields
 from test_experience_timeliness import create_draft
@@ -18,10 +18,11 @@ from test_experience_timeliness import create_draft
 @pytest.fixture
 def role_copy(client, tmp_path, monkeypatch):
     path = tmp_path / "roles.sqlite"
-    with closing(sqlite3.connect(engine.url.database)) as original, closing(sqlite3.connect(path)) as copy:
-        original.backup(copy)
-
     isolated = create_engine(f"sqlite:///{path.as_posix()}", connect_args={"check_same_thread": False})
+    Base.metadata.create_all(isolated)
+    with Session(isolated) as db:
+        initialize_catalog_lock(db)
+        seed_database(db)
 
     legacy_roles = {
         "reader_demo": ["reader"],
@@ -217,3 +218,15 @@ def test_parallel_normalizations_apply_once(role_copy):
         changed = sorted(pool.map(migrate_roles, (path, path)))
     assert changed[0] == 0 < changed[1]
     assert len(operation(isolated, NORMALIZE)) == 1
+
+
+def test_foreign_key_violations_block_normalization(role_copy):
+    path, isolated = role_copy
+    with isolated.begin() as db:
+        db.exec_driver_sql("UPDATE experiences SET submitter_id = -1 WHERE id = (SELECT MIN(id) FROM experiences)")
+        assert db.exec_driver_sql("PRAGMA foreign_key_check").first() is not None
+    before = read_roles(isolated)
+    with pytest.raises(RoleMigrationError, match="Foreign key check failed"):
+        migrate_roles(path)
+    assert read_roles(isolated) == before
+    assert operation(isolated, NORMALIZE) == []

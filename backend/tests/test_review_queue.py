@@ -209,7 +209,7 @@ def test_evidence_reply_requeues_the_same_experience_without_publishing_it(clien
     reply_path = f"{path}/evidence-requests/{request['id']}/reply"
     description = "可在课程公告栏的归纳证明复习通知中核查。"
     assert client.post(reply_path, json={"description": description}).status_code == 401
-    assert client.post(reply_path, headers=reader, json={"description": description}).status_code == 403
+    assert client.post(reply_path, headers=reader, json={"description": description}).status_code == 404
     assert client.post(reply_path, headers=reviewer, json={"description": description}).status_code == 403
     assert client.post(reply_path, headers=owner, json={"description": "  abc  "}).status_code == 422
 
