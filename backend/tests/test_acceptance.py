@@ -1,3 +1,5 @@
+from conftest import SYNTHETIC_PROOF
+
 def test_health_and_seed_records(client):
     assert client.get("/api/health").status_code == 200
     courses = client.get("/api/courses").json()
@@ -61,7 +63,7 @@ def test_submit_confirm_review_publish_cycle(client, tokens):
     assert exp["status"] == "draft"
     assert created.json()["saved_original_first"] is True
     confirmed = client.post(f"/api/experiences/{exp['id']}/confirm", headers=headers, json={
-        "difficulty":"逻辑题容易遗漏步骤", "assignments":"未提及", "assessment":"未提及", "advice":"先整理定义，再逐步写出证明过程，先画真值表", "confirm":True
+        "difficulty":"逻辑题容易遗漏步骤", "assignments":"未提及", "assessment":"未提及", "advice":"先整理定义，再逐步写出证明过程，先画真值表", "confirm":True, "publication_authorized":True
     })
     assert confirmed.status_code == 200, confirmed.text
     assert confirmed.json()["experience"]["status"] == "pending_review"
@@ -96,6 +98,7 @@ def test_source_permission_revocation_removes_public_result(client, tokens):
         "title":"权限撤销测试来源（合成测试）", "author":"测试作者", "url":"https://example.org/test-permission-revoke",
         "source_type":"external_answer", "course_id":course["id"], "term":"2026春",
         "claim_group":"ds-permission-test", "content_excerpt":"用来测试权限撤销后搜索不可见。",
+        **SYNTHETIC_PROOF, "permission_basis": "合成验收资料的已核查许可。",
         "permission":"abstract_allowed", "author_verified":True, "confirm_reviewed":True
     })
     assert created.status_code == 200, created.text
@@ -110,7 +113,9 @@ def test_source_permission_revocation_removes_public_result(client, tokens):
 
 def test_invalid_score_weight_sum_is_rejected(client, tokens):
     admin = tokens("admin_demo")
-    response = client.put("/api/admin/scoring-config", headers=admin, json={"A":0.4,"S":0.25,"T":0.2,"D":0.2})
+    response = client.put("/api/admin/scoring-config", headers=admin, json={
+        "A": 0.4, "S": 0.25, "T": 0.2, "D": 0.2, "expected_version": "V1.0", "confirmed": True,
+    })
     assert response.status_code == 422
 
 
@@ -142,7 +147,9 @@ def test_search_course_term_keyword_combination_is_exact(client):
 
 def test_scoring_rule_update_keeps_v1_snapshot(client, tokens):
     admin = tokens("admin_demo")
-    updated = client.put("/api/admin/scoring-config", headers=admin, json={"A":0.4,"S":0.25,"T":0.2,"D":0.15})
+    updated = client.put("/api/admin/scoring-config", headers=admin, json={
+        "A": 0.4, "S": 0.25, "T": 0.2, "D": 0.15, "expected_version": "V1.0", "confirmed": True,
+    })
     assert updated.status_code == 200, updated.text
     assert updated.json()["version"] == "V2.0"
     old = client.get("/api/admin/scoring-config?version=V1.0", headers=admin)
@@ -168,6 +175,7 @@ def test_invalid_external_link_is_removed_from_search_and_qa(client, tokens):
         "title":"链接失效测试资料", "author":"测试作者", "url":"https://example.org/expired-test",
         "source_type":"external_answer", "course_id":course["id"], "term":"2025秋",
         "claim_group":"expired-link-test", "content_excerpt":"特定测试短语：失效链接应从公开回答中排除。",
+        **SYNTHETIC_PROOF, "permission_basis": "合成验收资料的已核查许可。",
         "permission":"abstract_allowed", "author_verified":True, "confirm_reviewed":True
     })
     assert created.status_code == 200, created.text
@@ -192,7 +200,7 @@ def test_contributor_cannot_review_own_submission(client, tokens):
     assert created.status_code == 200
     exp = created.json()["experience"]
     confirmed = client.post(f"/api/experiences/{exp['id']}/confirm", headers=contributor, json={
-        "difficulty":"未提及", "assignments":"未提及", "assessment":"未提及", "advice":"未提及", "confirm":True
+        "difficulty":"未提及", "assignments":"未提及", "assessment":"未提及", "advice":"未提及", "confirm":True, "publication_authorized":True
     })
     assert confirmed.status_code == 200
     denied = client.post(f"/api/experiences/{exp['id']}/review", headers=contributor, json={
@@ -208,8 +216,8 @@ def test_answerable_question_has_locatable_permitted_citations(client):
     body = result.json()
     assert body["citations"]
     codes = {item["source_code"] for item in body["citations"]}
-    assert "M1" in codes or "M2" in codes
-    assert "M3" not in codes
+    assert "M1" in codes
+    assert codes.isdisjoint({"M2", "M3"})
     assert all(item.get("id") and item.get("source_code") and item.get("score") is not None for item in body["citations"])
 
 
@@ -227,7 +235,7 @@ def test_privacy_scan_blocks_publish_and_redaction_keeps_original_snapshot(clien
     assert exp["original_snapshot_kept"] is True
     assert "可能包含邮箱地址" in exp["privacy_warnings"]
     confirmed = client.post(f"/api/experiences/{exp['id']}/confirm", headers=contributor, json={
-        "difficulty":"未提及", "assignments":"未提及", "assessment":"未提及", "advice":"先列定义和证明步骤", "confirm":True
+        "difficulty":"未提及", "assignments":"未提及", "assessment":"未提及", "advice":"先列定义和证明步骤", "confirm":True, "publication_authorized":True
     })
     assert confirmed.status_code == 200
     blocked = client.post(f"/api/experiences/{exp['id']}/review", headers=reviewer, json={
@@ -245,7 +253,7 @@ def test_privacy_scan_blocks_publish_and_redaction_keeps_original_snapshot(clien
     assert edited.json()["experience"]["original_snapshot_kept"] is True
     assert edited.json()["experience"]["privacy_warnings"] == []
     confirmed2 = client.post(f"/api/experiences/{exp['id']}/confirm", headers=contributor, json={
-        "difficulty":"证明步骤容易遗漏", "assignments":"未提及", "assessment":"未提及", "advice":"逐步检查推导过程", "confirm":True
+        "difficulty":"证明步骤容易遗漏", "assignments":"未提及", "assessment":"未提及", "advice":"逐步检查推导过程", "confirm":True, "publication_authorized":True
     })
     assert confirmed2.status_code == 200
     approved = client.post(f"/api/experiences/{exp['id']}/review", headers=reviewer, json={
@@ -265,6 +273,7 @@ def test_external_source_excerpt_with_email_is_rejected(client, tokens):
     response = client.post("/api/sources", headers=admin, json={
         "title":"含个人信息的测试来源", "url":"https://example.org/privacy-test", "course_id":course["id"],
         "source_type":"external_answer", "claim_group":"privacy-test", "content_excerpt":"咨询请联系 person@example.com",
+        **SYNTHETIC_PROOF, "permission_basis": "合成验收资料的已核查许可。",
         "permission":"abstract_allowed", "confirm_reviewed":True
     })
     assert response.status_code == 422
@@ -289,14 +298,19 @@ def test_p1_feedback_has_id_and_review_does_not_directly_mutate_source(client, t
         "status": "updated", "handling_note": "无权限的测试处理"
     })
     assert denied.status_code == 403
-    handled = client.patch(f"/api/feedback/{feedback['feedback_id']}", headers=reviewer, json={
-        "status": "updated", "handling_note": "已记录处理结果；内容变更仍须通过正式审核流程。"
+    case_url = f"/api/feedback/{feedback['feedback_id']}"
+    rejected = client.patch(case_url, headers=reviewer, json={
+        "status": "updated", "handling_note": "尚未实际更新内容。"
     })
-    assert handled.status_code == 200 and handled.json()["status"] == "updated"
+    assert rejected.status_code == 409
+    handled = client.patch(case_url, headers=reviewer, json={
+        "status": "maintained", "handling_note": "核对后课程资料仍适用，维持原样。"
+    })
+    assert handled.status_code == 200 and handled.json()["status"] == "maintained"
     after = client.get(f"/api/sources/{source_id}").json()
     assert after["content_excerpt"] == before["content_excerpt"]
     listed = client.get("/api/feedback", headers=contributor).json()["results"]
-    assert any(item["id"] == feedback["feedback_id"] and item["status"] == "updated" for item in listed)
+    assert any(item["id"] == feedback["feedback_id"] and item["status"] == "maintained" for item in listed)
 
 
 def test_feature1_citation_report_prefill_flow_uses_existing_feedback_workflow(client, tokens):
@@ -360,7 +374,10 @@ def test_p1_maintenance_only_suggests_candidates_and_p2_metrics_are_aggregated(c
 def test_p1_configuration_change_is_logged_and_logs_are_admin_only(client, tokens):
     admin = tokens("admin_demo")
     reader = tokens("reader_demo")
-    changed = client.put("/api/admin/scoring-config", headers=admin, json={"A": 0.4, "S": 0.25, "T": 0.2, "D": 0.15})
+    version = client.get("/api/admin/scoring-config", headers=admin).json()["version"]
+    changed = client.put("/api/admin/scoring-config", headers=admin, json={
+        "A": 0.4, "S": 0.25, "T": 0.2, "D": 0.15, "expected_version": version, "confirmed": True,
+    })
     assert changed.status_code == 200, changed.text
     logs = client.get("/api/admin/logs", headers=admin)
     assert logs.status_code == 200, logs.text
@@ -382,6 +399,7 @@ def test_cross_school_source_is_excluded_from_course_evidence(client, tokens):
         "title": "跨校隔离测试来源（合成测试）", "author": "外校作者", "url": "https://example.org/cross-school-test",
         "source_type": "external_answer", "course_id": course["id"], "term": "2026春",
         "claim_group": "linear-algebra-cross-school-isolation", "content_excerpt": "跨校隔离测试短语：此资料不应作为本校线性代数课程的事实证据。",
+        **SYNTHETIC_PROOF, "permission_basis": "合成验收资料的已核查许可。",
         "permission": "abstract_allowed", "author_verified": True, "confirm_reviewed": True
     })
     assert created.status_code == 200, created.text
@@ -391,6 +409,7 @@ def test_cross_school_source_is_excluded_from_course_evidence(client, tokens):
         record = db.get(SourceRecord, source_id)
         assert record is not None
         record.school = "外校测试学校（非本校）"
+        record.link_status = "verified"
         db.commit()
     # 搜索：不应返回该跨校来源
     search = client.get(f"/api/search?course_id={course['id']}&term=2026春&q=跨校隔离测试短语")
@@ -419,6 +438,7 @@ def test_same_school_permitted_source_still_usable_for_course(client, tokens):
         "title": "同校适用测试来源（合成测试）", "author": "本校作者", "url": "https://example.org/same-school-test",
         "source_type": "external_answer", "course_id": course["id"], "term": "2026春",
         "claim_group": "linear-algebra-same-school-usable", "content_excerpt": "同校适用测试短语：此资料应能正常用于本校线性代数课程。",
+        **SYNTHETIC_PROOF, "permission_basis": "合成验收资料的已核查许可。",
         "permission": "abstract_allowed", "author_verified": True, "confirm_reviewed": True
     })
     assert created.status_code == 200, created.text
@@ -448,6 +468,7 @@ def test_empty_school_source_excluded_when_course_selected(client, tokens):
         "title": "空学校隔离测试来源（合成测试）", "author": "未知学校作者", "url": "https://example.org/empty-school-test",
         "source_type": "external_answer", "course_id": course["id"], "term": "2026春",
         "claim_group": "linear-algebra-empty-school-isolation", "content_excerpt": "空学校隔离测试短语：来源学校为空不应作为本校课程事实证据。",
+        **SYNTHETIC_PROOF, "permission_basis": "合成验收资料的已核查许可。",
         "permission": "abstract_allowed", "author_verified": True, "confirm_reviewed": True
     })
     assert created.status_code == 200, created.text
@@ -456,6 +477,7 @@ def test_empty_school_source_excluded_when_course_selected(client, tokens):
         record = db.get(SourceRecord, source_id)
         assert record is not None
         record.school = ""
+        record.link_status = "verified"
         db.commit()
     search = client.get(f"/api/search?course_id={course['id']}&term=2026春&q=空学校隔离测试短语")
     assert search.status_code == 200
@@ -481,11 +503,15 @@ def test_feature1_final_frontend_guards_and_reviewer_source_lookup():
     assert "Number.isSafeInteger(sourceId)" in app_js
     assert 'category: "irrelevant_citation"' in app_js
     assert 'target_type: "source"' in app_js
-    assert "FEEDBACK_CONTEXT_MARKER" in app_js
-    assert "function splitFeedbackDescription(description)" in app_js
+    assert "body.citation = activeDraft.citation" in app_js
+    assert "body.description = userDescription" in app_js
+    assert "buildFeedbackDescription" not in app_js
     assert "feedbackCategoryLabels[feedback.category]" in app_js
     assert "feedbackTargetLabels[feedback.target_type]" in app_js
-    assert 'data-feedback-source="${source.id}"' in app_js
+    assert 'data-feedback-source="${feedback.target_id}"' in app_js
+    assert '/feedback/${button.dataset.sourceFeedbackId}/source' in app_js
+    feedback_view = app_js.split("async function renderFeedback", 1)[1].split("const resolutionActions", 1)[0]
+    assert 'api("/sources")' not in feedback_view
     assert 'if (state.page === "feedback" && page !== "feedback") state.feedbackDraft = null;' in app_js
     assert 'form.elements.target_id.readOnly = false;' in app_js
     assert 'state.feedbackDraft = null;' in app_js

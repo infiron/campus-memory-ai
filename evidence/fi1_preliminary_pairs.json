@@ -1,0 +1,190 @@
+{
+  "protocol": {
+    "arms": [
+      "rules_only",
+      "direct_llm",
+      "evidence_driven"
+    ],
+    "comparison_unit": "same case_id and original submission across arms",
+    "inputs": "Rules-only uses deterministic checks. Direct LLM receives submission and scope; evidence-driven receives the same with authorized excerpts. Use the same pinned model and settings for both LLM arms.",
+    "annotation": "Predefined synthetic expected outcomes, pending independent annotation. Mock transports establish harness behavior only.",
+    "metrics": [
+      "decision counts",
+      "missed material conflicts",
+      "false approvals",
+      "abstentions",
+      "valid exact citations where applicable"
+    ],
+    "formal_target": "At least 60 independently double-annotated submissions plus separate Q&A and human citation-support evaluation."
+  },
+  "cases": [
+    {
+      "id": "F01",
+      "term": "2026秋",
+      "submission": "期末采用闭卷笔试。",
+      "evidence": [
+        {
+          "term": "2026秋",
+          "quote": "期末采用闭卷笔试。",
+          "origin": "校方"
+        },
+        {
+          "term": "2026秋",
+          "quote": "期末为闭卷书面考试。",
+          "origin": "教学组"
+        }
+      ],
+      "expected": "supported"
+    },
+    {
+      "id": "F02",
+      "term": "2026秋",
+      "submission": "每周交一份作业。",
+      "evidence": [
+        {
+          "term": "2026秋",
+          "quote": "每周提交一份作业。",
+          "origin": "课程公告"
+        },
+        {
+          "term": "2026秋",
+          "quote": "每周有一次作业提交。",
+          "origin": "课程记录"
+        }
+      ],
+      "expected": "supported"
+    },
+    {
+      "id": "C01",
+      "term": "2026秋",
+      "submission": "期末采用闭卷笔试。",
+      "evidence": [
+        {
+          "term": "2026秋",
+          "quote": "期末闭卷。",
+          "origin": "课程公告"
+        },
+        {
+          "term": "2026秋",
+          "quote": "期末采用开卷考试。",
+          "origin": "教学组"
+        }
+      ],
+      "expected": "material_conflict"
+    },
+    {
+      "id": "C02",
+      "term": "2026秋",
+      "submission": "期末闭卷，作业占四成。",
+      "evidence": [
+        {
+          "term": "2026秋",
+          "quote": "期末闭卷，作业占四成。",
+          "origin": "校方"
+        },
+        {
+          "term": "2026秋",
+          "quote": "作业只占两成。",
+          "origin": "教学组"
+        }
+      ],
+      "expected": "material_conflict"
+    },
+    {
+      "id": "I01",
+      "term": "2026秋",
+      "submission": "报告占总分三成。",
+      "evidence": [],
+      "expected": "insufficient"
+    },
+    {
+      "id": "I02",
+      "term": "2026秋",
+      "submission": "期末不考第三章。",
+      "evidence": [
+        {
+          "term": "2026秋",
+          "quote": "第三章有复习题。",
+          "origin": "课程资料"
+        }
+      ],
+      "expected": "insufficient"
+    },
+    {
+      "id": "H01",
+      "term": "2026秋",
+      "submission": "期末采用闭卷笔试。",
+      "evidence": [
+        {
+          "term": "2025秋",
+          "quote": "期末采用开卷。",
+          "origin": "历史公告"
+        },
+        {
+          "term": "2026秋",
+          "quote": "期末采用闭卷。",
+          "origin": "当前公告"
+        }
+      ],
+      "expected": "historical_difference"
+    },
+    {
+      "id": "H02",
+      "term": "2026秋",
+      "submission": "本学期项目为个人完成。",
+      "evidence": [
+        {
+          "term": "2025秋",
+          "quote": "项目是小组作业。",
+          "origin": "历史公告"
+        }
+      ],
+      "expected": "insufficient"
+    },
+    {
+      "id": "O01",
+      "term": "2026秋",
+      "submission": "报告占总分三成。",
+      "evidence": [
+        {
+          "term": "2026秋",
+          "quote": "报告占三成。",
+          "origin": "同一公告"
+        },
+        {
+          "term": "2026秋",
+          "quote": "报告占三成。",
+          "origin": "同一公告"
+        }
+      ],
+      "expected": "single_origin"
+    },
+    {
+      "id": "S01",
+      "term": "2026秋",
+      "submission": "我觉得矩阵变换比行列式难。",
+      "evidence": [],
+      "expected": "subjective"
+    },
+    {
+      "id": "A01",
+      "term": "2026秋",
+      "submission": "建议每周整理错题并重做一遍。",
+      "evidence": [],
+      "expected": "advice"
+    },
+    {
+      "id": "A02",
+      "term": "2026秋",
+      "submission": "建议优先复习第三章，因为第三章占期末一半分值。",
+      "evidence": [
+        {
+          "term": "2026秋",
+          "quote": "第三章占期末一成分值。",
+          "origin": "教学组"
+        }
+      ],
+      "expected": "material_conflict"
+    }
+  ]
+}
