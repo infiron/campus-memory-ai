@@ -231,3 +231,117 @@ def test_real_chinese_ocr(client, tokens, monkeypatch):
     result = response.json()["text"]
     assert "课程经验" in "".join(result.split()), result
     assert "Course review notes" in result, result
+
+
+def test_windows_language_selection_is_private_and_validated(client, tokens, monkeypatch):
+    monkeypatch.setattr(file_import, "settings", replace(file_import.settings, ocr_engine="windows"))
+    auth = tokens("contributor_demo")
+    limits = client.get(PATH, headers=auth).json()
+    assert limits["ocr_engine"] == "windows"
+    assert limits["ocr_languages"] == ["zh-Hans-CN", "en-US"]
+    calls = []
+
+    def fake_extract(data, media, engine, language):
+        calls.append((data, media, engine, language))
+        return {"text": "Synthetic course notes"}
+
+    monkeypatch.setattr(file_import, "_extract", fake_extract)
+    content = b"synthetic upload"
+    assert client.post(PATH + "?ocr_language=en-US", headers={"Content-Type": "image/png"}, content=content).status_code == 401
+    assert client.post(PATH + "?ocr_language=bad-value", headers={**auth, "Content-Type": "image/png"},
+                       content=content).status_code == 422
+    assert submit(client, auth, content, "image/png").status_code == 200
+    assert client.post(PATH + "?ocr_language=en-US", headers={**auth, "Content-Type": "image/png"},
+                       content=content).status_code == 200
+    assert calls == [(content, "image/png", "windows", "zh-Hans-CN"),
+                     (content, "image/png", "windows", "en-US")]
+
+
+def test_windows_worker_passes_png_and_language_without_shell(monkeypatch):
+    import base64
+    from app.services import file_import_worker as worker
+    mocked_text = "课程经验\r\nSynthetic course notes"
+    calls = []
+
+    def fake_process(command, **kwargs):
+        calls.append(command)
+        assert command[0] == "mock-powershell.exe"
+        assert "-EncodedCommand" in command and "-NonInteractive" in command
+        script = base64.b64decode(command[-1]).decode("utf-16-le")
+        assert "RecognizeAsync" in script
+        assert "AsRandomAccessStream" in script
+        assert kwargs["env"]["CAMPUS_OCR_LANGUAGE"] == "zh-Hans-CN"
+        assert not kwargs.get("shell") and kwargs["timeout"] == 20
+        with Image.open(io.BytesIO(kwargs["input"])) as normalized:
+            assert normalized.format == "PNG"
+            assert max(normalized.size) <= 4096
+        return subprocess.CompletedProcess(command, 0, mocked_text.encode("utf-8"), b"")
+
+    monkeypatch.setattr(worker, "windows_powershell", lambda: "mock-powershell.exe")
+    monkeypatch.setattr(worker.subprocess, "run", fake_process)
+    with Image.new("RGB", (5000, 100), "white") as image:
+        result = worker.extract(image_bytes(image), "image/png", "unused", "unused", "windows", "zh-Hans-CN")
+    assert result["text"] == mocked_text.replace("\r\n", "\n")
+    assert result["ocr_engine"] == "windows" and result["ocr_language"] == "zh-Hans-CN"
+    assert result["methods"] == ["ocr"] and len(calls) == 1
+
+
+@pytest.mark.parametrize("code,status", [(10,503), (12,422), (13,503)])
+def test_windows_worker_does_not_expose_native_errors(monkeypatch, code, status):
+    from app.services import file_import_worker as worker
+    monkeypatch.setattr(worker, "windows_powershell", lambda: "mock-powershell.exe")
+    monkeypatch.setattr(worker.subprocess, "run", lambda *args, **kwargs:
+                        subprocess.CompletedProcess(args[0], code, b"private stdout", b"private stderr"))
+    with pytest.raises(worker.ImportFailure) as exc:
+        worker.windows_ocr(b"synthetic", "en-US")
+    assert exc.value.status == status
+    assert "private" not in exc.value.message
+
+
+def test_windows_engine_receives_scanned_pdf_pages(monkeypatch):
+    from app.services import file_import_worker as worker
+    calls = []
+
+    def fake_windows_ocr(png, language):
+        with Image.open(io.BytesIO(png)) as image:
+            assert image.format == "PNG"
+        calls.append(language)
+        return "Course page " + str(len(calls))
+
+    monkeypatch.setattr(worker, "windows_ocr", fake_windows_ocr)
+    with sample_image() as first, sample_image() as second:
+        buf = io.BytesIO()
+        first.save(buf, format="PDF", save_all=True, append_images=[second])
+        result = worker.extract(buf.getvalue(), "application/pdf", "unused", "unused", "windows", "en-US")
+    assert calls == ["en-US", "en-US"]
+    assert result["pages"] == 2 and result["text"] == "Course page 1\n\nCourse page 2"
+    assert result["ocr_language"] == "en-US"
+
+
+@pytest.mark.parametrize("language", ["en-US", "zh-Hans-CN"])
+def test_native_windows_ocr(client, tokens, monkeypatch, language):
+    """Run the real WinRT recognition path only on a Windows test machine."""
+    import os
+    import sys
+    from pathlib import Path
+    if sys.platform != "win32":
+        pytest.skip("Native Windows OCR requires Windows")
+    monkeypatch.setattr(file_import, "settings", replace(file_import.settings, ocr_engine="windows"))
+    auth = tokens("contributor_demo")
+    expected = "Synthetic course notes" if language == "en-US" else "课程经验"
+    if language == "en-US":
+        image = sample_image(expected)
+    else:
+        font_path = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "Fonts" / "msyh.ttc"
+        if not font_path.is_file():
+            pytest.skip("Microsoft YaHei CJK font not present")
+        image = Image.new("RGB", (1000, 240), "white")
+        ImageDraw.Draw(image).text((45, 50), "课程经验：复习离散数学",
+                                   font=ImageFont.truetype(str(font_path), 65), fill="black")
+    with image:
+        response = client.post(PATH + "?ocr_language=" + language,
+                               headers={**auth, "Content-Type": "image/png"}, content=image_bytes(image))
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert expected.replace(" ", "").lower() in "".join(result["text"].split()).lower(), result
+    assert result["ocr_engine"] == "windows" and result["ocr_language"] == language

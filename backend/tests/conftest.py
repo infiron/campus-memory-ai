@@ -36,7 +36,7 @@ os.environ.update(
     AI_PUBLIC_CREDIBILITY="false", AI_QA_CLAIM_EVIDENCE="false",
     AI_COURSE_REVIEW="false", AI_COURSE_AUTO_EXECUTION="false", AI_FEEDBACK_REVIEW="false",
     AI_FEEDBACK_AUTO_GOVERNANCE="false", AI_WORKFLOW_ORCHESTRATION="false",
-    FILE_IMPORT_ENABLED="true", OCR_EXECUTABLE="tesseract", OCR_LANGUAGES="chi_sim+eng",
+    FILE_IMPORT_ENABLED="true", OCR_ENGINE="tesseract", OCR_EXECUTABLE="tesseract", OCR_LANGUAGES="chi_sim+eng",
 )
 
 import pytest

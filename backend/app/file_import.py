@@ -18,6 +18,7 @@ from .services.input_policy import privacy_warnings
 router = APIRouter(prefix="/api/experiences/file-import", tags=["file import"])
 MAX_BYTES = 10 * 1024 * 1024
 MAX_TEXT = 12000
+WINDOWS_OCR_LANGUAGES = ("zh-Hans-CN", "en-US")
 MEDIA_TYPES = {
     "text/plain", "application/pdf",
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -29,12 +30,23 @@ _worker = Path(__file__).parent / "services" / "file_import_worker.py"
 _contributor = Annotated[object, Depends(require_roles("contributor"))]
 
 
+def ocr_engine():
+    configured = settings.ocr_engine
+    if configured == "auto":
+        return "windows" if sys.platform == "win32" else "tesseract"
+    if configured not in {"windows", "tesseract"}:
+        raise HTTPException(503, "OCR_ENGINE 设置无效，请使用 auto、windows 或 tesseract。")
+    return configured
+
+
 @router.get("")
 def capability(_user: _contributor):
-    return {"enabled": settings.file_import_enabled, "max_bytes": MAX_BYTES, "max_text": MAX_TEXT}
+    engine = ocr_engine()
+    return {"enabled": settings.file_import_enabled, "max_bytes": MAX_BYTES, "max_text": MAX_TEXT,
+            "ocr_engine": engine, "ocr_languages": list(WINDOWS_OCR_LANGUAGES) if engine == "windows" else []}
 
 
-def _extract(data, media_type):
+def _extract(data, media_type, engine, language):
     # Do not pass provider API keys, database settings or authentication secrets
     # to the document decoder process. Keep only OS/runtime/OCR essentials.
     env = {k: v for k, v in os.environ.items() if k.upper() in {
@@ -43,7 +55,7 @@ def _extract(data, media_type):
     }}
     try:
         completed = subprocess.run(
-            [sys.executable, str(_worker), media_type, settings.ocr_executable, settings.ocr_languages],
+            [sys.executable, str(_worker), media_type, settings.ocr_executable, settings.ocr_languages, engine, language],
             input=data, capture_output=True, timeout=75, env=env, check=False,
         )
     except subprocess.TimeoutExpired:
@@ -68,6 +80,16 @@ def _extract(data, media_type):
 async def import_file(request: Request, _user: _contributor):
     if not settings.file_import_enabled:
         raise HTTPException(503, "文件导入尚未启用，请联系管理员。")
+    engine = ocr_engine()
+    language = request.query_params.get("ocr_language")
+    if engine == "windows":
+        language = language or WINDOWS_OCR_LANGUAGES[0]
+        if language not in WINDOWS_OCR_LANGUAGES:
+            raise HTTPException(422, "请选择简体中文或英语 OCR。")
+    elif language is not None:
+        raise HTTPException(422, "当前 OCR 引擎不支持单独选择识别语言。")
+    else:
+        language = ""
     media = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
     if media not in MEDIA_TYPES:
         raise HTTPException(415, "仅支持 TXT、DOCX、PDF、PNG、JPEG、WebP 文件。")
@@ -94,6 +116,6 @@ async def import_file(request: Request, _user: _contributor):
             raise HTTPException(408, "文件上传超时，请重试。")
         if not data:
             raise HTTPException(422, "不能上传空文件。")
-        return await run_in_threadpool(_extract, bytes(data), media)
+        return await run_in_threadpool(_extract, bytes(data), media, engine, language)
     finally:
         _slots.release()

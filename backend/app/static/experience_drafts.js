@@ -136,7 +136,7 @@ function bindExperienceDraftWorkflow(host, experience) {
 
   function showCreateRetry(detail = "") {
     for (const name of rawNames) rawForm.elements[name].disabled = true;
-    rawForm.querySelectorAll("[data-experience-import] input, [data-experience-import] button, [data-experience-import] textarea")
+    rawForm.querySelectorAll("[data-experience-import] input, [data-experience-import] button, [data-experience-import] textarea, [data-experience-import] select")
       .forEach(control => { control.disabled = true; });
     rawForm.querySelector('[type="submit"]').textContent = "重试保存原文";
     rawStatus.textContent = `${detail ? detail + " " : ""}上次保存结果尚未确认，请重试以找回同一草稿。`;

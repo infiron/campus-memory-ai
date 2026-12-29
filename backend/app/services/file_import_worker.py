@@ -4,10 +4,12 @@ The HTTP route owns authentication and the overall deadline. This worker takes
 only bytes on stdin; it never opens an uploaded filename or calls an AI API.
 """
 from contextlib import closing
+import base64
 import io
 import json
 import math
 import os
+from pathlib import Path
 import subprocess
 import sys
 import unicodedata
@@ -52,7 +54,7 @@ def check_image_size(image):
         raise ImportFailure(422, "图片尺寸过大，请缩小至 1600 万像素以内且每边不超过 6000 像素。")
 
 
-def ocr(image, executable, languages):
+def ocr(image, executable, languages, engine="tesseract", language=""):
     check_image_size(image)
     # Normalize orientation/transparency and avoid sending EXIF to the engine.
     with ImageOps.exif_transpose(image) as oriented:
@@ -60,8 +62,55 @@ def ocr(image, executable, languages):
             with Image.new("RGBA", rgba.size, "white") as white:
                 white.alpha_composite(rgba)
                 with white.convert("RGB") as rgb:
+                    if engine == "windows":
+                        # Built-in Windows OCR has a smaller per-side pixel limit.
+                        rgb.thumbnail((4096, 4096), Image.Resampling.LANCZOS)
                     png = io.BytesIO()
                     rgb.save(png, format="PNG")
+    if engine == "windows":
+        return windows_ocr(png.getvalue(), language)
+    if engine != "tesseract":
+        raise ImportFailure(503, "OCR 引擎配置无效。")
+    return tesseract_ocr(png.getvalue(), executable, languages)
+
+
+def windows_powershell():
+    if sys.platform != "win32":
+        raise ImportFailure(503, "Windows OCR 仅在 Windows 系统中可用。")
+    root = Path(os.environ.get("SystemRoot") or os.environ.get("SYSTEMROOT") or r"C:\Windows")
+    return str(root / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe")
+
+
+def windows_ocr(png, language):
+    if language not in {"zh-Hans-CN", "en-US"}:
+        raise ImportFailure(422, "请选择简体中文或英语 OCR。")
+    # EncodedCommand transports a fixed, reviewable local script without shell
+    # interpolation. Uploaded bytes go only through stdin; language is allowlisted.
+    executable = windows_powershell()
+    script = Path(__file__).with_name("windows_ocr.ps1").read_text(encoding="utf-8")
+    command = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
+    try:
+        result = subprocess.run(
+            [executable, "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", command],
+            input=png, capture_output=True, timeout=20, check=False,
+            env={**os.environ, "CAMPUS_OCR_LANGUAGE": language},
+        )
+    except OSError:
+        raise ImportFailure(503, "Windows OCR 暂不可用，请检查 Windows PowerShell。")
+    except subprocess.TimeoutExpired:
+        raise ImportFailure(504, "Windows OCR 识别超时，请缩小图片后重试。")
+    if result.returncode == 10:
+        raise ImportFailure(503, "Windows 未安装所选 OCR 语言，请检查语言包或选择其他语言。")
+    if result.returncode == 12:
+        raise ImportFailure(422, "图片超出 Windows OCR 的尺寸限制，请缩小图片。")
+    if result.returncode != 0:
+        stage = result.stderr.decode("utf-8", errors="replace").strip()
+        detail = f"（阶段：{stage}）" if stage in {"init", "engine", "stream", "decode", "recognize"} else ""
+        raise ImportFailure(503, "Windows OCR 识别失败" + detail + "，请检查系统 OCR 语言包。")
+    return check_length(clean_text(result.stdout.decode("utf-8", errors="replace")))
+
+
+def tesseract_ocr(png, executable, languages):
     try:
         installed = subprocess.run([executable, "--list-langs"], capture_output=True, timeout=5, check=False)
         available = set(installed.stdout.decode("utf-8", errors="replace").splitlines())
@@ -69,7 +118,7 @@ def ocr(image, executable, languages):
             raise ImportFailure(503, "OCR 所需语言未安装，请管理员检查 OCR_LANGUAGES 和 Tesseract 语言包。")
         result = subprocess.run(
             [executable, "stdin", "stdout", "-l", languages, "--psm", "3"],
-            input=png.getvalue(), capture_output=True, timeout=15, check=False,
+            input=png, capture_output=True, timeout=15, check=False,
             env={**os.environ, "OMP_THREAD_LIMIT": "2"},
         )
     except (FileNotFoundError, PermissionError):
@@ -117,7 +166,7 @@ def from_docx(data):
     return "\n".join(paragraphs)
 
 
-def from_pdf(data, executable, languages):
+def from_pdf(data, executable, languages, engine="tesseract", language=""):
     if not data.startswith(b"%PDF-"):
         raise ImportFailure(422, "文件内容不是有效 PDF。")
     pages, methods, empty_pages = [], [], []
@@ -145,7 +194,7 @@ def from_pdf(data, executable, languages):
                         raise ImportFailure(422, "PDF 页面尺寸无效。")
                     with closing(page.render(scale=scale, may_draw_forms=False)) as bitmap:
                         with bitmap.to_pil() as image:
-                            text = ocr(image, executable, languages)
+                            text = ocr(image, executable, languages, engine, language)
                     methods.append("ocr")
                 if not text:
                     empty_pages.append(index + 1)
@@ -160,7 +209,7 @@ def from_pdf(data, executable, languages):
     return "\n\n".join(pages), sorted(set(methods)), count, warnings
 
 
-def extract(data, media_type, executable, languages):
+def extract(data, media_type, executable, languages, engine="tesseract", language=""):
     if not data or len(data) > MAX_BYTES:
         raise ImportFailure(422, "文件为空或超过 10 MB。")
     pages = 1
@@ -175,13 +224,13 @@ def extract(data, media_type, executable, languages):
         methods = ["docx_text"]
         warnings.append("Word 仅提取正文与表格中的文字，不识别嵌入图片、页眉页脚。")
     elif media_type == "application/pdf":
-        text, methods, pages, warnings = from_pdf(data, executable, languages)
+        text, methods, pages, warnings = from_pdf(data, executable, languages, engine, language)
     elif media_type in IMAGE_FORMATS:
         with Image.open(io.BytesIO(data)) as image:
             if image.format != IMAGE_FORMATS[media_type] or getattr(image, "n_frames", 1) != 1:
                 raise ImportFailure(422, "图片格式不匹配或包含多帧，仅支持单张静态图片。")
             check_image_size(image)
-            text = ocr(image, executable, languages)
+            text = ocr(image, executable, languages, engine, language)
         methods = ["ocr"]
     else:
         raise ImportFailure(415, "不支持此文件类型。")
@@ -190,7 +239,11 @@ def extract(data, media_type, executable, languages):
         raise ImportFailure(422, "没有提取到可用文字，请更换清晰的文件或手动输入。")
     if "ocr" in methods:
         warnings.append("OCR 可能出现错字、漏字或排版错误，请与原文件逐字核对。")
-    return {"text": text, "methods": methods, "pages": pages, "warnings": warnings}
+        if engine == "windows":
+            warnings.append("Windows OCR 按所选语言识别；中英文混合资料可能漏字，可切换语言重新识别。")
+    return {"text": text, "methods": methods, "pages": pages, "warnings": warnings,
+            "ocr_engine": engine if "ocr" in methods else None,
+            "ocr_language": language if "ocr" in methods and engine == "windows" else None}
 
 
 def main():

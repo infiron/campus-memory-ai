@@ -7,34 +7,59 @@
 本功能只扩展「提交经验 / 继续编辑经验」的输入方式，不替换任何既有 AI 核查、可信度评分、审批、发布或来源授权规则。不修改数据库结构，也不修改 Phase 6A 的既有验收计数。
 
 1. 贡献者选择本人有权使用的文件，点击「提取文字 / OCR」。
-2. TXT 直接读取 UTF-8 文字；DOCX 提取正文和表格；PDF 逐页提取文字层，无文字层的页面进行 OCR；PNG/JPEG/WebP 由 Tesseract 提取文字。
+2. TXT 直接读取 UTF-8 文字；DOCX 提取正文和表格；PDF 逐页提取文字层，无文字层的页面进行 OCR；PNG/JPEG/WebP 由 Windows 内置 OCR 或 Tesseract 提取文字。
 3. 用户查看可编辑的识别结果和隐私提示，对照原件修订后点击「追加文字到经验原文」。已有手写文字不会被覆盖。
 4. 用户选定课程、学期等，手动保存原文。原有 AI 整理模式继续工作。
 5. 用户确认整理字段与发布授权后才能送审；后续公开仍须遵循现有审核和发布规则。
 
 OCR 不是事实核验，不意味着内容真实或有权公开。本次实现不保留、发布或者索引原始附件；只在用户明确选择保存后，所编辑的文字按现有原文保存规则进入系统。若将来需要保留原文件作为可追溯证据，须单独设计附件所有权、访问权限、授权记录、删除及来源版本策略。
 
-## 本地 Windows 安装
+## 本地 Windows 使用（无需额外 OCR 软件）
 
-1. 在项目目录运行已有 `run_local.bat`（会更新 Python 依赖）。
-2. 从 [Tesseract 官方项目的安装说明](https://github.com/tesseract-ocr/tesseract) 安装可信的 Windows Tesseract 5.x 发行版，并安装英语 eng 与简体中文 chi_sim 语言包。若默认未包含中文，可从 [官方 tessdata_fast](https://github.com/tesseract-ocr/tessdata_fast) 获取对应 traineddata，并按安装说明放入 Tesseract tessdata 目录。
-3. 在 PowerShell 中运行 `tesseract --list-langs`，确认同时列出 `eng` 和 `chi_sim`。如果 PATH 中找不到命令，可直接运行 `& "C:\Program Files\Tesseract-OCR\tesseract.exe" --list-langs`（按实际安装路径调整）。
-4. 在已有、未被 Git 跟踪的 `backend/.env` 内增补以下设置，不要覆盖原有 API 密钥或其他配置：
+默认 `OCR_ENGINE=auto`：Windows 本地开发环境使用系统 OCR，Linux/macOS 使用 Tesseract。现有 Python 依赖不变。
+
+1. 在 Windows PowerShell（5.1）中检查已有识别语言：
+
+```powershell
+[Windows.Media.Ocr.OcrEngine, Windows.Foundation, ContentType=WindowsRuntime]::AvailableRecognizerLanguages
+```
+
+确认有 `zh-Hans-CN`（简体中文）与 `en-US`（英语）；缺少的语言可通过 Windows 语言设置安装，无需另装 OCR 软件。仅查看已有语言不需要管理员权限。
+2. 在已有且不提交 Git 的 `backend/.env` 中增补（若相同配置已存在请修改原行）：
 
 ```dotenv
 FILE_IMPORT_ENABLED=true
+OCR_ENGINE=auto
+```
+
+3. 在项目目录运行 `run_local.bat`，登录贡献者账户，进入「提交经验」，选择「OCR 识别语言」和文件，再提取文字。Windows 引擎一次只按一种语言识别；中英混合资料需切换语言后复核。
+4. Windows 本机可实际运行原生 OCR 测试：
+
+```powershell
+.\backend\.venv\Scripts\python.exe -B -m pytest -q backend/tests/test_file_import.py -k native_windows_ocr
+```
+
+Windows PowerShell 调用 WinRT 是本地原型兼容路径；[微软说明](https://learn.microsoft.com/en-us/uwp/api/windows.media.ocr) 对桌面程序的正式支持要求 MSIX 包身份。本路径尚需在目标 Windows 电脑验证实际识别。若系统限制该接口，可改用 Tesseract，不能声称 Windows 已完成验收。
+
+### 可选 Tesseract（Windows / 其他系统）
+
+从 [Tesseract 项目安装说明](https://tesseract-ocr.github.io/tessdoc/Installation) 安装 Tesseract 5.x 及 eng、chi_sim 语言包。用 `tesseract --list-langs` 核对。在 Windows 若未加入 PATH，可将 OCR_EXECUTABLE 指向实际 exe 路径：
+
+```dotenv
+FILE_IMPORT_ENABLED=true
+OCR_ENGINE=tesseract
 OCR_EXECUTABLE=C:\Program Files\Tesseract-OCR\tesseract.exe
 OCR_LANGUAGES=chi_sim+eng
 ```
 
-若 Tesseract 已在 PATH，直接设置 `OCR_EXECUTABLE=tesseract` 即可。确认语言文件路径可被识别；自定义安装可在启动进程环境中设置 TESSDATA_PREFIX。仅提取文字层的 TXT/DOCX/PDF 不需要 Tesseract。重新启动后端并刷新网页。
+仅提取文字层的 TXT/DOCX/PDF 不需要 OCR 引擎。重新启动后端并刷新网页。
 
 Linux 开发环境可由系统包管理器安装 Tesseract 及 eng/chi_sim 语言包，例如 Debian/Ubuntu 的 `tesseract-ocr`、`tesseract-ocr-eng`、`tesseract-ocr-chi-sim`，再运行现有启动脚本。macOS 也可使用可信包管理器安装对应引擎和语言包。
 
 ## API 与安全边界
 
-- `GET /api/experiences/file-import`：贡献者查询是否启用及容量限制。
-- `POST /api/experiences/file-import`：贡献者上传一个文件的原始二进制请求体（非 JSON / 非 multipart）；Content-Type 为下列类型之一，返回 `text`、`methods`、`pages`、`warnings`、`privacy_warnings`。methods 为 text、docx_text、pdf_text 或 ocr 的集合；pages 为 PDF 页数，其他格式为 1。
+- `GET /api/experiences/file-import`：贡献者查询是否启用及容量限制、OCR 引擎及 Windows 语言选项。
+- `POST /api/experiences/file-import`：贡献者上传一个文件的原始二进制请求体（非 JSON / 非 multipart）；Content-Type 为下列类型之一，返回 `text`、`methods`、`pages`、`warnings`、`privacy_warnings`。methods 为 text、docx_text、pdf_text 或 ocr 的集合；pages 为 PDF 页数，其他格式为 1；OCR 使用 Windows 时可通过 ocr_language=zh-Hans-CN 或 en-US 选择语言，返回 ocr_engine / ocr_language。
 - 类型：text/plain、application/pdf、application/vnd.openxmlformats-officedocument.wordprocessingml.document、image/png、image/jpeg、image/webp。
 - 文件 ≤ 10 MiB；PDF ≤ 10 页；单图 ≤ 1600 万像素且每边 ≤ 6000；提取结果 ≤ 12000 字符，与原经验字数限制一致。超出时要求拆分，不静默截断。DOCX 正文 XML 解压 ≤ 4 MiB。
 - 登录与贡献权限在后端检查；禁用时不能调用提取；一个服务进程仅允许一个正在处理的上传；请求读取、子进程和单次 OCR 均有超时。格式内容校验、无宏 DOCX、无 XML 外部实体、不解压至文件系统。密码保护、损坏、不支持类型等返回明确错误。
@@ -56,7 +81,7 @@ Linux 开发环境可由系统包管理器安装 Tesseract 及 eng/chi_sim 语�
 .\backend\.venv\Scripts\python.exe -B -m pytest -q backend/tests/test_file_import.py backend/tests/test_draft_recovery.py backend/tests/test_acceptance.py
 ```
 
-真实 OCR 测试在本机安装 Tesseract 与 eng 时执行；简体中文烟雾测试另需 chi_sim 和 `CAMPUS_TEST_CJK_FONT`（指向本机 CJK 字体文件）。没有相应依赖会跳过真实引擎测试。可在测试环境另行安装 Playwright 与 Chromium，运行浏览器烟雾脚本：
+Tesseract 真实 OCR 测试在本机安装 Tesseract 与 eng 时执行；简体中文烟雾测试另需 chi_sim 和 `CAMPUS_TEST_CJK_FONT`（指向本机 CJK 字体文件）。没有相应依赖会跳过真实引擎测试。可在测试环境另行安装 Playwright 与 Chromium，运行浏览器烟雾脚本：
 
 ```powershell
 .\backend\.venv\Scripts\python.exe -m pip install playwright
@@ -65,3 +90,11 @@ Linux 开发环境可由系统包管理器安装 Tesseract 及 eng/chi_sim 语�
 ```
 
 详细验证结果以交付时的新增验证记录为准，不作为原 Phase 6A 验收表的行级证据。
+
+## Windows OCR 兼容更新验证（2026-12-29）
+
+- 基线：lim / 2f29c09b2f91519d55d9593d00c2247c65548925。
+- Linux 合成测试：55 passed，2 skipped；两项跳过是仅 Windows 可执行的原生英语与简体中文 OCR 测试。真实 Tesseract OCR 回归通过。
+- Chromium：真实 Tesseract 上传、预览、草稿保存流程通过；Windows OCR 语言切换、预览、追加和草稿保存流程采用模拟原生识别结果，通过。
+- Windows 本机仍需执行上述 native_windows_ocr 测试与实际页面上传。尚未确认 WinRT 在目标未打包 PowerShell 进程中的运行兼容性；不代表已完成正式 Windows 或云端验收。
+- 未修改 Phase 6A 验收计数，未调用云端模型，未推送 GitHub。

@@ -80,6 +80,7 @@ class Settings:
     seed_demo_data: bool = os.getenv("SEED_DEMO_DATA", "false" if os.getenv("APP_ENV", "development").lower() == "production" else "true").lower() in {"1", "true", "yes", "on"}
 
     file_import_enabled: bool = os.getenv("FILE_IMPORT_ENABLED", "true" if os.getenv("APP_ENV", "development").lower() in {"development", "test"} else "false").lower() in {"1", "true", "yes", "on"}
+    ocr_engine: str = os.getenv("OCR_ENGINE", "auto").strip().lower()
     ocr_executable: str = os.getenv("OCR_EXECUTABLE", "tesseract")
     ocr_languages: str = os.getenv("OCR_LANGUAGES", "chi_sim+eng")
 

@@ -14,6 +14,14 @@ function renderExperienceFileImport() {
       <input class="input" id="experience-import-file" type="file" aria-describedby="experience-file-hint"
         accept=".txt,.docx,.pdf,.png,.jpg,.jpeg,.webp">
     </div>
+    <div class="field hidden" data-ocr-language-field>
+      <label class="field-label" for="experience-ocr-language">OCR 识别语言（图片 / 扫描 PDF）</label>
+      <select class="select" id="experience-ocr-language">
+        <option value="zh-Hans-CN">简体中文</option>
+        <option value="en-US">English</option>
+      </select>
+      <p class="field-hint">使用 Windows 本地 OCR。对于中英文混合文件，可切换语言重新识别。</p>
+    </div>
     <div class="result-actions">
       <button class="btn btn-ghost btn-inline" data-extract-file type="button">提取文字 / OCR</button>
     </div>
@@ -41,6 +49,8 @@ async function bindExperienceFileImport(host) {
   const current = () => form.isConnected && state.token === token;
   const raw = form.elements.raw_text;
   const fileInput = panel.querySelector("input");
+  const languageField = panel.querySelector("[data-ocr-language-field]");
+  const language = languageField.querySelector("select");
   const extract = panel.querySelector("[data-extract-file]");
   const status = panel.querySelector("[data-file-import-status]");
   const preview = panel.querySelector("[data-file-import-preview]");
@@ -63,6 +73,12 @@ async function bindExperienceFileImport(host) {
   }
   if (!current() || !limits.enabled) return;
   panel.classList.remove("hidden");
+  const windowsOcr = limits.ocr_engine === "windows";
+  languageField.classList.toggle("hidden", !windowsOcr);
+  language.addEventListener("change", () => {
+    clearPreview();
+    status.textContent = "已切换识别语言，请重新提取文字。";
+  });
 
   fileInput.addEventListener("change", () => {
     clearPreview();
@@ -86,14 +102,18 @@ async function bindExperienceFileImport(host) {
     busy = true;
     extract.disabled = true;
     fileInput.disabled = true;
+    language.disabled = true;
     status.textContent = "正在提取文字，扫描件识别可能需要一些时间…";
     try {
-      const result = await api("/experiences/file-import", {
+      const endpoint = "/experiences/file-import" + (windowsOcr
+        ? "?ocr_language=" + encodeURIComponent(language.value) : "");
+      const result = await api(endpoint, {
         method: "POST", headers: {"Content-Type": type}, body: file
       });
       if (!current() || raw.disabled) return;
       text.value = result.text;
-      const labels = {text: "纯文本", docx_text: "Word 正文", pdf_text: "PDF 文字层", ocr: "OCR"};
+      const labels = {text: "纯文本", docx_text: "Word 正文", pdf_text: "PDF 文字层",
+        ocr: result.ocr_engine === "windows" ? "Windows OCR" : "OCR"};
       status.textContent = "提取完成：" + result.methods.map(method => labels[method] || method).join(" + ") +
         "。请检查下方文字。";
       warnings.textContent = [...result.warnings, ...result.privacy_warnings.map(issue => "隐私提示：" + issue)].join(" ");
@@ -106,6 +126,7 @@ async function bindExperienceFileImport(host) {
       if (current() && !raw.disabled) {
         extract.disabled = false;
         fileInput.disabled = false;
+        language.disabled = false;
       }
     }
   });

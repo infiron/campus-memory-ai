@@ -20,7 +20,7 @@ from playwright.sync_api import expect, sync_playwright
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def exercise(browser, url):
+def exercise(browser, url, windows_ocr=False, mock_windows=False):
     page = browser.new_page(viewport={"width": 1280, "height": 900}, reduced_motion="reduce")
     page.set_default_timeout(12000)
     errors = []
@@ -38,6 +38,13 @@ def exercise(browser, url):
     panel = page.locator("[data-experience-import]")
     expect(panel).to_be_visible()
     file_input = panel.locator('input[type="file"]')
+    selector = panel.locator("#experience-ocr-language")
+    if windows_ocr:
+        expect(selector).to_be_visible()
+        expect(selector).to_have_value("zh-Hans-CN")
+        selector.select_option("en-US")
+    else:
+        expect(selector).to_be_hidden()
     status = panel.locator("[data-file-import-status]")
     preview = panel.locator("[data-file-import-preview]")
     raw = page.locator('#submit-form [name="raw_text"]')
@@ -54,11 +61,28 @@ def exercise(browser, url):
                                   font=ImageFont.load_default(size=56))
         buf = io.BytesIO()
         image.save(buf, format="PNG")
+    if mock_windows:
+        def respond_with_mock_ocr(route):
+            assert route.request.method == "POST"
+            assert route.request.url.endswith("?ocr_language=en-US")
+            assert route.request.post_data_buffer == buf.getvalue()
+            route.fulfill(json={"text": "Synthetic course notes", "methods": ["ocr"],
+                                "pages": 1, "warnings": [], "privacy_warnings": [],
+                                "ocr_engine": "windows", "ocr_language": "en-US"})
+        page.route("**/api/experiences/file-import?ocr_language=*", respond_with_mock_ocr)
     file_input.set_input_files({"name": "notes.png", "mimeType": "image/png", "buffer": buf.getvalue()})
     panel.locator("[data-extract-file]").click()
     expect(status).to_contain_text("OCR")
     expect(preview).to_be_visible()
     expect(preview.locator("textarea")).to_have_value("Synthetic course notes")
+    if windows_ocr:
+        expect(status).to_contain_text("Windows OCR")
+        selector.select_option("zh-Hans-CN")
+        expect(preview).to_be_hidden()
+        selector.select_option("en-US")
+        panel.locator("[data-extract-file]").click()
+        expect(preview).to_be_visible()
+        expect(preview.locator("textarea")).to_have_value("Synthetic course notes")
     expect(raw).to_have_value("合成演示：这是已有的手写经验。")
     preview.locator("textarea").fill("已核对：用例题复习课程知识。")
     panel.locator("[data-apply-file]").click()
@@ -81,7 +105,10 @@ def exercise(browser, url):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--server-python", default=sys.executable)
+    parser.add_argument("--windows-ocr", action="store_true")
+    parser.add_argument("--mock-windows", action="store_true", help="Exercise UI with a mocked native result on non-Windows machines")
     args = parser.parse_args()
+    windows_ocr = args.windows_ocr or args.mock_windows
     with tempfile.TemporaryDirectory(prefix="campus-file-import-") as temp:
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
@@ -89,7 +116,7 @@ def main():
         url = f"http://127.0.0.1:{port}"
         env = os.environ | {"DATABASE_URL": "sqlite:///" + (Path(temp) / "demo.db").as_posix(),
                             "APP_ENV": "test", "SEED_DEMO_DATA": "true", "FILE_IMPORT_ENABLED": "true",
-                            "OCR_LANGUAGES": "eng", "LLM_PROVIDER": "none", "EMBEDDING_PROVIDER": "none",
+                            "OCR_ENGINE": "windows" if windows_ocr else "tesseract", "OCR_LANGUAGES": "eng", "LLM_PROVIDER": "none", "EMBEDDING_PROVIDER": "none",
                             "QA_EMBEDDING_MODEL": "", "AI_REVIEW_SHADOW": "false",
                             "AI_WORKFLOW_ORCHESTRATION": "false"}
         with subprocess.Popen([str(Path(args.server_python).absolute()), "-m", "uvicorn", "app.main:app",
@@ -110,7 +137,7 @@ def main():
                 with sync_playwright() as playwright:
                     browser = playwright.chromium.launch(executable_path=os.getenv("CHROMIUM_EXECUTABLE"))
                     try:
-                        exercise(browser, url)
+                        exercise(browser, url, windows_ocr, args.mock_windows)
                     finally:
                         browser.close()
             finally:
@@ -120,7 +147,8 @@ def main():
                 except subprocess.TimeoutExpired:
                     server.kill()
                     server.wait()
-    print("PASS: Chromium file selection, invalid upload, real OCR, preview correction, append, draft save, no auto-publication.")
+    kind = "mocked Windows OCR UI" if args.mock_windows else "real Windows OCR" if windows_ocr else "real Tesseract OCR"
+    print(f"PASS: Chromium file selection, invalid upload, {kind}, preview correction, append, draft save, no auto-publication.")
 
 
 if __name__ == "__main__":
