@@ -1,9 +1,18 @@
+from collections.abc import Callable
+from datetime import datetime, timezone
 import re
 from .embeddings import semantic_similarity_map
+from .ai import evidence_excerpt
+from .claim_review import comparison_text, independent_groups, known_term, source_scope
+from .input_policy import privacy_warnings
 from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload
 from ..models import SourceRecord, Experience, Course
-from .scoring import ALLOWED_RAG_PERMISSIONS, VISIBLE_PERMISSIONS, score_source, get_score_config
+from .scoring import ScoreRun, score_formula, score_source, get_score_config, source_occurrence_date
+from .source_policy import (
+    ALLOWED_RAG_PERMISSIONS, ai_evidence_filters, can_use_as_evidence, public_source_filters,
+    source_content_unavailable_reason,
+)
 
 
 def tokenize(text: str) -> set[str]:
@@ -20,15 +29,24 @@ def tokenize(text: str) -> set[str]:
 
 
 def source_content(source: SourceRecord) -> str:
-    pieces = [source.title, source.course_name, source.term, source.content_excerpt]
-    if source.experience:
+    pieces = [source.title, source.course_name, source.term]
+    if source.permission in ALLOWED_RAG_PERMISSIONS:
+        pieces.append(source.content_excerpt)
+    if source.experience and source.permission == "full_text_allowed":
         pieces.extend([source.experience.raw_text, source.experience.difficulty, source.experience.assignments, source.experience.assessment, source.experience.advice])
     return " ".join(piece or "" for piece in pieces)
 
 
-def source_dict(db: Session, source: SourceRecord, include_content: bool = True) -> dict:
-    weights, version = get_score_config(db)
-    score = score_source(db, source, weights, version)
+def source_dict(
+    db: Session, source: SourceRecord, include_content: bool = True, *, score_run: ScoreRun | None = None,
+) -> dict:
+    if score_run is None:
+        weights, version = get_score_config(db)
+        score_run = ScoreRun(weights, version, datetime.now(timezone.utc))
+    score = score_source(db, source, score_run.weights, score_run.version, score_run.now, groups=score_run.groups)
+    occurrence = None
+    if source.experience_id is None or score.get("timeliness") is not None:
+        occurrence = source_occurrence_date(source)
     result = {
         "id": source.id,
         "source_code": source.source_code,
@@ -38,7 +56,7 @@ def source_dict(db: Session, source: SourceRecord, include_content: bool = True)
         "organization": source.organization,
         "url": source.url,
         "link_status": source.link_status if source.url else "not_applicable",
-        "link_status_note": ({"unchecked": "链接尚未核验，请管理员检查；内容使用许可须独立核查。", "verified": "链接已由管理员核验。", "invalid": "链接已标记失效，已从公开检索与AI回答中移除。", "demo_placeholder": "演示占位链接，不代表真实有效出处。", "not_applicable": "平台内部稳定记录，无外部链接。"}.get(source.link_status if source.url else "not_applicable", "链接状态未知。")),
+        "link_status_note": ({"unchecked": "链接待核验。AI 问答引用外部来源须先核验链接和内容使用许可。", "verified": "链接已由管理员核验。", "invalid": "链接已标记失效，已从公开检索与AI回答中移除。", "demo_placeholder": "演示占位链接，仅供浏览演示。", "not_applicable": "平台内部稳定记录，无外部链接。"}.get(source.link_status if source.url else "not_applicable", "链接状态未知。")),
         "source_type": source.source_type,
         "school": source.school,
         "course_id": source.course_id,
@@ -51,7 +69,10 @@ def source_dict(db: Session, source: SourceRecord, include_content: bool = True)
         "duplicate_of_code": source.duplicate_of.source_code if source.duplicate_of else None,
         "demo_data": source.demo_data,
         "published_at": source.published_at.isoformat() if source.published_at else None,
-        "experience_date": source.experience_date.isoformat() if source.experience_date else None,
+        "experience_date": occurrence.isoformat() if occurrence else None,
+        "timeliness": score.get("timeliness"),
+        "agreement": score.get("agreement"),
+        "quality_breakdown": score.get("quality_breakdown"),
         "score": score.get("score"),
         "grade": score.get("grade"),
         "score_a": score.get("score_a"),
@@ -59,15 +80,22 @@ def source_dict(db: Session, source: SourceRecord, include_content: bool = True)
         "score_t": score.get("score_t"),
         "score_d": score.get("score_d"),
         "most_credible": score.get("most_credible", False),
+        "tied_for_first": score.get("tied_for_first", False),
+        "ranking": score.get("ranking"),
         "independent_candidates": score.get("independent_candidates", 0),
         "limitations": score.get("limitations", []),
-        "rule_version": score.get("rule_version", version),
+        "rule_version": score_run.version,
+        "score_reference_date": score.get("score_reference_date"),
+        "score_formula": score_formula(score_run.weights),
     }
     if source.permission == "link_only":
         result["permission_note"] = "该来源仅允许展示链接；平台不展示/处理其正文，不参与内容评分或AI生成。"
-    if include_content and source.permission in ALLOWED_RAG_PERMISSIONS:
+    unavailable_reason = source_content_unavailable_reason(source)
+    if unavailable_reason:
+        result["content_unavailable_reason"] = unavailable_reason
+    if include_content and unavailable_reason is None:
         result["content_excerpt"] = source.content_excerpt or ""
-        if source.experience:
+        if source.experience and source.permission == "full_text_allowed":
             result["raw_text"] = source.experience.raw_text
             result["structured"] = {
                 "difficulty": source.experience.difficulty,
@@ -78,11 +106,10 @@ def source_dict(db: Session, source: SourceRecord, include_content: bool = True)
     return result
 
 
-def _query_base(db: Session, include_link_only: bool = True):
-    allowed = list(VISIBLE_PERMISSIONS if include_link_only else ALLOWED_RAG_PERMISSIONS)
+def _query_base(db: Session, *, for_ai: bool = False):
+    filters = ai_evidence_filters() if for_ai else public_source_filters()
     stmt = select(SourceRecord).options(joinedload(SourceRecord.experience), joinedload(SourceRecord.duplicate_of)).where(
-        SourceRecord.status == "active",
-        SourceRecord.permission.in_(allowed),
+        *filters
     )
     return db.scalars(stmt).all()
 
@@ -106,83 +133,192 @@ def _matches_course_school(source: SourceRecord, course_id: int | None, course_s
     return bool(source.school) and source.school == course_school
 
 
-def search_sources(db: Session, course_id: int | None = None, term: str | None = None, query: str | None = None, limit: int = 50) -> list[dict]:
-    candidates = _query_base(db, include_link_only=True)
+def search_sources(
+    db: Session, course_id: int | None = None, term: str | None = None,
+    query: str | None = None, limit: int = 50, *, page: int = 1,
+) -> dict:
+    candidates = _query_base(db)
     course_school = _course_school(db, course_id)
-    q_tokens = tokenize(query or "")
+    query = (query or "").strip().lower()
+    term = (term or "").strip()
+    q_tokens = tokenize(query)
+    weights, version = get_score_config(db)
+    score_run = ScoreRun(weights, version, datetime.now(timezone.utc))
     results = []
     for source in candidates:
-        if source.url and source.link_status == "invalid":
-            continue
-        if source.duplicate_of_id is not None:
-            # Reposts can be seen in the admin registry, but not as a second public result.
-            continue
-        if source.experience_id is not None and (not source.experience or source.experience.status != "published"):
-            continue
         if course_id and source.course_id != course_id:
             continue
         if not _matches_course_school(source, course_id, course_school):
             continue
-        if term and source.term.strip() != term.strip():
+        if term and (source.term or "").strip() != term:
             continue
         content = source_content(source)
         score = 1.0
-        if q_tokens:
-            s_tokens = tokenize(content)
-            matched = q_tokens & s_tokens
+        if query:
+            matched = q_tokens & tokenize(content)
             score = len(matched) / max(len(q_tokens), 1)
-            # Exact substring matches get a small boost; no unrelated results are returned.
-            if query and query.lower() in content.lower():
+            # Literal matches also support queries that produce no tokens.
+            if query in content.lower():
                 score += 0.35
             if score <= 0:
                 continue
-        item = source_dict(db, source)
+        item = source_dict(db, source, score_run=score_run)
         item["relevance"] = round(score, 3)
         item["navigation_only"] = source.permission == "link_only"
         results.append(item)
-    results.sort(key=lambda item: (-item["relevance"], -(item["score"] or 0), item.get("published_at") or ""))
-    return results[:max(1, min(limit, 100))]
+    results.sort(key=lambda item: (-item["relevance"], -(item["score"] or 0), item["id"]))
+    page_size = max(1, min(limit, 100))
+    total = len(results)
+    total_pages = (total + page_size - 1) // page_size
+    current_page = min(page, max(total_pages, 1))
+    start = (current_page - 1) * page_size
+    page_results = results[start:start + page_size]
+    return {
+        "results": page_results, "count": len(page_results), "total": total,
+        "page": current_page, "page_size": page_size, "total_pages": total_pages,
+    }
 
 
-async def retrieve_evidence(db: Session, question: str, course_id: int | None = None, term: str | None = None, limit: int = 6) -> list[dict]:
-    candidates = _query_base(db, include_link_only=False)
+_QUESTION_FILLER = re.compile(
+    r"旧经验|新经验|新旧资料|新旧经验|说法不同|建议不同|请问|有没有|是什么|有什么|能不能|如何|怎么|怎样|什么|哪些|哪个|依据|是否|应该|可以|准备|"
+    r"课程经验|经验|复习|备考|练习|建议|期末|适用|现在|还是|目前|继续|怎么办|不同"
+)
+
+
+def _content_words(value: str, metadata: list[str]) -> tuple[set[str], set[str]]:
+    for part in sorted({part for part in metadata if part}, key=len, reverse=True):
+        value = re.sub(re.escape(part), " ", value, flags=re.IGNORECASE)
+    # Treat grammar and common query scaffolding as boundaries before forming n-grams.
+    focus = _QUESTION_FILLER.sub(" ", value)
+    focus = re.sub(r"[的呢吗么]", " ", focus)
+    return tokenize(value), {word for word in tokenize(focus) if len(word) >= 2}
+
+
+def _best_passage(question: str, excerpt: str, metadata: list[str], historical: bool) -> tuple[str, float] | None:
+    query_words, query_focus = _content_words(question, metadata)
+    if historical and not query_focus:
+        return excerpt, 1.0
+    if not query_words:
+        return None
+    broad_review = not query_focus and bool(re.search(r"复习|备考|练习|期末", question))
+    passages = [part.strip() for part in re.findall(r"[^。！？!?；;\n]+[。！？!?；;]?(?:…)?", excerpt) if part.strip()]
+    best = None
+    for passage in passages:
+        words, focus = _content_words(passage, metadata)
+        if broad_review and re.search(r"复习|备考|练习|笔记|错题|期末", passage):
+            return passage, 1.0
+        matches = query_focus & focus if query_focus else query_words & words
+        if not matches:
+            continue
+        if query_focus and len(query_focus) > 1 and len(matches) < 2 and not any(len(word) >= 3 for word in matches):
+            continue
+        relevance = len(matches) / len(query_focus or query_words)
+        if best is None or relevance > best[1]:
+            best = passage, relevance
+    return best
+
+
+def _citation_scope(source: SourceRecord, item: dict, term: str | None, historical: bool) -> tuple[str, str]:
+    supplemental = []
+    context = []
+    scope = source_scope(source)
+    general_advice = scope is not None and scope[1] == "general_advice"
+    if historical:
+        supplemental.append("此为旧学期资料；请核查课程版本或当前官方来源，当前适用性无法确认")
+    if not known_term(source.term):
+        if general_advice and not historical:
+            context.append("仅作已核查的一般建议，不能证明某个学期的安排")
+        else:
+            supplemental.append("该来源未注明适用学期，不能独立证明指定学期的安排")
+    elif term and comparison_text(source.term) != comparison_text(term) and general_advice:
+        context.append("已核查为跨学期一般建议，不能证明指定学期的安排")
+    if item["score"] is None:
+        supplemental.append("资料的出处或适用范围不足以评分")
+    elif item["score"] < 60:
+        supplemental.append("可信度低于 60，仅供补充参考")
+    timing = item.get("timeliness") or {}
+    if timing.get("major_course_change"):
+        supplemental.append("课程曾有重大变化，请核对当前课程安排")
+    if timing.get("elapsed_months") is not None and timing["elapsed_months"] > 24:
+        context.append("资料日期较早")
+    return ("supplement" if supplemental else "primary"), "；".join(supplemental + context)
+
+
+async def retrieve_evidence(
+    db: Session, question: str, course_id: int | None = None, term: str | None = None, limit: int = 6,
+    *, official_only: bool = False, historical: bool = False, score_run: ScoreRun | None = None,
+    validate_candidates: Callable[[list[int]], set[int]] | None = None,
+) -> list[dict]:
+    from . import qa_claim_evidence
+
+    pilot = qa_claim_evidence.enabled()
+    if pilot:
+        validate_candidates = validate_candidates or (lambda ids: set(ids))
+        candidates = qa_claim_evidence.scan(db, course_id, term)
+    else:
+        candidates = _query_base(db, for_ai=True)
     course_school = _course_school(db, course_id)
-    q_tokens = tokenize(question or "")
-    embedding_inputs = [(source.id, source_content(source)) for source in candidates[:80]]
-    semantic_scores = await semantic_similarity_map(question or "", embedding_inputs)
-    scored = []
+    eligible = []
     for source in candidates:
-        if source.url and source.link_status == "invalid":
+        if not can_use_as_evidence(source) or (source.url and source.link_status != "verified"):
             continue
-        if source.permission not in ALLOWED_RAG_PERMISSIONS or source.duplicate_of_id is not None:
-            continue
-        if source.experience_id is not None and (not source.experience or source.experience.status != "published"):
+        if official_only and (not source.official or not source.current_official_fact or source.major_course_change):
             continue
         if course_id and source.course_id != course_id:
             continue
         if not _matches_course_school(source, course_id, course_school):
             continue
-        # With a specified term, exact-term evidence ranks first. Sources with unknown scope may supplement,
-        # but are never represented as term-specific facts.
-        if term and source.term and source.term.strip() != term.strip():
+        if term and comparison_text(source.term) != comparison_text(term):
+            scope = source_scope(source)
+            if official_only or historical or (known_term(source.term) and (scope is None or scope[1] != "general_advice")):
+                continue
+        excerpt = evidence_excerpt({"content_excerpt": source.content_excerpt})
+        if excerpt and not privacy_warnings(excerpt) and not privacy_warnings(source.term):
+            eligible.append((source, excerpt))
+
+    if eligible and validate_candidates is not None:
+        current = validate_candidates([source.id for source, _ in eligible])
+        eligible = [(source, excerpt) for source, excerpt in eligible if source.id in current]
+
+    # Embeddings can reorder supported passages, but cannot supply textual support on their own.
+    inputs = [(source.id, excerpt) for source, excerpt in eligible[:80]]
+    semantic_scores = await semantic_similarity_map(question, inputs) if inputs and not (historical or pilot) else {}
+    claim_hits = qa_claim_evidence.associations(db, eligible, question, term, historical, score_run) if pilot else {}
+    origins = independent_groups([source for source, _ in eligible
+                                  if (source.claim_review or {}).get("origin") == "independent"])
+    primary = []
+    supplements = []
+    for source, excerpt in eligible:
+        metadata = [source.course_name, source.term, course_school, source.school, term]
+        claim = claim_hits.get(source.id)
+        match = (claim["quote"], claim["lexical"]) if claim else _best_passage(question, excerpt, metadata, historical)
+        if match is None:
             continue
-        content = source_content(source)
-        content_tokens = tokenize(content)
-        overlap = len(q_tokens & content_tokens) / max(len(q_tokens), 1) if q_tokens else 0.0
-        course_bonus = 0.25 if course_id and source.course_id == course_id else 0.0
-        term_bonus = 0.15 if term and source.term.strip() == term.strip() else 0.0
-        # When question tokens overlap poorly, still allow a course-specific result if the user asked a broad question.
+        passage, lexical = match
         semantic = semantic_scores.get(source.id)
-        relevance = (0.55 * overlap + 0.45 * semantic if semantic is not None else overlap) + course_bonus + term_bonus
-        if relevance <= 0 and not (course_id and source.course_id == course_id):
-            continue
-        if semantic is not None and overlap <= 0 and semantic < 0.28 and not (course_id and source.course_id == course_id):
-            continue
-        item = source_dict(db, source)
-        item["relevance"] = round(relevance, 3)
-        item["unresolved_conflict"] = source.unresolved_conflict
-        if term and not source.term:
-            item["scope_note"] = "该来源未注明适用学期，不能独立证明特定学期的安排。"
-        scored.append(item)
-    scored.sort(key=lambda item: (-item["relevance"], -(item["score"] or 0)))
-    return scored[:limit]
+        relevance = lexical if semantic is None else 0.75 * lexical + 0.25 * semantic
+        item = source_dict(db, source, score_run=score_run)
+        citation_use, note = _citation_scope(source, item, term, historical)
+        scope = source_scope(source)
+        agreement = item.get("agreement") or {}
+        conflict = source.unresolved_conflict or bool(agreement.get("ai_assessment") and
+                                                     agreement.get("unresolved_conflict"))
+        item.update(answer_excerpt=passage, relevance=round(relevance, 3), citation_use=citation_use,
+                    scope_note=note, unresolved_conflict=conflict,
+                    comparison_scope=(source.school, source.course_id, scope) if scope else None,
+                    independent_origin=origins.get(source.id))
+        if pilot:
+            qa_claim_evidence.prepare(item, source, claim, lexical, question, term)
+        (primary if item["citation_use"] == "primary" else supplements).append(item)
+    if pilot:
+        return await qa_claim_evidence.order(question, primary + supplements, validate_candidates, limit)
+    if re.search(r"(?:说法|建议|经验|资料).{0,8}(?:不同|相反|冲突|矛盾|分歧)", question):
+        scoped_conflicts = {item["comparison_scope"] for item in primary + supplements
+                            if item["unresolved_conflict"] and item["comparison_scope"]}
+        if scoped_conflicts:
+            primary = [item for item in primary if item["comparison_scope"] in scoped_conflicts]
+            supplements = [item for item in supplements if item["comparison_scope"] in scoped_conflicts]
+    for rows in (primary, supplements):
+        rows.sort(key=lambda item: (-item["relevance"], -(item["score"] or 0), item["id"]))
+    supplementary = supplements[:min(2, limit)]
+    return primary[:max(0, limit - len(supplementary))] + supplementary
