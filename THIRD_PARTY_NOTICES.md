@@ -10,6 +10,9 @@
 | Pydantic | 2.13.5 | MIT | 请求与数据模型验证 |
 | HTTPX | 0.28.1 | BSD-3-Clause | 异步 HTTP 客户端，用于可选模型服务 |
 | pytest | 9.0.2 | MIT | 自动化测试（开发依赖） |
+| Pillow | 13.0.0 | MIT-CMU（另含构建依赖许可证） | 图片解码与预处理 |
+| pypdfium2 | 5.13.0 | BSD-3-Clause / Apache-2.0（另含 PDFium 构建依赖许可证） | PDF 文字层与页面渲染 |
+| defusedxml | 0.7.1 | PSF-2.0（发行元数据显示 PSFL） | 安全解析 DOCX 正文 XML |
 
 ## 上游许可证
 
@@ -19,6 +22,10 @@
 - Pydantic: https://github.com/pydantic/pydantic/blob/main/LICENSE
 - HTTPX: https://github.com/encode/httpx/blob/master/LICENSE.md
 - pytest: https://github.com/pytest-dev/pytest/blob/main/LICENSE
+- Pillow: https://github.com/python-pillow/Pillow/blob/main/LICENSE
+- pypdfium2: https://github.com/pypdfium2-team/pypdfium2 （核对发行包 LICENSES 与 BUILD_LICENSES）
+- defusedxml: https://github.com/tiran/defusedxml
+- 可选系统依赖 Tesseract OCR / tessdata_fast: https://github.com/tesseract-ocr/tesseract 与 https://github.com/tesseract-ocr/tessdata_fast （Apache-2.0；还需核查具体发行包及系统依赖声明）。不随源码打包。
 
 ## 项目自身许可证（待团队决定）
 

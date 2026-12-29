@@ -5,3 +5,7 @@ SQLAlchemy==2.0.50
 pydantic==2.13.5
 httpx==0.28.1
 pytest==9.0.2
+# Local document and image extraction (feature: file import).
+Pillow==13.0.0
+pypdfium2==5.13.0
+defusedxml==0.7.1

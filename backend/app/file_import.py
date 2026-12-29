@@ -1,0 +1,99 @@
+"""Contributor-only transient extraction, deliberately separate from publication."""
+import asyncio
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+from threading import BoundedSemaphore
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from starlette.concurrency import run_in_threadpool
+
+from .config import settings
+from .security import require_roles
+from .services.input_policy import privacy_warnings
+
+router = APIRouter(prefix="/api/experiences/file-import", tags=["file import"])
+MAX_BYTES = 10 * 1024 * 1024
+MAX_TEXT = 12000
+MEDIA_TYPES = {
+    "text/plain", "application/pdf",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "image/png", "image/jpeg", "image/webp",
+}
+# Limit expensive extraction to one in-flight upload per server process.
+_slots = BoundedSemaphore(1)
+_worker = Path(__file__).parent / "services" / "file_import_worker.py"
+_contributor = Annotated[object, Depends(require_roles("contributor"))]
+
+
+@router.get("")
+def capability(_user: _contributor):
+    return {"enabled": settings.file_import_enabled, "max_bytes": MAX_BYTES, "max_text": MAX_TEXT}
+
+
+def _extract(data, media_type):
+    # Do not pass provider API keys, database settings or authentication secrets
+    # to the document decoder process. Keep only OS/runtime/OCR essentials.
+    env = {k: v for k, v in os.environ.items() if k.upper() in {
+        "PATH", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "TMPDIR", "HOME", "USERPROFILE",
+        "LANG", "LC_ALL", "TESSDATA_PREFIX", "LD_LIBRARY_PATH",
+    }}
+    try:
+        completed = subprocess.run(
+            [sys.executable, str(_worker), media_type, settings.ocr_executable, settings.ocr_languages],
+            input=data, capture_output=True, timeout=75, env=env, check=False,
+        )
+    except subprocess.TimeoutExpired:
+        raise HTTPException(504, "文件提取超时，请拆分文件后重试。")
+    except OSError:
+        raise HTTPException(503, "文件提取服务暂不可用。")
+    if completed.returncode != 0:
+        raise HTTPException(503, "文件提取服务暂不可用。")
+    try:
+        payload = json.loads(completed.stdout)
+    except (ValueError, UnicodeError):
+        raise HTTPException(503, "文件提取结果无效，请重试。")
+    if "error" in payload:
+        raise HTTPException(payload["status"], payload["error"])
+    result = payload["result"]
+    return {**result, "privacy_warnings": privacy_warnings(result["text"])}
+
+
+@router.post("", openapi_extra={"requestBody": {"required": True, "content": {
+    media: {"schema": {"type": "string", "format": "binary"}} for media in sorted(MEDIA_TYPES)
+}}})
+async def import_file(request: Request, _user: _contributor):
+    if not settings.file_import_enabled:
+        raise HTTPException(503, "文件导入尚未启用，请联系管理员。")
+    media = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+    if media not in MEDIA_TYPES:
+        raise HTTPException(415, "仅支持 TXT、DOCX、PDF、PNG、JPEG、WebP 文件。")
+    length = request.headers.get("content-length")
+    if length is not None:
+        try:
+            if int(length) < 0:
+                raise ValueError
+            if int(length) > MAX_BYTES:
+                raise HTTPException(413, "文件大小不得超过 10 MB。")
+        except ValueError:
+            raise HTTPException(400, "文件长度无效。")
+    if not _slots.acquire(blocking=False):
+        raise HTTPException(429, "当前正在提取其他文件，请稍后重试。")
+    try:
+        data = bytearray()
+        try:
+            async with asyncio.timeout(30):
+                async for chunk in request.stream():
+                    if len(data) + len(chunk) > MAX_BYTES:
+                        raise HTTPException(413, "文件大小不得超过 10 MB。")
+                    data.extend(chunk)
+        except TimeoutError:
+            raise HTTPException(408, "文件上传超时，请重试。")
+        if not data:
+            raise HTTPException(422, "不能上传空文件。")
+        return await run_in_threadpool(_extract, bytes(data), media)
+    finally:
+        _slots.release()

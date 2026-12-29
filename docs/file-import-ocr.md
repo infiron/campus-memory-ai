@@ -1,0 +1,67 @@
+# 文件导入与 OCR（课程经验提交）
+
+## 目的与范围
+
+现有项目采用 FastAPI + SQLAlchemy + SQLite，前端为原生 HTML/CSS/JavaScript。现有投稿先保存原文，再由规则或已配置的对话模型整理，最后由贡献者确认、人工审核、授权发布；公开检索和引用式问答仅使用符合条件的已发布资料。
+
+本功能只扩展「提交经验 / 继续编辑经验」的输入方式，不替换任何既有 AI 核查、可信度评分、审批、发布或来源授权规则。不修改数据库结构，也不修改 Phase 6A 的既有验收计数。
+
+1. 贡献者选择本人有权使用的文件，点击「提取文字 / OCR」。
+2. TXT 直接读取 UTF-8 文字；DOCX 提取正文和表格；PDF 逐页提取文字层，无文字层的页面进行 OCR；PNG/JPEG/WebP 由 Tesseract 提取文字。
+3. 用户查看可编辑的识别结果和隐私提示，对照原件修订后点击「追加文字到经验原文」。已有手写文字不会被覆盖。
+4. 用户选定课程、学期等，手动保存原文。原有 AI 整理模式继续工作。
+5. 用户确认整理字段与发布授权后才能送审；后续公开仍须遵循现有审核和发布规则。
+
+OCR 不是事实核验，不意味着内容真实或有权公开。本次实现不保留、发布或者索引原始附件；只在用户明确选择保存后，所编辑的文字按现有原文保存规则进入系统。若将来需要保留原文件作为可追溯证据，须单独设计附件所有权、访问权限、授权记录、删除及来源版本策略。
+
+## 本地 Windows 安装
+
+1. 在项目目录运行已有 `run_local.bat`（会更新 Python 依赖）。
+2. 从 [Tesseract 官方项目的安装说明](https://github.com/tesseract-ocr/tesseract) 安装可信的 Windows Tesseract 5.x 发行版，并安装英语 eng 与简体中文 chi_sim 语言包。若默认未包含中文，可从 [官方 tessdata_fast](https://github.com/tesseract-ocr/tessdata_fast) 获取对应 traineddata，并按安装说明放入 Tesseract tessdata 目录。
+3. 在 PowerShell 中运行 `tesseract --list-langs`，确认同时列出 `eng` 和 `chi_sim`。如果 PATH 中找不到命令，可直接运行 `& "C:\Program Files\Tesseract-OCR\tesseract.exe" --list-langs`（按实际安装路径调整）。
+4. 在已有、未被 Git 跟踪的 `backend/.env` 内增补以下设置，不要覆盖原有 API 密钥或其他配置：
+
+```dotenv
+FILE_IMPORT_ENABLED=true
+OCR_EXECUTABLE=C:\Program Files\Tesseract-OCR\tesseract.exe
+OCR_LANGUAGES=chi_sim+eng
+```
+
+若 Tesseract 已在 PATH，直接设置 `OCR_EXECUTABLE=tesseract` 即可。确认语言文件路径可被识别；自定义安装可在启动进程环境中设置 TESSDATA_PREFIX。仅提取文字层的 TXT/DOCX/PDF 不需要 Tesseract。重新启动后端并刷新网页。
+
+Linux 开发环境可由系统包管理器安装 Tesseract 及 eng/chi_sim 语言包，例如 Debian/Ubuntu 的 `tesseract-ocr`、`tesseract-ocr-eng`、`tesseract-ocr-chi-sim`，再运行现有启动脚本。macOS 也可使用可信包管理器安装对应引擎和语言包。
+
+## API 与安全边界
+
+- `GET /api/experiences/file-import`：贡献者查询是否启用及容量限制。
+- `POST /api/experiences/file-import`：贡献者上传一个文件的原始二进制请求体（非 JSON / 非 multipart）；Content-Type 为下列类型之一，返回 `text`、`methods`、`pages`、`warnings`、`privacy_warnings`。methods 为 text、docx_text、pdf_text 或 ocr 的集合；pages 为 PDF 页数，其他格式为 1。
+- 类型：text/plain、application/pdf、application/vnd.openxmlformats-officedocument.wordprocessingml.document、image/png、image/jpeg、image/webp。
+- 文件 ≤ 10 MiB；PDF ≤ 10 页；单图 ≤ 1600 万像素且每边 ≤ 6000；提取结果 ≤ 12000 字符，与原经验字数限制一致。超出时要求拆分，不静默截断。DOCX 正文 XML 解压 ≤ 4 MiB。
+- 登录与贡献权限在后端检查；禁用时不能调用提取；一个服务进程仅允许一个正在处理的上传；请求读取、子进程和单次 OCR 均有超时。格式内容校验、无宏 DOCX、无 XML 外部实体、不解压至文件系统。密码保护、损坏、不支持类型等返回明确错误。
+- 提取在一个受限输入与时间的独立本地解码进程中运行，不传递模型密钥和数据库配置，不使用 AI API，不存储附件、不写数据库、不将提取结果加入公开问答。提取响应为 private/no-store。
+- 保存原文后，已有 AI 整理可能使用管理员配置的模型，遵循原有流程；请勿导入未获授权的私人内容。客户端预览及未追加内容离开页面即丢弃。
+
+## 识别限制与部署
+
+- 文字层 PDF 直接提取，不对其中的额外图片 OCR；无文字层的页才 OCR，空白页会提示。扫描精度取决于图片质量、字体和布局。表格、手写、公式和复杂版式不保证完整还原。
+- DOCX 仅正文和表格，不从图片、页眉页脚或附件中提取。TXT 使用 UTF-8。暂不支持旧 DOC、PPT、XLSX、多帧图像和压缩包。
+- 默认在 development/test 启用，其他环境默认关闭。现有 Dockerfile 未变更，不默认安装 Tesseract 系统包。生产部署前需要独立授权：审核原生文件解析器的安全性，采用非特权、资源受限、无网络的专用解码容器或等效隔离措施，并完成真实部署、压力、滥用与隐私评估；当前子进程不是 OS 级安全沙箱。多工作进程时应另设全局限流。
+- 现有合成测试数据和 Phase 6A 验收状态保持不变；此次未运行真实模型服务及正式部署验收。
+
+## 开发测试
+
+使用独立的合成测试数据库，默认不调用模型供应商：
+
+```powershell
+.\backend\.venv\Scripts\python.exe -B -m pytest -q backend/tests/test_file_import.py backend/tests/test_draft_recovery.py backend/tests/test_acceptance.py
+```
+
+真实 OCR 测试在本机安装 Tesseract 与 eng 时执行；简体中文烟雾测试另需 chi_sim 和 `CAMPUS_TEST_CJK_FONT`（指向本机 CJK 字体文件）。没有相应依赖会跳过真实引擎测试。可在测试环境另行安装 Playwright 与 Chromium，运行浏览器烟雾脚本：
+
+```powershell
+.\backend\.venv\Scripts\python.exe -m pip install playwright
+.\backend\.venv\Scripts\python.exe -m playwright install chromium
+.\backend\.venv\Scripts\python.exe scripts/test_file_import_browser.py
+```
+
+详细验证结果以交付时的新增验证记录为准，不作为原 Phase 6A 验收表的行级证据。

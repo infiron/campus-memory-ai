@@ -1,0 +1,140 @@
+const experienceImportTypes = {
+  txt: "text/plain", pdf: "application/pdf",
+  docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp"
+};
+
+function renderExperienceFileImport() {
+  return `<section class="policy-callout hidden" data-experience-import style="margin-top:14px" aria-labelledby="file-import-title">
+    <h3 id="file-import-title">文件导入 / OCR 文字识别</h3>
+    <p class="field-hint" id="experience-file-hint">上传本人有权使用的 TXT、DOCX、PDF 或 PNG/JPEG/WebP 图片（单文件 ≤ 10 MB，PDF ≤ 10 页）。
+    文件仅在本地服务中临时解析，不保存原始附件。识别结果需要核对，不会自动提交或发布。</p>
+    <div class="field">
+      <label class="field-label" for="experience-import-file">选择文件</label>
+      <input class="input" id="experience-import-file" type="file" aria-describedby="experience-file-hint"
+        accept=".txt,.docx,.pdf,.png,.jpg,.jpeg,.webp">
+    </div>
+    <div class="result-actions">
+      <button class="btn btn-ghost btn-inline" data-extract-file type="button">提取文字 / OCR</button>
+    </div>
+    <p data-file-import-status role="status" aria-live="polite"></p>
+    <div data-file-import-preview class="hidden">
+      <div class="field">
+        <label class="field-label" for="experience-import-text">提取结果（可编辑）</label>
+        <textarea class="textarea" id="experience-import-text" rows="5"></textarea>
+      </div>
+      <p data-file-import-warnings class="field-hint"></p>
+      <div class="result-actions">
+        <button class="btn btn-primary btn-inline" type="button" data-apply-file>追加文字到经验原文</button>
+        <button class="btn btn-ghost btn-inline" type="button" data-discard-file>清除提取结果</button>
+      </div>
+      <p class="field-hint">确认内容与授权后再保存原文。未追加的提取结果离开本页后将丢失。保存后沿用现有 AI 整理（可能使用管理员配置的模型）及人工审核流程。</p>
+    </div>
+  </section>`;
+}
+
+async function bindExperienceFileImport(host) {
+  const form = host.querySelector("#submit-form");
+  const panel = form?.querySelector("[data-experience-import]");
+  if (!panel) return;
+  const token = state.token;
+  const current = () => form.isConnected && state.token === token;
+  const raw = form.elements.raw_text;
+  const fileInput = panel.querySelector("input");
+  const extract = panel.querySelector("[data-extract-file]");
+  const status = panel.querySelector("[data-file-import-status]");
+  const preview = panel.querySelector("[data-file-import-preview]");
+  const text = preview.querySelector("textarea");
+  const warnings = preview.querySelector("[data-file-import-warnings]");
+  let limits;
+  let busy = false;
+
+  function clearPreview() {
+    text.value = "";
+    warnings.textContent = "";
+    preview.classList.add("hidden");
+  }
+
+  try {
+    limits = await api("/experiences/file-import");
+  } catch (_) {
+    // Manual entry remains usable if the optional capability is unavailable.
+    return;
+  }
+  if (!current() || !limits.enabled) return;
+  panel.classList.remove("hidden");
+
+  fileInput.addEventListener("change", () => {
+    clearPreview();
+    status.textContent = "";
+  });
+
+  extract.addEventListener("click", async () => {
+    if (!current() || busy || raw.disabled) return;
+    const file = fileInput.files[0];
+    if (!file) {
+      status.textContent = "请先选择需要导入的文件。";
+      fileInput.focus();
+      return;
+    }
+    const type = experienceImportTypes[file.name.split(".").pop().toLowerCase()];
+    if (!type || !file.size || file.size > limits.max_bytes) {
+      status.textContent = "请选择支持的非空文件，大小不得超过 10 MB。";
+      return;
+    }
+    clearPreview();
+    busy = true;
+    extract.disabled = true;
+    fileInput.disabled = true;
+    status.textContent = "正在提取文字，扫描件识别可能需要一些时间…";
+    try {
+      const result = await api("/experiences/file-import", {
+        method: "POST", headers: {"Content-Type": type}, body: file
+      });
+      if (!current() || raw.disabled) return;
+      text.value = result.text;
+      const labels = {text: "纯文本", docx_text: "Word 正文", pdf_text: "PDF 文字层", ocr: "OCR"};
+      status.textContent = "提取完成：" + result.methods.map(method => labels[method] || method).join(" + ") +
+        "。请检查下方文字。";
+      warnings.textContent = [...result.warnings, ...result.privacy_warnings.map(issue => "隐私提示：" + issue)].join(" ");
+      preview.classList.remove("hidden");
+      text.focus();
+    } catch (error) {
+      if (current()) status.textContent = error.message || "文件提取失败，请稍后重试。";
+    } finally {
+      busy = false;
+      if (current() && !raw.disabled) {
+        extract.disabled = false;
+        fileInput.disabled = false;
+      }
+    }
+  });
+
+  panel.querySelector("[data-apply-file]").addEventListener("click", () => {
+    if (!current() || raw.disabled) return;
+    const imported = text.value.trim();
+    if (!imported) {
+      status.textContent = "提取结果为空，请先检查文字。";
+      return;
+    }
+    const combined = raw.value.trim() ? raw.value + "\n\n" + imported : imported;
+    if (Array.from(combined).length > limits.max_text) {
+      status.textContent = "经验原文合计不得超过 12000 字，请缩短提取结果或原文。";
+      return;
+    }
+    raw.value = combined;
+    raw.dispatchEvent(new Event("input", {bubbles: true}));
+    fileInput.value = "";
+    clearPreview();
+    status.textContent = "已追加至经验原文，尚未保存。";
+    raw.focus();
+  });
+
+  panel.querySelector("[data-discard-file]").addEventListener("click", () => {
+    if (!current() || raw.disabled) return;
+    fileInput.value = "";
+    clearPreview();
+    status.textContent = "已清除提取结果。";
+    fileInput.focus();
+  });
+}
