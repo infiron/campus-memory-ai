@@ -521,9 +521,11 @@ def create_app() -> FastAPI:
         enabled = demo_accounts_enabled()
         accounts = []
         if enabled:
-            for user in db.scalars(select(User).where(User.username.in_(DEMO_USERNAMES)).order_by(User.id)):
+            shortcut_usernames = DEMO_USERNAMES - {"reader_demo"}
+            for user in db.scalars(select(User).where(User.username.in_(shortcut_usernames)).order_by(User.id)):
                 if user_can_sign_in(user):
-                    accounts.append({"username": user.username, "label": DEMO_ACCOUNTS[user.username][0],
+                    label = "普通用户" if user.username == "contributor_demo" else DEMO_ACCOUNTS[user.username][0]
+                    accounts.append({"username": user.username, "label": label,
                                      "roles": sorted(resolve_roles(user.roles))})
         return {"local_demo_only": enabled, "accounts": accounts}
 

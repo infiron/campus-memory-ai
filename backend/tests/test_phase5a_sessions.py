@@ -30,6 +30,23 @@ def test_logout_revokes_only_authenticated_session_and_expiry(client, tokens):
         assert db.get(AuthSession, digest) is None
 
 
+def test_demo_shortcuts_list_four_roles_and_both_ordinary_accounts_can_sign_in(client, tokens):
+    chooser = client.get("/api/auth/demo-accounts").json()
+    assert chooser["local_demo_only"] is True
+    assert [(entry["username"], entry["label"]) for entry in chooser["accounts"]] == [
+        ("contributor_demo", "普通用户"),
+        ("reviewer_demo", "审核员"),
+        ("admin_demo", "管理员"),
+        ("super_admin_demo", "超级管理员"),
+    ]
+    users = [
+        client.get("/api/auth/me", headers=tokens(username)).json()
+        for username in ("reader_demo", "contributor_demo")
+    ]
+    assert users[0]["id"] != users[1]["id"]
+    assert users[0]["roles"] == users[1]["roles"] == ["ordinary_user"]
+
+
 def test_imported_demo_accounts_and_links_are_rejected_in_production(client, tokens, monkeypatch):
     sessions = {name: tokens(name) for name in security.DEMO_USERNAMES}
     with SessionLocal.begin() as db:

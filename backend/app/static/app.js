@@ -114,8 +114,11 @@ function setUser(user, token, persist = true) {
 function renderHeader() {
   const indicator = $("user-indicator");
   if (state.user) {
-    const first = (state.user.display_name || state.user.username || "用").slice(0,1);
-    indicator.innerHTML = `<div class="avatar">${esc(first)}</div><div><strong>${esc(state.user.display_name || state.user.username)}</strong><small>${esc(roleText())}</small></div>`;
+    const displayName = state.user.username === "contributor_demo" && state.user.display_name
+      ? state.user.display_name.replace(/^(演示)?普通用户（提交演示）$/, "$1普通用户")
+      : state.user.display_name || state.user.username;
+    const first = (displayName || "用").slice(0,1);
+    indicator.innerHTML = `<div class="avatar">${esc(first)}</div><div><strong>${esc(displayName)}</strong><small>${esc(roleText())}</small></div>`;
     $("login-open").classList.add("hidden"); $("logout-button").classList.remove("hidden");
   } else {
     indicator.innerHTML = `<div class="avatar">访</div><div><strong>访客</strong><small>可浏览公开内容</small></div>`;
@@ -694,7 +697,7 @@ function experienceCourseOptions(exp) {
 
 async function renderSubmit(host) {
   if (!roleHas("ordinary_user")) {
-    host.innerHTML = pageHeading("CONTRIBUTE", "提交课程经验", titles.submit[1]) + `<div class="card card-pad">${emptyState("请先使用贡献者账号登录", "提交和修改记录需要普通用户权限。点击右上角登录，并选择贡献者演示账号。", "＋")}<div class="form-footer"><button class="btn btn-primary" id="submit-login">登录为贡献者</button></div></div>`;
+    host.innerHTML = pageHeading("CONTRIBUTE", "提交课程经验", titles.submit[1]) + `<div class="card card-pad">${emptyState("请使用普通用户账号登录", "提交和修改记录需要普通用户权限。", "＋")}<div class="form-footer"><button class="btn btn-primary" id="submit-login">登录</button></div></div>`;
     $("submit-login").addEventListener("click",()=>openLogin()); return;
   }
   const edit = state.draft;
