@@ -20,41 +20,77 @@ from playwright.sync_api import expect, sync_playwright
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def exercise(browser, url, windows_ocr=False, mock_windows=False, attachments=False, fail_first_attachment=False):
-    page = browser.new_page(viewport={"width": 1280, "height": 900}, reduced_motion="reduce")
+def navigate_to(page, destination):
+    nav = page.locator(f'#main-nav [data-view="{destination}"]')
+    if page.viewport_size["width"] <= 850 and not page.locator(".app-shell").evaluate("el => el.classList.contains('mobile-nav-open')"):
+        page.locator("#sidebar-toggle").click()
+    elif not nav.is_visible():
+        page.locator("#sidebar-toggle").click()
+    nav.click()
+
+
+def assert_draft_focus(page):
+    expect(page.locator("#draft-editor-title")).to_be_focused()
+    page.wait_for_function("""() => {
+        const draft = document.querySelector("#draft-editor");
+        const header = document.querySelector(".topbar");
+        const top = draft.getBoundingClientRect().top;
+        return window.scrollY > 0 && top >= header.getBoundingClientRect().bottom - 2 &&
+            top < window.innerHeight * .4;
+    }""")
+    assert page.locator('#submit-form input[type="file"]').count() == 1
+    assert page.locator('#draft-editor input[type="file"]').count() == 0
+    gap = page.locator("#draft-edit-form").evaluate("""element => element.getBoundingClientRect().top -
+        document.querySelector("#draft-editor [data-private-attachments]").getBoundingClientRect().bottom""")
+    assert gap >= 24, gap
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 2"), "Contributor layout overflow"
+
+
+def exercise(browser, url, windows_ocr=False, mock_windows=False, attachments=False, fail_first_attachment=False,
+             mobile=False, screenshot_dir=None):
+    page = browser.new_page(viewport={"width": 390, "height": 844} if mobile else {"width": 1440, "height": 1000},
+                            reduced_motion="reduce")
+    page.on("dialog", lambda dialog: dialog.accept())
     page.set_default_timeout(12000)
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.goto(url)
-    page.locator('#main-nav [data-view="submit"]').click()
+    navigate_to(page, "submit")
     expect(page.locator("[data-experience-import]")).to_have_count(0)
     page.locator("#login-open").click()
     page.locator("#login-username").fill("contributor_demo")
     page.locator("#login-password").fill("demo123!")
     page.locator('#login-form button[type="submit"]').click()
     expect(page.locator("#login-dialog")).to_be_hidden()
-    page.locator('#main-nav [data-view="submit"]').click()
+    navigate_to(page, "submit")
 
     panel = page.locator("[data-experience-import]")
     expect(panel).to_be_visible()
     file_input = panel.locator('input[type="file"]')
+    expect(file_input).to_be_enabled()
+    assert file_input.count() == 1
     selector = panel.locator("#experience-ocr-language")
+    status = panel.locator("[data-file-import-status]")
+    preview = panel.locator("[data-file-import-preview]")
+    raw = page.locator('#submit-form [name="raw_text"]')
+    raw.fill("合成演示：这是已有的手写经验。")
+    if screenshot_dir and not mobile:
+        page.evaluate("window.scrollTo({top:0,behavior:'instant'})")
+        page.screenshot(path=str(screenshot_dir / "desktop-form.png"))
+
+    file_input.set_input_files({"name": "incorrect.png", "mimeType": "image/png", "buffer": b"wrong"})
     if windows_ocr:
         expect(selector).to_be_visible()
         expect(selector).to_have_value("zh-Hans-CN")
         selector.select_option("en-US")
     else:
         expect(selector).to_be_hidden()
-    status = panel.locator("[data-file-import-status]")
-    preview = panel.locator("[data-file-import-preview]")
-    raw = page.locator('#submit-form [name="raw_text"]')
-    raw.fill("合成演示：这是已有的手写经验。")
-
-    file_input.set_input_files({"name": "incorrect.png", "mimeType": "image/png", "buffer": b"wrong"})
     panel.locator("[data-extract-file]").click()
     expect(status).to_contain_text("文件无法解析")
     expect(preview).to_be_hidden()
     expect(raw).to_have_value("合成演示：这是已有的手写经验。")
+    panel.locator("[data-staged-files]").get_by_role("button", name="移除", exact=True).click()
+    expect(panel.locator("[data-staged-files] .experience-file-row")).to_have_count(0)
 
     with Image.new("RGB", (1100, 250), "white") as image:
         ImageDraw.Draw(image).text((40, 65), "Synthetic course notes", fill="black",
@@ -70,7 +106,15 @@ def exercise(browser, url, windows_ocr=False, mock_windows=False, attachments=Fa
                                 "pages": 1, "warnings": [], "privacy_warnings": [],
                                 "ocr_engine": "windows", "ocr_language": "en-US"})
         page.route("**/api/experiences/file-import?ocr_language=*", respond_with_mock_ocr)
-    file_input.set_input_files({"name": "notes.png", "mimeType": "image/png", "buffer": buf.getvalue()})
+    image_file = {"name": "notes.png", "mimeType": "image/png", "buffer": buf.getvalue()}
+    if attachments:
+        # Multi-file selection, then select one queued file for optional OCR.
+        file_input.set_input_files([image_file, {"name": "补充.txt", "mimeType": "text/plain", "buffer": "原始审核补充说明".encode()}])
+        expect(panel.locator("[data-staged-files] .experience-file-row")).to_have_count(2)
+        panel.locator("[data-staged-files] .experience-file-row").filter(has_text="notes.png").get_by_role("button", name="文字识别", exact=True).click()
+    else:
+        panel.locator('input[value="text"]').check()
+        file_input.set_input_files(image_file)
     panel.locator("[data-extract-file]").click()
     expect(status).to_contain_text("OCR")
     expect(preview).to_be_visible()
@@ -85,10 +129,25 @@ def exercise(browser, url, windows_ocr=False, mock_windows=False, attachments=Fa
         expect(preview.locator("textarea")).to_have_value("Synthetic course notes")
     expect(raw).to_have_value("合成演示：这是已有的手写经验。")
     preview.locator("textarea").fill("已核对：用例题复习课程知识。")
-    panel.locator("[data-apply-file-and-attach]" if attachments else "[data-apply-file]").click()
+    # Do not lose the editable OCR preview if the user tries to save too early.
+    page.locator('#submit-form [name="term"]').fill("2026秋")
+    page.locator('#submit-form button[type="submit"]').click()
+    expect(status).to_contain_text("识别结果尚未追加")
+    expect(preview).to_be_visible()
+    if screenshot_dir:
+        panel.evaluate("(el) => el.scrollIntoView({block:'start',behavior:'instant'})")
+        page.screenshot(path=str(screenshot_dir / ("mobile-upload.png" if mobile else "desktop-upload.png")))
+    panel.locator("[data-apply-file]").click()
     expected = "合成演示：这是已有的手写经验。\n\n已核对：用例题复习课程知识。"
     expect(raw).to_have_value(expected)
     expect(preview).to_be_hidden()
+
+    if attachments:
+        # The second file was selected at the same time, with no OCR.
+        expect(panel.locator("[data-staged-files] .experience-file-row")).to_have_count(2)
+        expect(panel.locator("[data-staged-files]")).to_contain_text("补充.txt")
+    else:
+        expect(panel.locator("[data-staged-files] .experience-file-row")).to_have_count(0)
 
     if fail_first_attachment:
         def fail_once(route):
@@ -105,24 +164,46 @@ def exercise(browser, url, windows_ocr=False, mock_windows=False, attachments=Fa
     assert saved.value.status == 200 and result["experience"]["raw_text"] == expected, result
     assert result["experience"]["status"] == "draft"
     expect(page.locator("#draft-editor")).to_be_visible()
+    assert_draft_focus(page)
     expect(page.locator('[name="publication_authorized"]')).not_to_be_checked()
     attachment_panel = page.locator("#draft-editor [data-private-attachments]")
     expect(attachment_panel).to_be_visible()
     if attachments:
         exp_id = result["experience"]["id"]
         if fail_first_attachment:
-            expect(attachment_panel).to_contain_text("待保存的附件：notes.png")
+            expect(attachment_panel.locator("[data-pending-attachment]")).to_contain_text("notes.png")
             page.locator('[name="publication_authorized"]').check()
             page.locator('#draft-edit-form button[type="submit"]').click()
             expect(page.locator("#draft-edit-form [data-draft-status]")).to_contain_text("还有未上传的原始附件")
             attachment_panel.get_by_role("button", name="重试上传").click()
         expect(attachment_panel.locator("[data-attachment-list]")).to_contain_text("notes.png")
         expect(attachment_panel.locator("[data-attachment-list]")).to_contain_text("已保存待送审")
-        # Attach a second, non-OCR file independently.
-        u = attachment_panel.locator("[data-original-file]")
-        u.set_input_files({"name": "补充.txt", "mimeType": "text/plain", "buffer": "原始审核补充说明".encode()})
-        attachment_panel.locator("[data-add-attachment]").click()
-        expect(attachment_panel).to_contain_text("补充.txt")
+        expect(attachment_panel.locator("[data-attachment-list]")).to_contain_text("补充.txt")
+        expect(attachment_panel.locator("[data-attachment-list] .experience-file-row")).to_have_count(2)
+        if screenshot_dir:
+            page.locator("#draft-editor").evaluate("(el) => el.scrollIntoView({block:'start',behavior:'instant'})")
+            page.screenshot(path=str(screenshot_dir / ("mobile-draft.png" if mobile else "desktop-draft.png")))
+        # Adding files to an existing draft goes back to the SAME uploader (never a second picker).
+        attachment_panel.locator("[data-edit-attachments]").click()
+        panel.locator("[data-file-picker]").evaluate("""el => {
+            const transfer = new DataTransfer();
+            transfer.items.add(new File(["第三个附件"], "第三份.txt", {type:"text/plain"}));
+            el.dispatchEvent(new DragEvent("drop", {bubbles:true, cancelable:true, dataTransfer:transfer}));
+        }""")
+        expect(panel.locator("[data-staged-files]")).to_contain_text("第三份.txt")
+        file_input.set_input_files({"name": "too-many.txt", "mimeType": "text/plain", "buffer": b"fourth"})
+        expect(status).to_contain_text("每条经验最多")
+        expect(panel.locator("[data-staged-files] .experience-file-row")).to_have_count(1)
+        with page.expect_response(lambda r: r.url.endswith(f"/api/experiences/{exp_id}") and r.request.method == "PATCH") as revised:
+            page.locator('#submit-form button[type="submit"]').click()
+        assert revised.value.status == 200
+        assert_draft_focus(page)
+        expect(attachment_panel.locator("[data-attachment-list]")).to_contain_text("第三份.txt")
+        expect(attachment_panel.locator("[data-attachment-list] .experience-file-row")).to_have_count(3)
+        page.locator('#draft-edit-form [name="difficulty"]').fill("合成核对：定义与证明步骤")
+        page.locator("#save-draft").click()
+        assert_draft_focus(page)
+        expect(page.locator('#draft-edit-form [name="difficulty"]')).to_have_value("合成核对：定义与证明步骤")
         page.locator('[name="publication_authorized"]').check()
         with page.expect_response(lambda r: r.url.endswith(f"/api/experiences/{exp_id}/confirm") and r.request.method == "POST") as confirmed:
             page.locator('#draft-edit-form button[type="submit"]').click()
@@ -135,18 +216,20 @@ def exercise(browser, url, windows_ocr=False, mock_windows=False, attachments=Fa
         page.locator("#login-password").fill("demo123!")
         page.locator('#login-form button[type="submit"]').click()
         expect(page.locator("#login-dialog")).to_be_hidden()
-        page.locator('#main-nav [data-view="review"]').click()
+        navigate_to(page, "review")
         card = page.locator(f'[data-review-id="{exp_id}"]')
         expect(card).to_be_visible()
         attachments_panel = card.locator("[data-private-attachments]")
         expect(attachments_panel).to_contain_text("notes.png")
         expect(attachments_panel).to_contain_text("补充.txt")
+        expect(attachments_panel).to_contain_text("第三份.txt")
         with page.expect_download() as downloaded:
             attachments_panel.get_by_role("button", name="下载原文件").first.click()
         assert downloaded.value.suggested_filename == "notes.png"
         assert Path(downloaded.value.path()).read_bytes() == buf.getvalue()
     else:
         expect(attachment_panel).to_contain_text("暂无原始附件")
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 2"), "Unexpected horizontal overflow"
     assert not errors, errors
     page.close()
 
@@ -158,7 +241,11 @@ def main():
     parser.add_argument("--mock-windows", action="store_true", help="Exercise UI with a mocked native result on non-Windows machines")
     parser.add_argument("--attachments", action="store_true", help="Save the original and verify reviewer download")
     parser.add_argument("--fail-first-attachment", action="store_true", help="Synthetic upload error and retry; requires --attachments")
+    parser.add_argument("--mobile", action="store_true")
+    parser.add_argument("--screenshot-dir", type=Path)
     args = parser.parse_args()
+    if args.screenshot_dir:
+        args.screenshot_dir.mkdir(parents=True, exist_ok=True)
     windows_ocr = args.windows_ocr or args.mock_windows
     with tempfile.TemporaryDirectory(prefix="campus-file-import-") as temp:
         with socket.socket() as sock:
@@ -188,7 +275,7 @@ def main():
                 with sync_playwright() as playwright:
                     browser = playwright.chromium.launch(executable_path=os.getenv("CHROMIUM_EXECUTABLE"))
                     try:
-                        exercise(browser, url, windows_ocr, args.mock_windows, args.attachments, args.fail_first_attachment)
+                        exercise(browser, url, windows_ocr, args.mock_windows, args.attachments, args.fail_first_attachment, args.mobile, args.screenshot_dir)
                     finally:
                         browser.close()
             finally:
@@ -200,7 +287,7 @@ def main():
                     server.wait()
     kind = "mocked Windows OCR UI" if args.mock_windows else "real Windows OCR" if windows_ocr else "real Tesseract OCR"
     if args.attachments:
-        print("PASS: original attached to draft, second upload, confirmation, reviewer download byte-for-byte.")
+        print("PASS: single picker, original attachments, draft scroll/focus, quota, revision, confirmation, reviewer download byte-for-byte.")
     print(f"PASS: Chromium file selection, invalid upload, {kind}, preview correction, append, draft save, no auto-publication.")
 
 

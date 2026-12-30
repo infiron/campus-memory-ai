@@ -145,11 +145,13 @@ function sourceTypeLabel(t) { return ({student_experience:"学生经验",externa
 
 let renderSequence = 0;
 async function renderPage() {
+  experienceComposeEvents.abort();
   const sequence = ++renderSequence;
   const page = state.page;
   setPageTitle();
   const host = $("page-content");
   host.innerHTML = '<div class="card card-pad" role="status">正在加载页面…</div>';
+  syncExperienceUnloadWarning();
   const showDashboard = page === "overview" || roleHas("reviewer", "admin");
   const [courses, dashboard] = await Promise.allSettled([
     api("/courses"), showDashboard ? api("/dashboard") : Promise.resolve(null)
@@ -214,9 +216,6 @@ function applyPageSectionSurfaces(host) {
       addOne(".qa-layout > .card:last-child", "surface-band", "surface-peach");
       break;
     case "submit":
-      add(".grid.grid-2 > .card:first-child", "surface-band", "surface-sand");
-      add(".grid.grid-2 > .card:last-child", "surface-band", "surface-sage");
-      addOne("#draft-editor", "surface-band", "surface-peach");
       break;
     case "mine":
       addOne(":scope > .card", "surface-results");
@@ -671,12 +670,37 @@ function feedbackCitationSummary(feedback) {
 }
 
 function experienceEditor(exp) {
-  return `<div id="draft-editor" class="card card-pad" style="margin-top:18px"><div class="section-title-row"><div><h2>AI 整理草稿 · #EXP-${exp.id}</h2><p>原文单独保存；下面字段可以编辑。没有在原文中提到的信息不要补猜。</p></div>${statusTag(exp.status)}</div><div class="notice success" style="margin-bottom:15px"><span class="notice-icon">✓</span><div>原文已先行保存。${exp.ai_processed_at || exp.demo_data ? `抽取模式：${esc(exp.ai_mode === "configured-model" ? "已配置模型" : exp.demo_data ? "演示数据" : "规则回退")}。` : "整理结果尚未保存，可核对原文并填写字段。"}确认前不会公开。</div></div>${exp.privacy_warnings?.length?`<div class="notice warning" style="margin-bottom:15px"><span class="notice-icon">!</span><div>隐私检查提示：${esc(exp.privacy_warnings.join("、"))}。请先在上方“继续编辑经验”中修订文本；首次提交快照会保留，检测到风险的内容无法发布。</div></div>`:""}<div class="policy-callout" style="margin-bottom:14px"><strong>当前文本（只读于此处；可从“我的记录”进入修订）</strong><br>${esc(exp.raw_text)}</div>${renderExperienceAttachments(exp, true)}<form id="draft-edit-form"><div class="form-grid"><div class="field"><label class="field-label">学习难点</label><textarea class="textarea small" name="difficulty">${esc(exp.difficulty)}</textarea></div><div class="field"><label class="field-label">作业情况</label><textarea class="textarea small" name="assignments">${esc(exp.assignments)}</textarea></div><div class="field"><label class="field-label">考核信息</label><textarea class="textarea small" name="assessment">${esc(exp.assessment)}</textarea></div><div class="field"><label class="field-label">备考建议</label><textarea class="textarea small" name="advice">${esc(exp.advice)}</textarea></div></div>
-    <label class="checkline publication-authorization">
-      <input type="checkbox" name="publication_authorized" required>
-      <span><strong>发布授权声明</strong><br>我确认以上经验真实，不含私人联系方式或未经授权的材料，并同意审核通过后按所选署名方式公开展示经验及所填经历日期，并用于站内检索和引用式 AI 问答。</span>
-    </label>
-    <div class="form-footer"><p class="small" data-draft-status role="status"></p><button class="btn btn-ghost" type="button" id="save-draft">保存字段</button><button class="btn btn-primary" type="submit">我已核对，提交审核　→</button></div></form></div>`;
+  const fields = [["difficulty","学习难点"], ["assignments","作业情况"], ["assessment","考核信息"], ["advice","备考建议"]];
+  return `<section id="draft-editor" class="experience-draft experience-panel" aria-labelledby="draft-editor-title" tabindex="-1">
+    <header class="experience-panel-header">
+      <div><span class="experience-step-label">第二步 · 核对与送审</span>
+        <h2 id="draft-editor-title" tabindex="-1">AI 整理草稿 <span class="experience-id">#EXP-${exp.id}</span></h2>
+        <p>核对整理内容及附件，修改后再提交审核。</p></div>
+      <div class="experience-header-actions">${statusTag(exp.status)}
+        <button class="btn btn-ghost experience-compact-btn" type="button" data-edit-original>编辑原文与附件 ↑</button></div>
+    </header>
+    <div class="notice success experience-draft-notice"><span class="notice-icon">✓</span>
+      <div><strong>原文已保存。</strong> ${exp.ai_processed_at || exp.demo_data ? `抽取模式：${esc(exp.ai_mode === "configured-model" ? "已配置模型" : exp.demo_data ? "演示数据" : "规则回退")}。` : "整理结果尚未保存，请核对原文并填写字段。"}确认前不会公开。</div></div>
+    ${exp.privacy_warnings?.length ? `<div class="notice warning experience-draft-notice"><span class="notice-icon">!</span><div>隐私检查提示：${esc(exp.privacy_warnings.join("、"))}。请先编辑原文；首次提交快照保留，检测到风险的内容无法发布。</div></div>` : ""}
+    <div class="experience-original-preview">
+      <div class="experience-original-heading"><h3>当前原文</h3><span>只读</span></div>
+      <div class="experience-original-text">${esc(exp.raw_text)}</div>
+    </div>
+    ${renderExperienceAttachments(exp, true)}
+    <form id="draft-edit-form" class="experience-structured-form">
+      <div class="experience-structured-heading"><h3>核对整理结果</h3><p>没有在原文中提到的信息不要补猜。</p></div>
+      <div class="form-grid experience-field-grid">
+        ${fields.map(([name,label]) => `<div class="field"><label class="field-label" for="draft-field-${name}">${label}</label><textarea class="textarea small" id="draft-field-${name}" name="${name}">${esc(exp[name])}</textarea></div>`).join("")}
+      </div>
+      <label class="checkline publication-authorization experience-authorization">
+        <input type="checkbox" name="publication_authorized" required>
+        <span><strong>发布授权声明</strong><br>我确认以上经验真实，不含私人联系方式或未经授权的材料，并同意审核通过后按所选署名方式公开展示经验及所填经历日期，并用于站内检索和引用式 AI 问答。</span>
+      </label>
+      <div class="experience-submit-footer"><p class="experience-feedback" data-draft-status role="status"></p>
+        <div class="experience-form-actions"><button class="btn btn-ghost" type="button" id="save-draft">保存字段</button>
+          <button class="btn btn-primary" type="submit">我已核对，提交审核 <span aria-hidden="true">→</span></button></div></div>
+    </form>
+  </section>`;
 }
 function experienceCourseOptions(exp) {
   const courses = state.courses.filter(course => course.name);
@@ -692,23 +716,58 @@ function experienceCourseOptions(exp) {
   </option>`).join("");
 }
 
+let experienceComposeEvents = new AbortController();
+
 async function renderSubmit(host) {
+  experienceComposeEvents.abort();
+  experienceComposeEvents = new AbortController();
   if (!roleHas("contributor")) {
     host.innerHTML = pageHeading("CONTRIBUTE", "提交课程经验", titles.submit[1]) + `<div class="card card-pad">${emptyState("请先使用贡献者账号登录", "提交和修改记录需要贡献者权限。点击右上角登录，并选择贡献者演示账号。", "＋")}<div class="form-footer"><button class="btn btn-primary" id="submit-login">登录为贡献者</button></div></div>`;
     $("submit-login").addEventListener("click",()=>openLogin()); return;
   }
   const edit = state.draft;
-  host.innerHTML = pageHeading("CONTRIBUTE EXPERIENCE", edit ? "继续编辑经验" : "提交一条课程经验", titles.submit[1]) + `<div class="grid grid-2"><div class="card card-pad"><div class="section-title-row"><h2>经验原文</h2>${tag("原文保留", "green")}</div><form id="submit-form"><div class="field"><label class="field-label" for="experience-course">课程</label><select class="select" id="experience-course" name="course_id" required ${edit?.course_locked ? "disabled" : ""}>${experienceCourseOptions(edit)}</select>${edit?.course_locked ? `<div class="field-hint">首次发布后，关联课程固定。</div>` : ""}</div><div class="field" style="margin-top:13px"><label class="field-label" for="experience-term">经历学期</label><input class="input" id="experience-term" name="term" required maxlength="80" placeholder="例如：2026春" value="${esc(edit?.term || "")}"></div>
-    <div class="field" style="margin-top:13px">
-      <label class="field-label" for="experience-occurrence">经历日期（选填）</label>
-      <input class="input" id="experience-occurrence" name="experience_date" type="date"
-        max="${new Date().toISOString().slice(0, 10)}" value="${esc(edit?.experience_date || "")}"
-        aria-describedby="experience-occurrence-hint">
-      <div class="field-hint" id="experience-occurrence-hint">填写实际发生的日期。只记得学期或日期不确定时，请留空。日期不得晚于今天（UTC）。</div>
-    </div><div class="field" style="margin-top:13px"><label class="field-label">${edit?"当前文本修订（至少8字）":"经验原文（至少8字）"}</label><textarea class="textarea" name="raw_text" required minlength="8" placeholder="写下你对课程难点、作业、考核与复习的实际体验。不要填写未经确认的具体考试安排。">${esc(edit?.raw_text || "")}</textarea><div class="field-hint">${edit?"更改原文、课程或学期后会重新整理。首次提交的原文会保留。":"原文会先保存，再尝试AI抽取。如果模型不可用，原文仍会保留。请勿提交个人联系方式。"}</div></div>${renderExperienceFileImport()}<div class="field" style="margin-top:13px"><label class="field-label" for="experience-attribution">公开署名方式</label><select class="select" id="experience-attribution" name="author_visibility"><option value="anonymous">匿名展示（默认）</option><option value="display_name" ${edit?.author_visibility === "display_name" ? "selected" : ""}>显示账户昵称</option></select></div><div class="form-footer"><p class="small" data-draft-status role="status"></p><button class="btn btn-primary" type="submit">${edit?"保存修订":"保存原文并整理　→"}</button></div></form></div><div><div class="card card-pad"><div class="section-title-row"><h2>提交前须知</h2>${tag("P0", "blue")}</div><div class="status-list"><div class="status-row"><span class="status-dot"></span><div><strong>原文与AI字段分开保存</strong><p>模型整理的是草稿，不覆盖你的真实表达。</p></div></div><div class="status-row"><span class="status-dot"></span><div><strong>本人确认后才进入审核</strong><p>你可以修改抽取结果；未确认内容不会公开。</p></div></div><div class="status-row"><span class="status-dot"></span><div><strong>发布由审核员决定</strong><p>审核通过后才进入公开搜索与问答。</p></div></div></div></div><div class="notice warning" style="margin-top:14px"><span class="notice-icon">!</span><div>请勿提交私人群聊、未经授权的个人笔记、敏感个人信息或未经证实的指控。演示内容需明确标注。</div></div></div></div>${edit?experienceEditor(edit):`<div id="editor-mount"></div>`}`;
+  host.innerHTML = pageHeading("CONTRIBUTE EXPERIENCE", edit ? "继续编辑经验" : "提交课程经验", titles.submit[1]) + `
+    <div class="experience-compose">
+      <div class="experience-stepper" aria-label="经验提交步骤">
+        <div class="experience-step ${edit ? "is-complete" : "is-current"}"><span>${edit ? "✓" : "1"}</span><div><strong>填写经验与附件</strong><small>${edit ? "原文已保存，可继续修改" : "选择课程、填写原文"}</small></div></div>
+        <div class="experience-step-divider"></div>
+        <div class="experience-step ${edit ? "is-current" : ""}"><span>2</span><div><strong>核对整理结果</strong><small>确认后提交审核</small></div></div>
+      </div>
+      <div class="experience-compose-layout">
+        <section id="experience-original" class="experience-panel experience-original" tabindex="-1" aria-labelledby="experience-original-title">
+          <header class="experience-panel-header"><div><span class="experience-step-label">第一步 · 原文与文件</span><h2 id="experience-original-title">经验原文</h2><p>填写课程经历，或从文件提取文字。</p></div>
+            ${edit ? '<button class="btn btn-ghost experience-compact-btn" type="button" data-jump-draft>前往草稿 ↓</button>' : ""}
+          </header>
+          <form id="submit-form" class="experience-original-form">
+            <div class="field"><label class="field-label" for="experience-course">课程</label><select class="select" id="experience-course" name="course_id" required ${edit?.course_locked ? "disabled" : ""}>${experienceCourseOptions(edit)}</select>${edit?.course_locked ? '<div class="field-hint">首次发布后，关联课程固定。</div>' : ""}</div>
+            <div class="form-grid experience-field-grid">
+              <div class="field"><label class="field-label" for="experience-term">经历学期</label><input class="input" id="experience-term" name="term" required maxlength="80" placeholder="例如：2026春" value="${esc(edit?.term || "")}"></div>
+              <div class="field"><label class="field-label" for="experience-occurrence">经历日期（选填）</label><input class="input" id="experience-occurrence" name="experience_date" type="date" max="${new Date().toISOString().slice(0, 10)}" value="${esc(edit?.experience_date || "")}" aria-describedby="experience-occurrence-hint"><div class="field-hint" id="experience-occurrence-hint">只记得学期时可留空；不得晚于今天（UTC）。</div></div>
+            </div>
+            <div class="field"><label class="field-label" for="experience-raw-text">${edit ? "当前文本修订" : "经验原文"}（至少 8 字）</label>
+              <textarea class="textarea" id="experience-raw-text" name="raw_text" required minlength="8" placeholder="写下课程难点、作业、考核或实际复习建议。不要填写未经确认的具体考试安排。">${esc(edit?.raw_text || "")}</textarea>
+              <div class="field-hint">${edit ? "修改原文、课程或学期后会重新整理，首次提交原文仍保留。" : "原文先保存，再尝试 AI 整理。请勿填写私人联系方式。"}</div></div>
+            ${renderExperienceFileImport()}
+            <div class="field"><label class="field-label" for="experience-attribution">公开署名方式</label><select class="select" id="experience-attribution" name="author_visibility"><option value="anonymous">匿名展示（默认）</option><option value="display_name" ${edit?.author_visibility === "display_name" ? "selected" : ""}>显示账户昵称</option></select></div>
+            <div class="experience-submit-footer"><p class="experience-feedback" data-draft-status role="status"></p><button class="btn btn-primary" type="submit">${edit ? "保存修订" : "保存原文并整理"} <span aria-hidden="true">→</span></button></div>
+          </form>
+        </section>
+        <aside class="experience-guidance">
+          <h2>提交前须知</h2>
+          <div class="experience-guide-item"><span aria-hidden="true">✓</span><div><strong>原文独立保存</strong><p>AI 整理不覆盖真实表达。可以在草稿中核对修改。</p></div></div>
+          <div class="experience-guide-item"><span aria-hidden="true">↗</span><div><strong>附件仅供审核</strong><p>原文件只向本人及有审核权限的人员开放，不会公开或进入 AI 问答。</p></div></div>
+          <div class="experience-guide-item"><span aria-hidden="true">✓</span><div><strong>本人确认后送审</strong><p>审核通过的经验才进入公开检索和问答。</p></div></div>
+          <div class="experience-guide-warning"><strong>保护个人隐私</strong><p>请勿上传私人群聊、未授权笔记、敏感个人信息或未经证实的指控。演示内容需明确标注。</p></div>
+        </aside>
+      </div>
+      ${edit ? experienceEditor(edit) : '<div id="editor-mount"></div>'}
+    </div>`;
   bindExperienceDraftWorkflow(host, edit);
-  bindExperienceFileImport(host);
-  bindExperienceAttachments(host);
+  const importReady = bindExperienceFileImport(host, edit);
+  const attachmentsReady = bindExperienceAttachments(host);
+  host.querySelector("[data-jump-draft]")?.addEventListener("click", () => focusExperienceSection(host.querySelector("#draft-editor")));
+  host.querySelector("[data-edit-original]")?.addEventListener("click", () => focusExperienceSection(host.querySelector("#experience-original")));
+  await Promise.allSettled([importReady, attachmentsReady]);
 }
 
 

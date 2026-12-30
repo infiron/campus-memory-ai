@@ -4,13 +4,40 @@ let experienceCreateAttempt = null;
 let experienceSaving = false;
 let experienceLeaveDialog = null;
 
+function focusExperienceSection(section) {
+  if (!section?.isConnected) return;
+  const heading = section.querySelector("h2[tabindex], h3[tabindex]") || section;
+  heading.focus({preventScroll: true});
+  const topbar = document.querySelector(".topbar");
+  if (topbar) section.style.scrollMarginTop = (Math.ceil(topbar.getBoundingClientRect().height) + 24) + "px";
+  section.scrollIntoView({block: "start", behavior: "instant"});
+}
+
+async function refreshExperienceEditor(host) {
+  // No loading placeholder replaces the full page while saving. Build the
+  // revised form and draft together, then move focus once they are ready.
+  if (!host.isConnected || state.page !== "submit") return;
+  const sequence = ++renderSequence;
+  const token = state.token;
+  await renderSubmit(host);
+  if (sequence !== renderSequence || token !== state.token || !host.isConnected || state.page !== "submit") return;
+  mountCourseApplicationEntry(host);
+  applyPageSectionSurfaces(host);
+  focusExperienceSection(host.querySelector("#draft-editor"));
+}
+
 function warnBeforeLeavingDraft(event) {
   event.preventDefault();
   event.returnValue = "";
 }
 
+function hasUnappliedExperienceImport() {
+  const panel = document.querySelector("[data-experience-import]");
+  return panel?.dataset.ocrUnapplied === "true" || panel?.dataset.transientFile === "true" || panel?.dataset.extracting === "true";
+}
+
 function syncExperienceUnloadWarning() {
-  if (experienceSaving || experienceDraftChanges.size || experienceCreateAttempt || pendingExperienceAttachments.size) {
+  if (experienceSaving || experienceDraftChanges.size || experienceCreateAttempt || pendingExperienceAttachments.size || hasUnappliedExperienceImport()) {
     window.addEventListener("beforeunload", warnBeforeLeavingDraft);
   } else {
     window.removeEventListener("beforeunload", warnBeforeLeavingDraft);
@@ -20,6 +47,7 @@ function syncExperienceUnloadWarning() {
 function clearExperienceDraftSession() {
   experienceDraftChanges.clear();
   pendingExperienceAttachments.clear();
+  failedExperienceAttachments.clear();
   experienceCreateAttempt = null;
   state.draft = null;
   syncExperienceUnloadWarning();
@@ -30,7 +58,7 @@ function changeExperienceAccount() {
     toast("正在保存经验，请等待保存完成。");
     return false;
   }
-  if ((experienceDraftChanges.size || experienceCreateAttempt || pendingExperienceAttachments.size) &&
+  if ((experienceDraftChanges.size || experienceCreateAttempt || pendingExperienceAttachments.size || hasUnappliedExperienceImport()) &&
     !confirm("退出或切换账号会丢弃本页未保存的经验编辑及待上传文件。已保存的草稿仍可在我的记录中查看。确定继续吗？")) {
     return false;
   }
@@ -45,7 +73,7 @@ function leaveExperienceEditor(next) {
   }
   const key = state.draft?.id ?? "new";
   const retryPending = key === "new" && experienceCreateAttempt;
-  if (!experienceDraftChanges.has(key) && !retryPending && !pendingExperienceAttachments.has(key)) {
+  if (!experienceDraftChanges.has(key) && !retryPending && !pendingExperienceAttachments.has(key) && !hasUnappliedExperienceImport()) {
     next();
     return;
   }
@@ -55,7 +83,7 @@ function leaveExperienceEditor(next) {
   dialog.setAttribute("aria-labelledby", "experience-leave-title");
   dialog.innerHTML = `<form method="dialog">
     <h2 id="experience-leave-title">经验还有未保存的编辑或文件</h2>
-    <p>可以留在这里编辑，或把编辑和待上传文件暂留在当前页面会话中。刷新或关闭页面会清除这些内容。</p>
+    <p>可以留在这里编辑，或把编辑和待上传文件暂留在当前页面会话中。刷新或关闭页面会清除这些内容。尚未追加的 OCR 结果不会保留。</p>
     ${retryPending ? "<p>上次保存结果尚未确认。服务器已保存的草稿仍可在我的记录中查看。</p>" : ""}
     <div class="result-actions">
       <button class="btn btn-primary" value="stay" autofocus>继续编辑</button>
@@ -70,6 +98,7 @@ function leaveExperienceEditor(next) {
     if (choice === "discard") {
       experienceDraftChanges.delete(key);
       pendingExperienceAttachments.delete(key);
+      failedExperienceAttachments.delete(key);
       if (key === "new") experienceCreateAttempt = null;
       syncExperienceUnloadWarning();
     }
@@ -168,6 +197,7 @@ function bindExperienceDraftWorkflow(host, experience) {
 
   rawForm.addEventListener("submit", event => {
     event.preventDefault();
+    if (!checkExperienceImportReady(host)) return;
     const inputs = readExperienceInputs(rawForm, rawNames);
     const body = { ...inputs, course_id: Number(inputs.course_id), experience_date: inputs.experience_date || null };
     const retrying = Boolean(experienceCreateAttempt);
@@ -192,6 +222,7 @@ function bindExperienceDraftWorkflow(host, experience) {
       clearSavedExperienceInputs(key, rawNames);
       if (!["draft", "returned"].includes(saved.status)) {
         pendingExperienceAttachments.delete(key);
+        failedExperienceAttachments.delete(key);
         state.draft = null;
         toast(`#EXP-${saved.id} 已保存，请在我的记录查看当前状态。`);
         goToPage("mine");
@@ -200,12 +231,13 @@ function bindExperienceDraftWorkflow(host, experience) {
       state.draft = saved;
       let attachmentNote = "";
       try {
+        if (pendingExperienceAttachments.has(key)) rawStatus.textContent = "原文已保存，正在同步审核附件…";
         await savePendingExperienceAttachment(key, saved.id);
       } catch (error) {
         attachmentNote = " 原文已保存，但附件上传失败：" + error.message + "。请在原始审核附件区域重试。";
       }
       const processingNote = !saved.ai_processed_at && !saved.demo_data ? "整理结果尚未保存。" : "";
-      await renderPage();
+      await refreshExperienceEditor(host);
       toast(`原文已保存 · #EXP-${saved.id}。${processingNote}${attachmentNote}`);
     }, error => {
       if (!experience && !retrying && error.status >= 400 && error.status < 500 &&
@@ -216,20 +248,22 @@ function bindExperienceDraftWorkflow(host, experience) {
   if (!fieldsForm) return;
   const fieldStatus = fieldsForm.querySelector("[data-draft-status]");
   fieldsForm.querySelector("#save-draft").addEventListener("click", () => {
+    if (!checkExperienceImportReady(host)) return;
     const body = readExperienceInputs(fieldsForm, draftFieldNames);
     runSave(fieldStatus, "正在保存字段…", async () => {
       const response = await api(`/experiences/${experience.id}`, { method: "PATCH", body });
       state.draft = response.experience;
       clearSavedExperienceInputs(key, draftFieldNames);
-      await renderPage();
+      await refreshExperienceEditor(host);
       toast("字段已保存。");
     });
   });
 
   fieldsForm.addEventListener("submit", event => {
     event.preventDefault();
-    if (pendingExperienceAttachments.has(key) || host.querySelector("[data-original-file]")?.files.length) {
-      fieldStatus.textContent = "还有未上传的原始附件，请添加附件或取消选择后再送审。";
+    if (!checkExperienceImportReady(host)) return;
+    if (pendingExperienceAttachments.has(key)) {
+      fieldStatus.textContent = "还有未上传的原始附件，请保存原文、重试上传或取消待上传文件后再送审。";
       return;
     }
     const changed = rawNames.find(name => rawForm.elements[name].value !== initial[name]);
