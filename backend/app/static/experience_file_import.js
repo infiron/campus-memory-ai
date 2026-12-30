@@ -1,5 +1,7 @@
 const experienceImportTypes = {
-  txt: "text/plain", pdf: "application/pdf",
+  txt: "text/plain", md: "text/markdown", csv: "text/csv",
+  pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", pdf: "application/pdf",
   docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
   png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp"
 };
@@ -29,9 +31,9 @@ function renderExperienceFileImport() {
     <div class="experience-file-picker" data-file-picker>
       <span class="experience-upload-mark" aria-hidden="true">↑</span>
       <div class="experience-picker-copy"><strong>选择文件或拖放到这里</strong>
-        <span id="experience-file-hint">PDF、DOCX、TXT、PNG、JPEG、WebP · 单个 ≤ 10 MB</span></div>
+        <span id="experience-file-hint">PDF、PPTX、DOCX、XLSX、TXT、MD、CSV、图片</span></div>
       <input class="experience-file-input" id="experience-import-file" type="file" multiple
-        aria-label="选择文件" aria-describedby="experience-file-hint" accept=".txt,.docx,.pdf,.png,.jpg,.jpeg,.webp" disabled>
+        aria-label="选择文件" aria-describedby="experience-file-hint" accept=".txt,.md,.csv,.docx,.pptx,.xlsx,.pdf,.png,.jpg,.jpeg,.webp" disabled>
       <label class="experience-picker-button" for="experience-import-file">＋ 选择文件</label>
     </div>
     <div class="experience-upload-meta"><span data-attachment-quota aria-live="polite">正在读取文件功能…</span>
@@ -47,7 +49,7 @@ function renderExperienceFileImport() {
         </div>
         <button class="btn btn-ghost" data-extract-file type="button">提取文字 / OCR</button>
       </div>
-      <p class="field-hint">PDF 文字识别最多 10 页。扫描件可能需要较长时间。</p>
+      <p class="field-hint">PDF 和课件全文解析不限制页数或字数。长文件、扫描件可能需要数分钟；推荐保留原文件，无需把全文复制到经验原文。</p>
       <div data-file-import-preview class="experience-ocr-preview hidden">
         <label class="field-label" for="experience-import-text">提取结果（请核对，可编辑）</label>
         <textarea class="textarea" id="experience-import-text" rows="5"></textarea>
@@ -143,7 +145,7 @@ async function bindExperienceFileImport(host, experience) {
   function refreshQuota() {
     const pending = pendingAttachmentFiles(key);
     const total = pending.reduce((n, file) => n + file.size, 0) + saved.reduce((n, file) => n + file.byte_size, 0);
-    quota.textContent = `${pending.length + saved.length}/${attachmentLimits.max_files} 个审核附件 · ${total ? attachmentSize(total) : "0 KB"} / 20 MB`;
+    quota.textContent = `${pending.length + saved.length}/${attachmentLimits.max_files} 个审核附件 · ${total ? attachmentSize(total) : "0 KB"} / ${attachmentSize(attachmentLimits.max_total_bytes)}`;
   }
   function renderQueue() {
     if (!current()) return;
@@ -191,7 +193,7 @@ async function bindExperienceFileImport(host, experience) {
     for (const file of files) {
       const type = experienceFileContentType(file);
       if (!type || !file.size || file.size > limits.max_bytes) {
-        issues.push(file.name + "：请选择支持的非空文件，单个不能超过 10 MB。");
+        issues.push(file.name + "：请选择支持的非空文件，单个不能超过 " + attachmentSize(limits.max_bytes) + "。");
         continue;
       }
       try {
@@ -232,6 +234,11 @@ async function bindExperienceFileImport(host, experience) {
     status.textContent = "当前未启用文件上传与文字识别。";
     return;
   }
+  if (!experience || !attachmentReady) {
+    attachmentLimits = {max_files: limits.max_files || experienceAttachmentLimits.max_files,
+      max_bytes: limits.max_bytes, max_total_bytes: limits.max_total_bytes || experienceAttachmentLimits.max_total_bytes};
+  }
+  panel.querySelector("#experience-file-hint").textContent = "PDF、PPTX、DOCX、XLSX、TXT、MD、CSV、图片 · 单个 ≤ " + attachmentSize(limits.max_bytes);
   fileInput.disabled = raw.disabled;
   drop.classList.add("is-ready");
   renderQueue();
@@ -288,8 +295,8 @@ async function bindExperienceFileImport(host, experience) {
       const result = await api(endpoint, {method: "POST", headers: {"Content-Type": type}, body: file});
       if (!current() || raw.disabled || activeFile !== file) return;
       text.value = result.text;
-      const labels = {text: "纯文本", docx_text: "Word 正文", pdf_text: "PDF 文字层", ocr: result.ocr_engine === "windows" ? "Windows OCR" : "OCR"};
-      status.textContent = "提取完成：" + result.methods.map(method => labels[method] || method).join(" + ") + "。请检查下方文字。";
+      const labels = {text: "纯文本", docx_text: "Word 正文", pptx_text:"PowerPoint 全部幻灯片", xlsx_text:"Excel 全部工作表", pdf_text: "PDF 文字层", ocr: result.ocr_engine === "windows" ? "Windows OCR" : "OCR"};
+      status.textContent = "提取完成（" + result.text.length.toLocaleString() + " 字符）：" + result.methods.map(method => labels[method] || method).join(" + ") + "。请检查下方文字。";
       warnings.textContent = [...result.warnings, ...result.privacy_warnings.map(issue => "隐私提示：" + issue)].join(" ");
       preview.classList.remove("hidden");
       panel.dataset.ocrUnapplied = "true";
@@ -312,8 +319,8 @@ async function bindExperienceFileImport(host, experience) {
     const imported = text.value.trim();
     if (!imported) { status.textContent = "提取结果为空，请先检查文字。"; return; }
     const combined = raw.value.trim() ? raw.value + "\n\n" + imported : imported;
-    if (Array.from(combined).length > limits.max_text) {
-      status.textContent = "经验原文合计不得超过 12000 字，请缩短提取结果或原文。";
+    if (Array.from(combined).length > (limits.max_experience_text || 12000)) {
+      status.textContent = "经验简介最多 12000 字。请选取摘要或保留完整原文件；附件全文仍可检索，无需全部复制。";
       return;
     }
     raw.value = combined;

@@ -21,7 +21,7 @@ def privacy_warnings(text: str | None) -> list[str]:
     """Conservative first-pass detector; reviewer must still inspect content manually."""
     value = text or ""
     warnings = []
-    if re.search(r"[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}", value, re.IGNORECASE):
+    if re.search(r"(?<![A-Z0-9._%+-])[A-Z0-9._%+-]{1,64}@[A-Z0-9.-]{1,253}\.[A-Z]{2,63}", value, re.IGNORECASE):
         warnings.append("可能包含邮箱地址")
     if re.search(r"(?<!\d)1[3-9]\d{9}(?!\d)", value):
         warnings.append("可能包含中国手机号")

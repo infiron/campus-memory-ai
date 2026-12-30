@@ -1,6 +1,6 @@
 from datetime import date, datetime, timezone
 from sqlalchemy import BigInteger, Boolean, Date, DateTime, Float, ForeignKey, Index, Integer, LargeBinary, String, Text, JSON, UniqueConstraint, false
-from sqlalchemy.dialects.mysql import LONGBLOB
+from sqlalchemy.dialects.mysql import LONGBLOB, LONGTEXT
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from .database import Base
 
@@ -178,7 +178,7 @@ class ExperienceAttachmentAnalysis(Base):
     attachment_id: Mapped[int] = mapped_column(ForeignKey("experience_attachments.id", ondelete="CASCADE"),
                                                   primary_key=True)
     file_sha256: Mapped[str] = mapped_column(String(64))
-    text: Mapped[str] = mapped_column(Text, default="")
+    text: Mapped[str] = mapped_column(Text().with_variant(LONGTEXT(), "mysql", "mariadb"), default="")
     extraction: Mapped[dict] = mapped_column(JSON, default=dict)
     ocr_language: Mapped[str] = mapped_column(String(12), default="")
     model_result: Mapped[dict | None] = mapped_column(JSON, nullable=True)
@@ -195,7 +195,7 @@ class ExperienceAttachmentPublication(Base):
                                                   primary_key=True)
     file_sha256: Mapped[str] = mapped_column(String(64))
     text_sha256: Mapped[str] = mapped_column(String(64))
-    text: Mapped[str] = mapped_column(Text)
+    text: Mapped[str] = mapped_column(Text().with_variant(LONGTEXT(), "mysql", "mariadb"))
     authorized_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     approved_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     approved_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)

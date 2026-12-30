@@ -20,6 +20,14 @@ def get_db():
 def ensure_schema_compatibility() -> None:
     """Add optional fields needed by existing local databases."""
     tables = set(inspect(engine).get_table_names())
+    if engine.dialect.name in {"mysql", "mariadb"}:
+        from sqlalchemy.dialects.mysql import LONGTEXT
+        for table in ("experience_attachment_analyses", "experience_attachment_publications"):
+            if table in tables:
+                column = next((c for c in inspect(engine).get_columns(table) if c["name"] == "text"), None)
+                if column is not None and not isinstance(column["type"], LONGTEXT):
+                    with engine.begin() as connection:
+                        connection.execute(text(f"ALTER TABLE {table} MODIFY COLUMN text LONGTEXT NOT NULL"))
     if "course_applications" in tables and "demo_data" not in {
         column["name"] for column in inspect(engine).get_columns("course_applications")
     }:

@@ -3,7 +3,7 @@
 import asyncio
 from collections.abc import Callable
 from contextvars import ContextVar
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from hashlib import sha256
@@ -304,7 +304,23 @@ async def _call(profile: Profile, messages: list[dict], temperature: float, max_
     if profile.prices is None and (settings.llm_daily_cost or (dispatch and settings.llm_review_cost)):
         raise Unavailable("verification_budget", retry=False)
     # Reserve from UTF-8 byte length plus framing before dispatch. Unknown usage retains the estimate.
-    input_bound = sum(len(item["content"].encode("utf-8")) + 32 for item in messages) + 128
+    def input_size(content):
+        if isinstance(content, str):
+            return len(content.encode("utf-8"))
+        # Multimodal attachment calls use server-rendered data URLs only.
+        # A deliberately conservative byte estimate preserves the existing budget gate.
+        if isinstance(content, list):
+            total = 0
+            for part in content:
+                if part.get("type") == "text" and isinstance(part.get("text"), str):
+                    total += len(part["text"].encode("utf-8"))
+                elif part.get("type") == "image_url" and part.get("image_url", {}).get("url", "").startswith("data:image/jpeg;base64,"):
+                    total += len(part["image_url"]["url"])
+                else:
+                    raise ValueError("Unsupported multimodal message")
+            return total
+        raise ValueError("Unsupported message content")
+    input_bound = sum(input_size(item["content"]) + 32 for item in messages) + 128
     reserve = _cost(profile.prices, input_bound, max_tokens) if profile.prices is not None else 0
     deadline = asyncio.get_running_loop().time() + timeout
     attempt = _admit(profile, dispatch, timeout, reserve)
@@ -359,8 +375,20 @@ async def _call(profile: Profile, messages: list[dict], temperature: float, max_
         _release(profile, attempt, error, actual)
 
 
-async def chat(messages: list[dict], temperature: float = 0.1, *, max_tokens: int | None = None) -> Reply:
+async def chat(messages: list[dict], temperature: float = 0.1, *, max_tokens: int | None = None,
+               attachment_vision: bool = False) -> Reply:
     primary, secondary = profiles()
+    if attachment_vision:
+        if not settings.attachment_vision_enabled:
+            raise Unavailable("verification_disabled", retry=False, fallback=False)
+        override = settings.attachment_vision_model
+        if primary is not None and override and override != primary.model:
+            if not re.fullmatch(r"[A-Za-z0-9./_:@-]{1,150}", override):
+                raise Unavailable("verification_disabled", retry=False, fallback=False)
+            # Same configured endpoint/auth and quota group; don't assume text-model pricing
+            # applies to a separate vision model. Existing cost-budget guard rejects unpriced calls.
+            primary = replace(primary, model=override, revision="", prices=None)
+        secondary = None
     dispatch = review_dispatch.get()
     if primary is None:
         raise Unavailable("verification_disabled", retry=False, fallback=False)

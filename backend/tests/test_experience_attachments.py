@@ -112,6 +112,9 @@ def test_invalid_files(client, tokens, name, content, expected):
 
 
 def test_limits_retry_deletion_and_feature_gate(client, tokens, monkeypatch):
+    monkeypatch.setattr(attachments, "MAX_BYTES", 1024 * 1024)
+    monkeypatch.setattr(attachments, "MAX_TOTAL_BYTES", 2 * 1024 * 1024)
+    monkeypatch.setattr(attachments, "MAX_FILES", 3)
     owner = tokens("contributor_demo")
     path = f"/api/experiences/{create_draft(client, owner)}/attachments"
     assert upload(client, path, owner, "huge.txt", b"a" * (attachments.MAX_BYTES + 1)).status_code == 413

@@ -407,7 +407,7 @@ def main():
         env = os.environ | {"DATABASE_URL": "sqlite:///" + (Path(temp) / "demo.db").as_posix(),
                             "APP_ENV": "test", "SEED_DEMO_DATA": "true", "FILE_IMPORT_ENABLED": "true",
                             "OCR_ENGINE": "windows" if windows_ocr else "tesseract", "OCR_LANGUAGES": "eng", "LLM_PROVIDER": "none", "EMBEDDING_PROVIDER": "none",
-                            "QA_EMBEDDING_MODEL": "", "AI_REVIEW_SHADOW": "false",
+                            "QA_EMBEDDING_MODEL": "", "AI_REVIEW_SHADOW": "false", "ATTACHMENT_MAX_FILES": "3",
                             "AI_WORKFLOW_ORCHESTRATION": "false"}
         with subprocess.Popen([str(Path(args.server_python).absolute()), "-m", "uvicorn", "app.main:app",
                                "--host", "127.0.0.1", "--port", str(port), "--log-level", "warning"],

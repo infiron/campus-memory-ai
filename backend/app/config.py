@@ -80,6 +80,13 @@ class Settings:
     seed_demo_data: bool = os.getenv("SEED_DEMO_DATA", "false" if os.getenv("APP_ENV", "development").lower() == "production" else "true").lower() in {"1", "true", "yes", "on"}
 
     file_import_enabled: bool = os.getenv("FILE_IMPORT_ENABLED", "true" if os.getenv("APP_ENV", "development").lower() in {"development", "test"} else "false").lower() in {"1", "true", "yes", "on"}
+    # Limits on storage and runtime, rather than on document page/word counts.
+    attachment_max_mb: int = max(1, int(os.getenv("ATTACHMENT_MAX_MB", "100")))
+    attachment_total_mb: int = max(1, int(os.getenv("ATTACHMENT_TOTAL_MB", "300")))
+    attachment_max_files: int = max(1, int(os.getenv("ATTACHMENT_MAX_FILES", "10")))
+    document_timeout_seconds: int = max(75, int(os.getenv("DOCUMENT_TIMEOUT_SECONDS", "1800")))
+    attachment_vision_model: str = os.getenv("ATTACHMENT_VISION_MODEL", "").strip()
+    attachment_vision_enabled: bool = os.getenv("ATTACHMENT_VISION_ENABLED", "false").lower() in {"1", "true", "yes", "on"}
     ocr_engine: str = os.getenv("OCR_ENGINE", "auto").strip().lower()
     ocr_executable: str = os.getenv("OCR_EXECUTABLE", "tesseract")
     ocr_languages: str = os.getenv("OCR_LANGUAGES", "chi_sim+eng")

@@ -16,11 +16,12 @@ from .security import require_roles
 from .services.input_policy import privacy_warnings
 
 router = APIRouter(prefix="/api/experiences/file-import", tags=["file import"])
-MAX_BYTES = 10 * 1024 * 1024
-MAX_TEXT = 12000
+MAX_BYTES = settings.attachment_max_mb * 1024 * 1024
 WINDOWS_OCR_LANGUAGES = ("zh-Hans-CN", "en-US")
 MEDIA_TYPES = {
-    "text/plain", "application/pdf",
+    "text/plain", "text/csv", "text/markdown", "application/pdf",
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     "image/png", "image/jpeg", "image/webp",
 }
@@ -42,24 +43,43 @@ def ocr_engine():
 @router.get("")
 def capability(_user: _contributor):
     engine = ocr_engine()
-    return {"enabled": settings.file_import_enabled, "max_bytes": MAX_BYTES, "max_text": MAX_TEXT,
+    return {"enabled": settings.file_import_enabled, "max_bytes": MAX_BYTES, "max_text": None, "max_pages": None, "max_experience_text": 12000, "max_files": settings.attachment_max_files,
+            "max_total_bytes": settings.attachment_total_mb * 1024 * 1024,
+            "vision_configured": settings.attachment_vision_enabled and settings.llm_enabled,
             "model_configured": settings.llm_enabled, "ocr_engine": engine, "ocr_languages": list(WINDOWS_OCR_LANGUAGES) if engine == "windows" else []}
 
 
-def _extract(data, media_type, engine, language):
+def _worker_environment():
     # Do not pass provider API keys, database settings or authentication secrets
     # to the document decoder process. Keep only OS/runtime/OCR essentials.
     env = {k: v for k, v in os.environ.items() if k.upper() in {
         "PATH", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "TMPDIR", "HOME", "USERPROFILE",
         "LANG", "LC_ALL", "TESSDATA_PREFIX", "LD_LIBRARY_PATH",
     }}
+    env["CAMPUS_DOCUMENT_MAX_BYTES"] = str(MAX_BYTES)
+    return env
+
+
+def render_pdf_pages(data, destination):
+    completed = subprocess.run([sys.executable, str(_worker), "--render-pdf", str(destination)],
+                               input=data, capture_output=True, timeout=settings.document_timeout_seconds,
+                               env=_worker_environment(), check=False)
+    if completed.returncode:
+        raise ValueError("PDF visual rendering failed")
+    payload = json.loads(completed.stdout)
+    if "error" in payload:
+        raise ValueError("PDF visual rendering failed")
+    return payload["result"]["pages"]
+
+
+def _extract(data, media_type, engine, language, mode="transient"):
     try:
         completed = subprocess.run(
-            [sys.executable, str(_worker), media_type, settings.ocr_executable, settings.ocr_languages, engine, language],
-            input=data, capture_output=True, timeout=75, env=env, check=False,
+            [sys.executable, str(_worker), media_type, settings.ocr_executable, settings.ocr_languages, engine, language, mode],
+            input=data, capture_output=True, timeout=settings.document_timeout_seconds, env=_worker_environment(), check=False,
         )
     except subprocess.TimeoutExpired:
-        raise HTTPException(504, "文件提取超时，请拆分文件后重试。")
+        raise HTTPException(504, "文件处理达到服务器时间限制；请重试或由管理员提高 DOCUMENT_TIMEOUT_SECONDS。")
     except OSError:
         raise HTTPException(503, "文件提取服务暂不可用。")
     if completed.returncode != 0:
@@ -92,14 +112,14 @@ async def import_file(request: Request, _user: _contributor):
         language = ""
     media = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
     if media not in MEDIA_TYPES:
-        raise HTTPException(415, "仅支持 TXT、DOCX、PDF、PNG、JPEG、WebP 文件。")
+        raise HTTPException(415, "仅支持 TXT、MD、CSV、DOCX、PPTX、XLSX、PDF、PNG、JPEG、WebP 文件。")
     length = request.headers.get("content-length")
     if length is not None:
         try:
             if int(length) < 0:
                 raise ValueError
             if int(length) > MAX_BYTES:
-                raise HTTPException(413, "文件大小不得超过 10 MB。")
+                raise HTTPException(413, f"文件大小不得超过 {MAX_BYTES // (1024 * 1024)} MB。")
         except ValueError:
             raise HTTPException(400, "文件长度无效。")
     if not _slots.acquire(blocking=False):
@@ -107,10 +127,10 @@ async def import_file(request: Request, _user: _contributor):
     try:
         data = bytearray()
         try:
-            async with asyncio.timeout(30):
+            async with asyncio.timeout(300):
                 async for chunk in request.stream():
                     if len(data) + len(chunk) > MAX_BYTES:
-                        raise HTTPException(413, "文件大小不得超过 10 MB。")
+                        raise HTTPException(413, f"文件大小不得超过 {MAX_BYTES // (1024 * 1024)} MB。")
                     data.extend(chunk)
         except TimeoutError:
             raise HTTPException(408, "文件上传超时，请重试。")

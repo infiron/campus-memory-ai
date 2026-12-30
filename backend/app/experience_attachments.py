@@ -21,18 +21,20 @@ from .database import get_db
 from . import file_import
 from .file_import import MAX_BYTES
 from .models import Experience, ExperienceAttachment, ExperienceAttachmentAnalysis, ExperienceAttachmentPublication, ExperienceAttachmentOriginalPublication, OperationLog, User, utcnow
-from .services import attachment_ai, attachment_publication
+from .services import attachment_ai, attachment_publication, document_summary, document_vision
 from .services.input_policy import privacy_warnings
 from .services.ai_review_decision import suspend_invalid_publications
 from .security import get_current_session, get_current_user, has_role, require_roles
 
 router = APIRouter(prefix="/api/experiences/{experience_id}/attachments", tags=["private review attachments"])
-MAX_FILES = 3
-MAX_TOTAL_BYTES = 20 * 1024 * 1024
+MAX_FILES = settings.attachment_max_files
+MAX_TOTAL_BYTES = settings.attachment_total_mb * 1024 * 1024
 EDITABLE = {"draft", "returned"}
 REVIEWABLE = {"pending_review", "needs_more_evidence", "published", "withdrawn", "rejected"}
 TYPES = {
-    "txt": "text/plain",
+    "txt": "text/plain", "md": "text/markdown", "csv": "text/csv",
+    "pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     "pdf": "application/pdf",
     "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     "png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "webp": "image/webp",
@@ -85,14 +87,14 @@ def _name(encoded):
         raise HTTPException(422, "文件名无效，请使用普通文件名。")
     extension = name.rsplit(".", 1)[1].lower()
     if extension not in TYPES:
-        raise HTTPException(415, "仅支持 TXT、DOCX、PDF、PNG、JPEG 或 WebP。")
+        raise HTTPException(415, "仅支持 TXT、MD、CSV、DOCX、PPTX、XLSX、PDF、PNG、JPEG 或 WebP。旧版 PPT 请另存为 PPTX。")
     return name, extension, TYPES[extension]
 
 
 def _matches_format(data, extension):
     # Lightweight type checks only: no rendering, OCR, execution or unpacking.
     # Only separately authorized raster originals may later be previewed.
-    if extension == "txt":
+    if extension in {"txt", "md", "csv"}:
         try:
             decoded = data.decode("utf-8-sig")
             return bool(decoded.strip()) and "\x00" not in decoded
@@ -106,14 +108,16 @@ def _matches_format(data, extension):
         return data.startswith(b"\xff\xd8\xff")
     if extension == "webp":
         return data[:4] == b"RIFF" and data[8:12] == b"WEBP"
-    if extension == "docx":
+    if extension in {"docx", "pptx", "xlsx"}:
         try:
             with zipfile.ZipFile(io.BytesIO(data)) as archive:
                 entries = archive.infolist()
                 names = {entry.filename for entry in entries}
-                return (len(entries) <= 2000 and len(names) == len(entries)
-                        and {"[Content_Types].xml", "word/document.xml"} <= names
-                        and sum(entry.file_size for entry in entries) <= 100 * 1024 * 1024
+                required = {"docx": "word/document.xml", "pptx": "ppt/presentation.xml",
+                            "xlsx": "xl/workbook.xml"}[extension]
+                return (len(entries) <= 50000 and len(names) == len(entries)
+                        and {"[Content_Types].xml", required} <= names
+                        and sum(entry.file_size for entry in entries) <= 512 * 1024 * 1024
                         and not any(entry.flag_bits & 1 or "vbaproject" in entry.filename.lower()
                                     for entry in entries))
         except (ValueError, zipfile.BadZipFile, OSError):
@@ -159,7 +163,7 @@ def _store(db, request, experience_id, filename, media, data):
         if file.sha256 == digest and file.filename == filename:
             return _metadata(file)  # safe retry after an uncertain response
     if len(files) >= MAX_FILES or sum(file.byte_size for file in files) + len(data) > MAX_TOTAL_BYTES:
-        raise HTTPException(413, "每条经验最多 3 个附件，合计不得超过 20 MB。")
+        raise HTTPException(413, f"每条经验最多 {MAX_FILES} 个附件，合计不得超过 {MAX_TOTAL_BYTES // (1024 * 1024)} MB。")
     file = ExperienceAttachment(experience_id=exp.id, filename=filename, media_type=media,
                                 byte_size=len(data), sha256=digest, content=data)
     db.add(file)
@@ -189,16 +193,16 @@ async def upload_attachment(
         except ValueError:
             raise HTTPException(400, "文件长度无效。")
         if size > MAX_BYTES:
-            raise HTTPException(413, "单个附件不得超过 10 MB。")
+            raise HTTPException(413, f"单个附件不得超过 {MAX_BYTES // (1024 * 1024)} MB。")
     if not _slots.acquire(blocking=False):
         raise HTTPException(429, "附件上传繁忙，请稍后重试。")
     try:
         buffer = bytearray()
         try:
-            async with asyncio.timeout(30):
+            async with asyncio.timeout(300):
                 async for chunk in request.stream():
                     if len(buffer) + len(chunk) > MAX_BYTES:
-                        raise HTTPException(413, "单个附件不得超过 10 MB。")
+                        raise HTTPException(413, f"单个附件不得超过 {MAX_BYTES // (1024 * 1024)} MB。")
                     buffer.extend(chunk)
         except TimeoutError:
             raise HTTPException(408, "附件上传超时，请重试。")
@@ -260,6 +264,7 @@ class AnalysisRequest(BaseModel):
     ocr_language: Literal["zh-Hans-CN", "en-US"] | None = None
     refresh: StrictBool = False
     use_model: StrictBool = False
+    use_vision: StrictBool = False
 
 
 _analysis_slots = BoundedSemaphore(2)
@@ -278,16 +283,20 @@ def _analysis_result(db, exp, file, analysis, user, owner):
         (has_role(user, "reviewer", "admin") and file.submitted_at is not None and exp.status in REVIEWABLE))
     engine = file_import.ocr_engine() if settings.file_import_enabled else None
     out = {"status": status, "can_analyze": can_analyze, "can_model": can_model,
-           "model_configured": settings.llm_enabled, "ocr_engine": engine,
+           "model_configured": settings.llm_enabled, "vision_configured": settings.llm_enabled and settings.attachment_vision_enabled and file.media_type == "application/pdf", "ocr_engine": engine,
            "ocr_languages": list(file_import.WINDOWS_OCR_LANGUAGES) if engine == "windows" else []}
     out.update(_publication_details(db, exp, file, analysis, user, owner))
     if status == "not_analyzed":
         return out
     model = analysis.model_result
-    fresh = model is not None and analysis.model_raw_sha256 == attachment_ai.digest(exp.raw_text)
+    document = ((model or {}).get("document_summary") or analysis.extraction.get("document_summary")
+                or (document_summary.local_overview(analysis.text, analysis.extraction) if "error" not in analysis.extraction else None))
+    out["document_summary"] = document
+    out["visual_analysis"] = (model or {}).get("visual_analysis")
+    fresh = model is not None and (model.get("document_summary") is not None or "visual_analysis" not in model) and analysis.model_raw_sha256 == attachment_ai.digest(exp.raw_text)
     out.update({"text": analysis.text, "extraction": analysis.extraction, "ocr_language": analysis.ocr_language,
                 "updated_at": analysis.updated_at.isoformat(), "model_note": analysis.model_note,
-                "summary_mode": "configured-model" if model is not None else "local-rules",
+                "summary_mode": "configured-model" if model is not None and (model.get("document_summary") or "visual_analysis" not in model) else "local-rules",
                 "comparison_mode": "configured-model" if fresh else "local-rules",
                 "comparison_stale": model is not None and not fresh,
                 "summary": model["summary"] if model is not None else attachment_ai.rule_summary(analysis.text),
@@ -324,7 +333,11 @@ async def analyze_attachment(experience_id: int, attachment_id: int, options: An
                              request: Request, response: Response, db: Session = Depends(get_db),
                              user: User = Depends(get_current_user)):
     """Analyze the saved bytes, not client-provided extracted text. No publication side effects."""
+    if options.use_vision and not options.use_model:
+        raise HTTPException(422, "视觉分析需要同时授权本次模型分析。")
     exp, file, owner = _analysis_access(db, experience_id, attachment_id, user, options.use_model)
+    if options.use_vision and (not settings.attachment_vision_enabled or not settings.llm_enabled or file.media_type != "application/pdf"):
+        raise HTTPException(422, "当前未配置 PDF 视觉模型。")
     previous = db.get(ExperienceAttachmentAnalysis, file.id)
     previous_updated_at = previous.updated_at if previous is not None else None
     valid = _analysis_status(previous, file) != "not_analyzed"
@@ -338,12 +351,12 @@ async def analyze_attachment(experience_id: int, attachment_id: int, options: An
         language = ((options.ocr_language or (previous.ocr_language if valid else "") or
                      file_import.WINDOWS_OCR_LANGUAGES[0]) if engine == "windows" else "")
         raw_text, file_hash = exp.raw_text, file.sha256
-        extract_again = not valid or options.refresh
-        if extract_again:
+        extract_again = not valid or options.refresh or (options.use_model and previous.extraction.get("version") != 2)
+        if extract_again or options.use_vision:
             data, media = file.content, file.media_type
             if hashlib.sha256(data).hexdigest() != file_hash:
                 raise HTTPException(409, "原始附件完整性校验失败，请联系管理员。")
-        else:
+        if not extract_again:
             text, extraction = previous.text, dict(previous.extraction)
             language = previous.ocr_language
         db.rollback()  # no transaction across OCR or model requests
@@ -352,7 +365,7 @@ async def analyze_attachment(experience_id: int, attachment_id: int, options: An
                 raise HTTPException(429, "正在识别其他文件，请稍后重试。")
             try:
                 try:
-                    extracted = await run_in_threadpool(file_import._extract, data, media, engine, language)
+                    extracted = await run_in_threadpool(file_import._extract, data, media, engine, language, "saved")
                     text = extracted.pop("text")
                     extraction = extracted
                 except HTTPException as exc:
@@ -360,17 +373,34 @@ async def analyze_attachment(experience_id: int, attachment_id: int, options: An
                     text, extraction = "", {"error": str(exc.detail)}
             finally:
                 file_import._slots.release()
+        if "error" not in extraction and "document_summary" not in extraction:
+            extraction["document_summary"] = await run_in_threadpool(document_summary.local_overview, text, extraction)
         model, note = None, None
-        if options.use_model and text:
+        if options.use_model and (text or options.use_vision):
             # A fresh explicit request authorizes this call only, not future automatic sends.
-            db.expire_all()
-            active_session = get_current_session(request.headers.get("authorization"), db)
-            active_user = db.get(User, active_session.user_id)
-            current_exp, current_file, _ = _analysis_access(db, experience_id, attachment_id, active_user, True)
-            if current_exp.raw_text != raw_text or current_file.sha256 != file_hash:
-                raise HTTPException(409, "附件或原文已修改，请重新发起分析。")
-            db.rollback()
-            model, note = await attachment_ai.model_analysis(raw_text, text)
+            def authorize_dispatch():
+                db.expire_all()
+                try:
+                    active_session = get_current_session(request.headers.get("authorization"), db)
+                    active_user = db.get(User, active_session.user_id)
+                    current_exp, current_file, _ = _analysis_access(db, experience_id, attachment_id, active_user, True)
+                    if current_exp.raw_text != raw_text or current_file.sha256 != file_hash:
+                        raise HTTPException(409, "附件或原文已修改，请重新发起分析。")
+                    return current_file.filename
+                finally:
+                    db.rollback()
+            filename_for_privacy = authorize_dispatch()
+            if text:
+                model, note = await attachment_ai.model_analysis(raw_text, text, extraction, authorize_dispatch)
+            if options.use_vision:
+                if privacy_warnings(filename_for_privacy + "\n" + text + "\n" + raw_text):
+                    visual = {"status": "privacy-warning", "total_pages": extraction.get("pages", 0), "analyzed_pages": 0, "pages": []}
+                else:
+                    visual = await document_vision.analyze_pdf(data, text, extraction, raw_text, authorize_dispatch)
+                # Retain visual coverage independently, even if text-model analysis was unavailable.
+                model = model or {"summary": attachment_ai.rule_summary(text),
+                                  "findings": attachment_ai.local_findings(raw_text, text)}
+                model["visual_analysis"] = visual
         lock_catalog(db)
         db.expire_all()
         session = get_current_session(request.headers.get("authorization"), db)

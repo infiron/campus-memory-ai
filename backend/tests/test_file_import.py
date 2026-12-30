@@ -9,7 +9,6 @@ from PIL import Image, ImageDraw, ImageFont
 import pytest
 
 from app import file_import
-from app.services.file_import_worker import MAX_PAGES
 
 PATH = "/api/experiences/file-import"
 DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
@@ -130,15 +129,16 @@ def test_document_text_layers(client, tokens, monkeypatch):
     (b"not a pdf", "application/pdf", 422),
     (b"not a document", DOCX, 422),
     (b"\xff\xfe\xff", "text/plain", 422),
-    (b"x" * 12001, "text/plain", 422),
+    (b"x" * 12001, "text/plain", 200),
     (b" ", "text/plain", 422),
 ])
 def test_reject_invalid_files(client, tokens, content, media, expected):
     assert submit(client, tokens("contributor_demo"), content, media).status_code == expected
 
 
-def test_reject_oversize_and_xml_entities(client, tokens):
+def test_reject_oversize_and_xml_entities(client, tokens, monkeypatch):
     auth = tokens("contributor_demo")
+    monkeypatch.setattr(file_import, "MAX_BYTES", 1024)
     big = b"a" * (file_import.MAX_BYTES + 1)
     assert submit(client, auth, big).status_code == 413
     # Streaming upload without Content-Length also has a hard byte limit.
@@ -149,11 +149,14 @@ def test_reject_oversize_and_xml_entities(client, tokens):
     assert "/etc/passwd" not in response.text
 
 
-def test_page_and_image_limits(client, tokens):
+def test_blank_pdf_and_image_pixel_limits(client, tokens, monkeypatch):
+    if not shutil.which("tesseract"):
+        pytest.skip("Tesseract unavailable")
+    monkeypatch.setattr(file_import, "settings", replace(file_import.settings, ocr_languages="eng", ocr_engine="tesseract"))
     auth = tokens("contributor_demo")
     with Image.new("RGB", (20, 20), "white") as img:
         buf = io.BytesIO()
-        img.save(buf, format="PDF", save_all=True, append_images=[img] * MAX_PAGES)
+        img.save(buf, format="PDF")
         assert submit(client, auth, buf.getvalue(), "application/pdf").status_code == 422
     with Image.new("RGB", (6001, 10), "white") as img:
         assert submit(client, auth, image_bytes(img), "image/png").status_code == 422

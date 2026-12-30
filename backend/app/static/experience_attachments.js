@@ -14,7 +14,7 @@ async function waitForAttachmentAnalysis(id) {
   if (requests) await Promise.allSettled([...requests]);
 }
 
-const experienceAttachmentLimits = {max_files: 3, max_bytes: 10 * 1024 * 1024, max_total_bytes: 20 * 1024 * 1024};
+const experienceAttachmentLimits = {max_files: 10, max_bytes: 100 * 1024 * 1024, max_total_bytes: 300 * 1024 * 1024};
 
 function pendingAttachmentFiles(key) {
   return pendingExperienceAttachments.get(key) || [];
@@ -25,9 +25,9 @@ function stageExperienceAttachment(key, file, saved = [], limits = experienceAtt
   const existing = files.find(item => item === file || (item.name === file.name && item.size === file.size &&
     item.lastModified === file.lastModified && item.type === file.type));
   if (existing) return existing;
-  if (files.length + saved.length >= limits.max_files) throw new Error("每条经验最多保留 3 个审核附件。可移除待保存附件，或使用仅导入文字模式。");
+  if (files.length + saved.length >= limits.max_files) throw new Error("每条经验最多保留 " + limits.max_files + " 个审核附件。可移除待保存附件。");
   if (files.reduce((sum, item) => sum + item.size, 0) + saved.reduce((sum, item) => sum + item.byte_size, 0) + file.size > limits.max_total_bytes) {
-    throw new Error("审核附件合计不得超过 20 MB。");
+    throw new Error("审核附件合计不得超过 " + attachmentSize(limits.max_total_bytes) + "。");
   }
   pendingExperienceAttachments.set(key, [...files, file]);
   syncExperienceUnloadWarning();
@@ -72,8 +72,8 @@ async function savePendingExperienceAttachment(key, draftId) {
 
 async function uploadExperienceAttachment(id, file) {
   const type = experienceFileContentType(file);
-  if (!type || !file.size || file.size > experienceAttachmentLimits.max_bytes) {
-    throw new Error("请选择支持的非空文件，单个附件不得超过 10 MB。");
+  if (!type || !file.size) {
+    throw new Error("请选择支持的非空文件。");
   }
   return api(`/experiences/${id}/attachments`, {
     method: "POST", body: file,
@@ -354,7 +354,8 @@ function makeAttachmentAnalysis(root, id, file, editable, current, enabled, revi
   const relations = {matching:"可能一致", possible_conflict:"可能存在差异", related:"相关，需确认", not_located:"未定位直接线索"};
   const modelNotes = {"configured-model-unavailable":"未配置模型，已使用本地规则。",
     "privacy-warning":"检测到可能的联系方式，未向模型发送文本；请人工核对。",
-    "model-fallback":"模型暂不可用或输出未通过校验，已使用本地规则。"};
+    "model-partial":"部分分段模型分析失败或达到配额/时间限制；其余部分保留本地摘要。可重试。",
+    "model-fallback":"模型暂不可用或输出未通过校验，已使用本地全文摘录。"};
 
   function render() {
     if (!current()) return;
@@ -375,13 +376,15 @@ function makeAttachmentAnalysis(root, id, file, editable, current, enabled, revi
     const mode = data?.summary_mode === "configured-model" ? "配置模型" : "本地规则";
     const compareMode = data?.comparison_mode === "configured-model" ? "配置模型 + 规则" : "本地规则";
     panel.innerHTML = `<header class="experience-analysis-heading">
-      <div><h4>附件智能分析</h4><p>基于已保存的原文件 · 不改变原文与审核结论</p></div>
+      <div><h4>附件智能分析</h4><p>全文分段分析、学习摘要与核对 · 不改变原文与审核结论</p></div>
       <span class="experience-analysis-badge">${esc(status)}</span></header>
-      ${busy ? '<p class="experience-analysis-progress" role="status">正在分析附件，请稍候。扫描 PDF 或图片可能耗时较长。</p>' : ""}
+      ${busy ? '<p class="experience-analysis-progress" role="status">正在按页或分段分析完整附件，请保持页面打开。长课件、视觉分析可能需要数分钟。</p>' : ""}
       ${failure ? `<p class="experience-upload-error" role="status">${esc(failure)}</p>` : ""}
       ${data?.status === "needs_review" ? `<p class="experience-upload-error">${esc(data.extraction?.error || "未识别到文字")} 原文件仍可下载，必要时切换语言并重试。</p>` : ""}
       ${data?.status === "not_analyzed" ? '<p class="experience-feedback">尚未解析此文件。可以直接解析已保存的文件，无需重新上传。</p>' : ""}
       ${data?.model_note ? `<p class="experience-feedback">${esc(modelNotes[data.model_note] || "本次采用本地规则。")}</p>` : ""}
+      ${data?.document_summary ? renderDocumentSummary(data.document_summary, data.extraction) : ""}
+      ${data?.visual_analysis ? renderDocumentVision(data.visual_analysis) : ""}
       ${data?.text ? `<div class="experience-analysis-content">
         <div class="experience-analysis-subtitle"><h5>附件内容整理</h5><span>${esc(mode)}</span></div>
         <div class="experience-analysis-grid">${Object.entries(fieldLabels).map(([key, label]) =>
@@ -404,8 +407,9 @@ function makeAttachmentAnalysis(root, id, file, editable, current, enabled, revi
           <option value="zh-Hans-CN">简体中文</option><option value="en-US">English</option></select></label>` : ""}
         <button class="btn btn-ghost experience-compact-btn" type="button" data-analysis-retry>${data?.status === "ready" ? "重新解析" : "解析附件"}</button>
         </div>` : ""}
-      ${editable && data?.can_model && data?.text ? `<div class="experience-analysis-model">
-        <label class="experience-analysis-consent"><input type="checkbox" data-analysis-consent ${data.model_configured ? "" : "disabled"}><span><strong>允许本次使用配置模型</strong><small>向管理员配置的模型发送附件提取文字和已保存的经验原文；不发送原文件。请勿发送敏感信息。</small></span></label>
+      ${editable && data?.can_model && (data?.text || data?.vision_configured) ? `<div class="experience-analysis-model">
+        <label class="experience-analysis-consent"><input type="checkbox" data-analysis-consent ${data.model_configured ? "" : "disabled"}><span><strong>允许本次使用配置模型</strong><small>按照分段向管理员配置的模型发送完整提取文字和经验原文；请勿发送敏感信息。</small></span></label>
+        ${data.vision_configured ? '<label class="experience-analysis-consent"><input type="checkbox" data-vision-consent><span><strong>同时分析 PDF 页面、图表和公式</strong><small>额外向已配置视觉模型发送每页渲染图片。图片可能包含 OCR 未发现的隐私，请检查原文件。可能消耗更多模型配额。</small></span></label>' : (/\.pdf$/i.test(file.filename) ? '<p class="field-hint">当前未启用视觉模型；可分析全文，但不能理解图表的具体内容。</p>' : "")}
         <button type="button" class="btn btn-primary experience-compact-btn" data-analysis-model ${data.model_configured ? "" : "disabled"}>AI 深度分析</button>
         ${data.model_configured ? "" : '<p class="field-hint">当前未配置模型，本地解析与规则比对仍可使用。</p>'}</div>` : ""}
       <p class="experience-feedback" data-analysis-note role="status" aria-live="polite"></p>`;
@@ -470,7 +474,7 @@ function makeAttachmentAnalysis(root, id, file, editable, current, enabled, revi
       if (experienceDraftChanges.get(id)?.raw_text !== undefined) {
         note.textContent = "请先保存修改后的经验原文，再使用模型比对。"; return;
       }
-      request({use_model:true});
+      request({use_model:true, use_vision:Boolean(panel.querySelector("[data-vision-consent]")?.checked)});
     });
     panel.querySelector("[data-analysis-append]")?.addEventListener("click", () => {
       const raw = root.querySelector("#submit-form [name=raw_text]");
@@ -481,7 +485,7 @@ function makeAttachmentAnalysis(root, id, file, editable, current, enabled, revi
       if (!text) { note.textContent = "请先核对并保留需要导入的文字。"; return; }
       if (raw.value.includes(text)) { note.textContent = "这段文字已包含在原文中，无需重复追加。"; return; }
       const combined = raw.value.trim() ? raw.value + "\n\n" + text : text;
-      if (Array.from(combined).length > 12000) { note.textContent = "原文合计最多 12000 字，请缩短需要引入的文字。"; return; }
+      if (Array.from(combined).length > 12000) { note.textContent = "经验简介最多 12000 字。请选取摘要；完整附件文字可单独授权检索，无需复制全文。"; return; }
       raw.value = combined;
       raw.dispatchEvent(new Event("input", {bubbles:true}));
       root.querySelector("[data-draft-status]").textContent = "附件文字已追加，请保存原文并整理。";
@@ -550,6 +554,44 @@ function makeAttachmentAnalysis(root, id, file, editable, current, enabled, revi
     savedAttachmentOptions.delete(file.id);
     await request(options);
   }};
+}
+
+
+function renderDocumentSummary(summary, extraction) {
+  const coverage = summary.total_chunks || 0;
+  const modelCount = summary.model_chunks || 0;
+  const isModel = summary.mode === "model-all";
+  const mode = isModel ? "AI 全文摘要" : summary.mode === "model-partial" ? "AI + 本地摘录" : "本地全文摘录";
+  const legacy = extraction?.version !== 2;
+  return `<section class="document-study-summary">
+    <div class="experience-analysis-subtitle"><h5>全文学习摘要</h5><span>${esc(mode)}</span></div>
+    <div class="document-study-stats">
+      <div><strong>${Number(extraction?.pages || summary.total_sections).toLocaleString()}</strong><small>${extraction?.format?.includes("presentation") ? "幻灯片" : extraction?.format?.includes("spreadsheet") ? "工作表" : "解析单元 / 页"}</small></div>
+      <div><strong>${Number(summary.text_characters).toLocaleString()}</strong><small>完整提取字符</small></div>
+      <div><strong>${modelCount}/${coverage}</strong><small>AI 摘要分段</small></div>
+    </div>
+    ${legacy ? '<p class="field-hint">这是旧版提取结果。请点击重新解析，以处理全部页数和文字。</p>' : ""}
+    <p class="document-study-overview">${esc(summary.overview)}</p>
+    <p class="field-hint">${isModel ? "已对所有分段生成 AI 学习摘要；生成内容可能出错，请核对原件。" : "本地摘录遍历全部已提取文字；未经过模型的分段仅为代表性摘录，不是语义总结。"} ${summary.unreadable_sections?.length ? "文字缺失或 OCR 不完整：" + esc(summary.unreadable_sections.join("、")) + "。" : ""}</p>
+    ${summary.visual_sections ? `<p class="field-hint">发现 ${summary.visual_sections} 个含图片或矢量图形的解析单元；仅检测图形对象不代表已理解图表。</p>` : ""}
+    <details class="document-study-details"><summary>查看各分段知识点（${coverage} 段）</summary>
+      ${(summary.sections || []).map(row => `<article class="document-study-section"><header><strong>${esc(row.range)}</strong><small>${row.mode === "model" ? "AI 摘要" : "本地摘录"}</small></header>
+      ${row.points?.length ? '<ul>' + row.points.map(point => '<li>' + esc(point) + '</li>').join("") + '</ul>' : '<p>未提取到文字。</p>'}</article>`).join("")}
+    </details>
+  </section>`;
+}
+
+function renderDocumentVision(visual) {
+  const label = {complete:"全部页面已分析", partial:"部分页面已分析", "provider-unavailable":"视觉模型不可用或配额不足",
+    "privacy-warning":"检测到隐私信息，未发送", "render-failed":"PDF 页面渲染失败", unavailable:"未配置视觉模型"}[visual.status] || "需人工核对";
+  return `<section class="document-study-summary document-vision-summary">
+    <div class="experience-analysis-subtitle"><h5>PDF 图表与页面视觉分析</h5><span>${esc(label)}</span></div>
+    <p><strong>${visual.analyzed_pages} / ${visual.total_pages} 页</strong> · AI 视觉学习笔记，不作为公开引用证据。</p>
+    ${visual.overview ? '<p class="document-study-overview">' + esc(visual.overview) + '</p>' : ""}
+    ${visual.pages?.length ? `<details class="document-study-details"><summary>查看逐页图表与内容分析</summary>
+    ${visual.pages.map(row => `<article class="document-study-section"><header><strong>第 ${row.page} 页</strong></header><p>${esc(row.summary)}</p>
+        ${row.uncertain ? '<small>需核对：' + esc(row.uncertain) + '</small>' : ""}</article>`).join("")}</details>` : ""}
+  </section>`;
 }
 
 
