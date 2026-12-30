@@ -8,7 +8,7 @@ function renderExperienceFileImport() {
   return `<section class="policy-callout hidden" data-experience-import style="margin-top:14px" aria-labelledby="file-import-title">
     <h3 id="file-import-title">文件导入 / OCR 文字识别</h3>
     <p class="field-hint" id="experience-file-hint">上传本人有权使用的 TXT、DOCX、PDF 或 PNG/JPEG/WebP 图片（单文件 ≤ 10 MB，PDF ≤ 10 页）。
-    文件仅在本地服务中临时解析，不保存原始附件。识别结果需要核对，不会自动提交或发布。</p>
+    OCR 默认仅临时解析；选择“追加文字并保留原文件”时，文件将作为私有审核附件保存，仅本人和有权审核的人员可访问。识别结果需要核对，不会自动提交或发布。</p>
     <div class="field">
       <label class="field-label" for="experience-import-file">选择文件</label>
       <input class="input" id="experience-import-file" type="file" aria-describedby="experience-file-hint"
@@ -26,6 +26,10 @@ function renderExperienceFileImport() {
       <button class="btn btn-ghost btn-inline" data-extract-file type="button">提取文字 / OCR</button>
     </div>
     <p data-file-import-status role="status" aria-live="polite"></p>
+    <div data-staged-import class="hidden">
+      <p data-staged-import-name></p>
+      <button class="btn btn-ghost btn-inline" type="button" data-cancel-staged-import>取消待保存原文件</button>
+    </div>
     <div data-file-import-preview class="hidden">
       <div class="field">
         <label class="field-label" for="experience-import-text">提取结果（可编辑）</label>
@@ -34,6 +38,7 @@ function renderExperienceFileImport() {
       <p data-file-import-warnings class="field-hint"></p>
       <div class="result-actions">
         <button class="btn btn-primary btn-inline" type="button" data-apply-file>追加文字到经验原文</button>
+        <button class="btn btn-ghost btn-inline" type="button" data-apply-file-and-attach>追加文字并保留原文件</button>
         <button class="btn btn-ghost btn-inline" type="button" data-discard-file>清除提取结果</button>
       </div>
       <p class="field-hint">确认内容与授权后再保存原文。未追加的提取结果离开本页后将丢失。保存后沿用现有 AI 整理（可能使用管理员配置的模型）及人工审核流程。</p>
@@ -56,6 +61,21 @@ async function bindExperienceFileImport(host) {
   const preview = panel.querySelector("[data-file-import-preview]");
   const text = preview.querySelector("textarea");
   const warnings = preview.querySelector("[data-file-import-warnings]");
+  const staged = panel.querySelector("[data-staged-import]");
+  function updateStaged() {
+    const pending = pendingExperienceAttachments.get("new");
+    staged.classList.toggle("hidden", Boolean(state.draft) || !pending);
+    staged.querySelector("[data-staged-import-name]").textContent =
+      pending ? "待保存原文件：" + pending.name + "。保存原文时上传。" : "";
+  }
+  staged.querySelector("[data-cancel-staged-import]").onclick = () => {
+    if (experienceSaving) return;
+    pendingExperienceAttachments.delete("new");
+    syncExperienceUnloadWarning();
+    updateStaged();
+    status.textContent = "已取消保留原文件，提取的文字仍在经验原文中。";
+  };
+  updateStaged();
   let limits;
   let busy = false;
 
@@ -131,7 +151,7 @@ async function bindExperienceFileImport(host) {
     }
   });
 
-  panel.querySelector("[data-apply-file]").addEventListener("click", () => {
+  function applyText(retainOriginal) {
     if (!current() || raw.disabled) return;
     const imported = text.value.trim();
     if (!imported) {
@@ -143,13 +163,24 @@ async function bindExperienceFileImport(host) {
       status.textContent = "经验原文合计不得超过 12000 字，请缩短提取结果或原文。";
       return;
     }
+    if (retainOriginal) {
+      const file = fileInput.files[0];
+      if (!file || !stageExperienceAttachment(state.draft?.id ?? "new", file)) return;
+      if (state.draft) {
+        // Refresh the separate private attachment panel after staging.
+        const pending = host.querySelector("[data-refresh-attachments]");
+        pending?.click();
+      } else updateStaged();
+    }
     raw.value = combined;
     raw.dispatchEvent(new Event("input", {bubbles: true}));
     fileInput.value = "";
     clearPreview();
-    status.textContent = "已追加至经验原文，尚未保存。";
+    status.textContent = retainOriginal ? "已追加文字并选定原始附件；保存原文后将上传附件。" : "已追加至经验原文，尚未保存。";
     raw.focus();
-  });
+  }
+  panel.querySelector("[data-apply-file]").addEventListener("click", () => applyText(false));
+  panel.querySelector("[data-apply-file-and-attach]").addEventListener("click", () => applyText(true));
 
   panel.querySelector("[data-discard-file]").addEventListener("click", () => {
     if (!current() || raw.disabled) return;

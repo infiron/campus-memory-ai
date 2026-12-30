@@ -22,8 +22,9 @@ from .config import settings
 from .course_management import OPEN_STATES, router as course_router, initialize_catalog_lock, lock_catalog
 from .maintenance import router as maintenance_router
 from .file_import import router as file_import_router
+from .experience_attachments import router as attachment_router
 from .database import Base, engine, get_db, SessionLocal, ensure_schema_compatibility
-from .models import (AIAutomatedEvidenceRequest, AuthSession, User, Course, CourseApplication, Experience, ExperienceEvidenceReply, SourcePermissionEvidence, SourceRecord, AnswerRecord, EvidenceLink,
+from .models import (AIAutomatedEvidenceRequest, AuthSession, User, Course, CourseApplication, Experience, ExperienceAttachment, ExperienceEvidenceReply, SourcePermissionEvidence, SourceRecord, AnswerRecord, EvidenceLink,
                      ReviewLog, Feedback, FeedbackCitationContext, OperationLog, SystemSetting, utcnow)
 from .security import (
     DEMO_ACCOUNTS, DEMO_USERNAMES, RoleName, can_manage_account_status, demo_accounts_enabled,
@@ -488,6 +489,7 @@ def create_app() -> FastAPI:
     from .services.feedback_verification import enabled as feedback_review_enabled, router as feedback_verification_router
 
     app.include_router(file_import_router)
+    app.include_router(attachment_router)
     app.include_router(course_router)
     app.include_router(course_verification_router)
     app.include_router(feedback_verification_router)
@@ -896,6 +898,11 @@ def create_app() -> FastAPI:
         exp.status = "pending_review"
         exp.review_reason = ""
         exp.publication_authorized_at = exp.submitted_at = exp.updated_at = utcnow()
+        # Freeze the original files in the same transaction as submission.
+        db.execute(update(ExperienceAttachment).where(
+            ExperienceAttachment.experience_id == exp.id,
+            ExperienceAttachment.submitted_at.is_(None),
+        ).values(submitted_at=exp.submitted_at))
         _record_operation(db, user.id, "experience.submit_for_review", "experience", exp.id, details={
             "publication_statement_version": 1,
             "publication_authorized_at": _iso(exp.publication_authorized_at),

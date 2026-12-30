@@ -10,7 +10,7 @@ function warnBeforeLeavingDraft(event) {
 }
 
 function syncExperienceUnloadWarning() {
-  if (experienceSaving || experienceDraftChanges.size || experienceCreateAttempt) {
+  if (experienceSaving || experienceDraftChanges.size || experienceCreateAttempt || pendingExperienceAttachments.size) {
     window.addEventListener("beforeunload", warnBeforeLeavingDraft);
   } else {
     window.removeEventListener("beforeunload", warnBeforeLeavingDraft);
@@ -19,6 +19,7 @@ function syncExperienceUnloadWarning() {
 
 function clearExperienceDraftSession() {
   experienceDraftChanges.clear();
+  pendingExperienceAttachments.clear();
   experienceCreateAttempt = null;
   state.draft = null;
   syncExperienceUnloadWarning();
@@ -29,8 +30,8 @@ function changeExperienceAccount() {
     toast("正在保存经验，请等待保存完成。");
     return false;
   }
-  if ((experienceDraftChanges.size || experienceCreateAttempt) &&
-    !confirm("退出或切换账号会丢弃本页未保存的经验编辑。已保存的草稿仍可在我的记录中查看。确定继续吗？")) {
+  if ((experienceDraftChanges.size || experienceCreateAttempt || pendingExperienceAttachments.size) &&
+    !confirm("退出或切换账号会丢弃本页未保存的经验编辑及待上传文件。已保存的草稿仍可在我的记录中查看。确定继续吗？")) {
     return false;
   }
   clearExperienceDraftSession();
@@ -44,7 +45,7 @@ function leaveExperienceEditor(next) {
   }
   const key = state.draft?.id ?? "new";
   const retryPending = key === "new" && experienceCreateAttempt;
-  if (!experienceDraftChanges.has(key) && !retryPending) {
+  if (!experienceDraftChanges.has(key) && !retryPending && !pendingExperienceAttachments.has(key)) {
     next();
     return;
   }
@@ -53,8 +54,8 @@ function leaveExperienceEditor(next) {
   dialog.className = "dialog-card";
   dialog.setAttribute("aria-labelledby", "experience-leave-title");
   dialog.innerHTML = `<form method="dialog">
-    <h2 id="experience-leave-title">经验还有未保存的编辑</h2>
-    <p>可以留在这里编辑，或把编辑暂留在当前页面会话中。刷新或关闭页面会清除这些编辑。</p>
+    <h2 id="experience-leave-title">经验还有未保存的编辑或文件</h2>
+    <p>可以留在这里编辑，或把编辑和待上传文件暂留在当前页面会话中。刷新或关闭页面会清除这些内容。</p>
     ${retryPending ? "<p>上次保存结果尚未确认。服务器已保存的草稿仍可在我的记录中查看。</p>" : ""}
     <div class="result-actions">
       <button class="btn btn-primary" value="stay" autofocus>继续编辑</button>
@@ -68,6 +69,7 @@ function leaveExperienceEditor(next) {
     experienceLeaveDialog = null;
     if (choice === "discard") {
       experienceDraftChanges.delete(key);
+      pendingExperienceAttachments.delete(key);
       if (key === "new") experienceCreateAttempt = null;
       syncExperienceUnloadWarning();
     }
@@ -189,15 +191,22 @@ function bindExperienceDraftWorkflow(host, experience) {
       if (!experience) experienceCreateAttempt = null;
       clearSavedExperienceInputs(key, rawNames);
       if (!["draft", "returned"].includes(saved.status)) {
+        pendingExperienceAttachments.delete(key);
         state.draft = null;
         toast(`#EXP-${saved.id} 已保存，请在我的记录查看当前状态。`);
         goToPage("mine");
         return;
       }
       state.draft = saved;
+      let attachmentNote = "";
+      try {
+        await savePendingExperienceAttachment(key, saved.id);
+      } catch (error) {
+        attachmentNote = " 原文已保存，但附件上传失败：" + error.message + "。请在原始审核附件区域重试。";
+      }
       const processingNote = !saved.ai_processed_at && !saved.demo_data ? "整理结果尚未保存。" : "";
       await renderPage();
-      toast(`原文已保存 · #EXP-${saved.id}。${processingNote}`);
+      toast(`原文已保存 · #EXP-${saved.id}。${processingNote}${attachmentNote}`);
     }, error => {
       if (!experience && !retrying && error.status >= 400 && error.status < 500 &&
         ![408, 409, 425, 429].includes(error.status)) experienceCreateAttempt = null;
@@ -219,6 +228,10 @@ function bindExperienceDraftWorkflow(host, experience) {
 
   fieldsForm.addEventListener("submit", event => {
     event.preventDefault();
+    if (pendingExperienceAttachments.has(key) || host.querySelector("[data-original-file]")?.files.length) {
+      fieldStatus.textContent = "还有未上传的原始附件，请添加附件或取消选择后再送审。";
+      return;
+    }
     const changed = rawNames.find(name => rawForm.elements[name].value !== initial[name]);
     if (changed) {
       fieldStatus.textContent = changed === "raw_text" ? "原文还有未保存的编辑，请先保存原文再送审。"

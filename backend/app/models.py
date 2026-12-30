@@ -1,5 +1,6 @@
 from datetime import date, datetime, timezone
-from sqlalchemy import BigInteger, Boolean, Date, DateTime, Float, ForeignKey, Index, Integer, String, Text, JSON, UniqueConstraint, false
+from sqlalchemy import BigInteger, Boolean, Date, DateTime, Float, ForeignKey, Index, Integer, LargeBinary, String, Text, JSON, UniqueConstraint, false
+from sqlalchemy.dialects.mysql import LONGBLOB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from .database import Base
 
@@ -152,6 +153,23 @@ class Experience(Base):
     course: Mapped[Course] = relationship(back_populates="experiences")
     submitter: Mapped[User] = relationship(back_populates="experiences")
     source: Mapped["SourceRecord | None"] = relationship(back_populates="experience", uselist=False)
+
+class ExperienceAttachment(Base):
+    """Private review material; never a public SourceRecord."""
+    __tablename__ = "experience_attachments"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    experience_id: Mapped[int] = mapped_column(ForeignKey("experiences.id"), index=True)
+    filename: Mapped[str] = mapped_column(String(255))
+    media_type: Mapped[str] = mapped_column(String(120))
+    byte_size: Mapped[int] = mapped_column(Integer)
+    sha256: Mapped[str] = mapped_column(String(64))
+    content: Mapped[bytes] = mapped_column(
+        LargeBinary().with_variant(LONGBLOB(), "mysql", "mariadb"), deferred=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    submitted_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
 
 class LLMAdmissionState(Base):
     __tablename__ = "llm_admission_state"

@@ -20,7 +20,7 @@ from playwright.sync_api import expect, sync_playwright
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def exercise(browser, url, windows_ocr=False, mock_windows=False):
+def exercise(browser, url, windows_ocr=False, mock_windows=False, attachments=False, fail_first_attachment=False):
     page = browser.new_page(viewport={"width": 1280, "height": 900}, reduced_motion="reduce")
     page.set_default_timeout(12000)
     errors = []
@@ -85,11 +85,19 @@ def exercise(browser, url, windows_ocr=False, mock_windows=False):
         expect(preview.locator("textarea")).to_have_value("Synthetic course notes")
     expect(raw).to_have_value("合成演示：这是已有的手写经验。")
     preview.locator("textarea").fill("已核对：用例题复习课程知识。")
-    panel.locator("[data-apply-file]").click()
+    panel.locator("[data-apply-file-and-attach]" if attachments else "[data-apply-file]").click()
     expected = "合成演示：这是已有的手写经验。\n\n已核对：用例题复习课程知识。"
     expect(raw).to_have_value(expected)
     expect(preview).to_be_hidden()
 
+    if fail_first_attachment:
+        def fail_once(route):
+            if route.request.method == "POST":
+                page.unroute("**/api/experiences/*/attachments", fail_once)
+                route.fulfill(status=503, content_type="application/json", body='{"detail":"Synthetic retry"}')
+            else:
+                route.continue_()
+        page.route("**/api/experiences/*/attachments", fail_once)
     page.locator('#submit-form [name="term"]').fill("2026秋")
     with page.expect_response(lambda r: r.url.endswith("/api/experiences") and r.request.method == "POST") as saved:
         page.locator('#submit-form button[type="submit"]').click()
@@ -98,6 +106,47 @@ def exercise(browser, url, windows_ocr=False, mock_windows=False):
     assert result["experience"]["status"] == "draft"
     expect(page.locator("#draft-editor")).to_be_visible()
     expect(page.locator('[name="publication_authorized"]')).not_to_be_checked()
+    attachment_panel = page.locator("#draft-editor [data-private-attachments]")
+    expect(attachment_panel).to_be_visible()
+    if attachments:
+        exp_id = result["experience"]["id"]
+        if fail_first_attachment:
+            expect(attachment_panel).to_contain_text("待保存的附件：notes.png")
+            page.locator('[name="publication_authorized"]').check()
+            page.locator('#draft-edit-form button[type="submit"]').click()
+            expect(page.locator("#draft-edit-form [data-draft-status]")).to_contain_text("还有未上传的原始附件")
+            attachment_panel.get_by_role("button", name="重试上传").click()
+        expect(attachment_panel.locator("[data-attachment-list]")).to_contain_text("notes.png")
+        expect(attachment_panel.locator("[data-attachment-list]")).to_contain_text("已保存待送审")
+        # Attach a second, non-OCR file independently.
+        u = attachment_panel.locator("[data-original-file]")
+        u.set_input_files({"name": "补充.txt", "mimeType": "text/plain", "buffer": "原始审核补充说明".encode()})
+        attachment_panel.locator("[data-add-attachment]").click()
+        expect(attachment_panel).to_contain_text("补充.txt")
+        page.locator('[name="publication_authorized"]').check()
+        with page.expect_response(lambda r: r.url.endswith(f"/api/experiences/{exp_id}/confirm") and r.request.method == "POST") as confirmed:
+            page.locator('#draft-edit-form button[type="submit"]').click()
+        assert confirmed.value.status == 200, confirmed.value.text()
+        expect(page.locator("#draft-editor")).to_have_count(0)
+        page.locator("#logout-button").click()
+        expect(page.locator("#login-open")).to_be_visible()
+        page.locator("#login-open").click()
+        page.locator("#login-username").fill("reviewer_demo")
+        page.locator("#login-password").fill("demo123!")
+        page.locator('#login-form button[type="submit"]').click()
+        expect(page.locator("#login-dialog")).to_be_hidden()
+        page.locator('#main-nav [data-view="review"]').click()
+        card = page.locator(f'[data-review-id="{exp_id}"]')
+        expect(card).to_be_visible()
+        attachments_panel = card.locator("[data-private-attachments]")
+        expect(attachments_panel).to_contain_text("notes.png")
+        expect(attachments_panel).to_contain_text("补充.txt")
+        with page.expect_download() as downloaded:
+            attachments_panel.get_by_role("button", name="下载原文件").first.click()
+        assert downloaded.value.suggested_filename == "notes.png"
+        assert Path(downloaded.value.path()).read_bytes() == buf.getvalue()
+    else:
+        expect(attachment_panel).to_contain_text("暂无原始附件")
     assert not errors, errors
     page.close()
 
@@ -107,6 +156,8 @@ def main():
     parser.add_argument("--server-python", default=sys.executable)
     parser.add_argument("--windows-ocr", action="store_true")
     parser.add_argument("--mock-windows", action="store_true", help="Exercise UI with a mocked native result on non-Windows machines")
+    parser.add_argument("--attachments", action="store_true", help="Save the original and verify reviewer download")
+    parser.add_argument("--fail-first-attachment", action="store_true", help="Synthetic upload error and retry; requires --attachments")
     args = parser.parse_args()
     windows_ocr = args.windows_ocr or args.mock_windows
     with tempfile.TemporaryDirectory(prefix="campus-file-import-") as temp:
@@ -137,7 +188,7 @@ def main():
                 with sync_playwright() as playwright:
                     browser = playwright.chromium.launch(executable_path=os.getenv("CHROMIUM_EXECUTABLE"))
                     try:
-                        exercise(browser, url, windows_ocr, args.mock_windows)
+                        exercise(browser, url, windows_ocr, args.mock_windows, args.attachments, args.fail_first_attachment)
                     finally:
                         browser.close()
             finally:
@@ -148,6 +199,8 @@ def main():
                     server.kill()
                     server.wait()
     kind = "mocked Windows OCR UI" if args.mock_windows else "real Windows OCR" if windows_ocr else "real Tesseract OCR"
+    if args.attachments:
+        print("PASS: original attached to draft, second upload, confirmation, reviewer download byte-for-byte.")
     print(f"PASS: Chromium file selection, invalid upload, {kind}, preview correction, append, draft save, no auto-publication.")
 
 
