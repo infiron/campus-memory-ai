@@ -190,3 +190,23 @@ def test_automatic_publication_and_dependencies_roll_back_together(actions, monk
         assert exp.status == "pending_review" and exp.source is None
         assert db.scalar(select(func.count(AIPublication.id))) == 0
         assert db.scalar(select(func.count(OperationLog.id)).where(OperationLog.action == "ai4.publish")) == 0
+
+
+def test_private_attachment_prevents_automatic_publication(actions):
+    from hashlib import sha256
+    from app.models import ExperienceAttachment, utcnow
+    _, sessions, _ = actions
+    exp_id, _ = verified_submission(actions)
+    original = "合成审核附件".encode()
+    with sessions.begin() as db:
+        db.add(ExperienceAttachment(experience_id=exp_id, filename="review.txt", media_type="text/plain",
+                                    byte_size=len(original), content=original, sha256=sha256(original).hexdigest(),
+                                    submitted_at=utcnow()))
+    assert asyncio.run(ai_review.process_one(verifier=compare))
+    result = decision(actions, exp_id)
+    assert result["action"] == "hold" and result["reason"] == "private_attachment_manual_review"
+    assert not result["executed"]
+    with sessions() as db:
+        exp = db.get(Experience, exp_id)
+        assert exp.status == "pending_review" and exp.source is None
+        assert db.scalar(select(func.count(AIPublication.id))) == 0

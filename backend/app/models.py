@@ -171,6 +171,22 @@ class ExperienceAttachment(Base):
     submitted_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
 
+class ExperienceAttachmentAnalysis(Base):
+    """Private derived text and optional model hints, never indexed as a source."""
+    __tablename__ = "experience_attachment_analyses"
+
+    attachment_id: Mapped[int] = mapped_column(ForeignKey("experience_attachments.id", ondelete="CASCADE"),
+                                                  primary_key=True)
+    file_sha256: Mapped[str] = mapped_column(String(64))
+    text: Mapped[str] = mapped_column(Text, default="")
+    extraction: Mapped[dict] = mapped_column(JSON, default=dict)
+    ocr_language: Mapped[str] = mapped_column(String(12), default="")
+    model_result: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    model_raw_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    model_note: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
 class LLMAdmissionState(Base):
     __tablename__ = "llm_admission_state"
 

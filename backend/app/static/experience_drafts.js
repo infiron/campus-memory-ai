@@ -48,6 +48,7 @@ function clearExperienceDraftSession() {
   experienceDraftChanges.clear();
   pendingExperienceAttachments.clear();
   failedExperienceAttachments.clear();
+  savedAttachmentOptions.clear();
   experienceCreateAttempt = null;
   state.draft = null;
   syncExperienceUnloadWarning();
@@ -279,7 +280,8 @@ function bindExperienceDraftWorkflow(host, experience) {
       confirm: true,
       publication_authorized: fieldsForm.elements.publication_authorized.checked
     };
-    runSave(fieldStatus, "正在提交审核…", async () => {
+    runSave(fieldStatus, "正在等待附件分析并提交审核…", async () => {
+      await waitForAttachmentAnalysis(key);
       const { experience: submitted } = await api(`/experiences/${experience.id}/confirm`, { method: "POST", body });
       experienceDraftChanges.delete(key);
       state.draft = null;
@@ -428,6 +430,7 @@ const aiDecisionReasons = {
   automatic_request_used: "本轮已请求过补证，由审核员继续处理。",
   insufficient_independent_evidence: "现有独立来源不足，请补充获准使用的依据。",
   independent_threshold: "至少两个已核实的独立来源支持完整主张。",
+  private_attachment_manual_review: "包含私有原始附件，须由审核员人工核对。",
 };
 
 function renderAIDecision(decision) {

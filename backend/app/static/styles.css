@@ -1487,3 +1487,53 @@ dialog.login-dialog.dialog-card {
   .experience-submit-footer .experience-form-actions > button { flex: 1; }
   .experience-original, .experience-draft, .experience-file-import { scroll-margin-top: 110px; }
 }
+
+/* Private document intelligence, aligned with the existing upload and draft surfaces. */
+.experience-analysis-consent {
+  display:flex; align-items:flex-start; gap:11px; border:1px solid #e5dcd1;
+  background:#faf7f2; border-radius:8px; padding:13px 14px; line-height:1.65;
+}
+.experience-analysis-consent input { flex:0 0 auto; width:16px; height:16px; margin:4px 0 0; accent-color:#c55d2d; }
+.experience-analysis-consent span { display:grid; gap:3px; min-width:0; }
+.experience-analysis-consent strong { font-size:13px; color:#4b3c30; }
+.experience-analysis-consent small { font-size:12px; color:#74675b; line-height:1.65; }
+.experience-analysis {
+  display:grid; gap:17px; background:#fff; border:1px solid #e6ddcf;
+  border-radius:10px; padding:20px; margin:0 0 9px; overflow-wrap:anywhere;
+  box-shadow:0 2px 8px rgba(65,44,25,.035);
+}
+.experience-analysis-heading,.experience-analysis-subtitle {
+  display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;
+}
+.experience-analysis-heading h4,.experience-analysis-subtitle h5 { margin:0; color:#382f27; font-size:15px; }
+.experience-analysis-heading p { margin:5px 0 0; line-height:1.6; font-size:12px; color:#786d63; }
+.experience-analysis-badge,.experience-analysis-subtitle > span {
+  border-radius:5px; padding:4px 8px; background:#f4ece0; color:#80512b; font-size:11px; font-weight:650;
+}
+.experience-analysis-content { display:grid; gap:13px; }
+.experience-analysis-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
+.experience-analysis-grid > div { background:#f8f7f4; border:1px solid #ece8e1; border-radius:7px; padding:13px; }
+.experience-analysis-grid strong { font-size:12px; color:#6c5a48; }
+.experience-analysis-grid p,.experience-analysis-finding p { white-space:pre-wrap; font-size:13px; line-height:1.7; margin:6px 0 0; color:#34302a; overflow-wrap:anywhere; }
+.experience-analysis-findings { display:grid; gap:10px; max-height:440px; overflow:auto; padding:2px; }
+.experience-analysis-finding { border:1px solid #e9e5de; border-left:3px solid #a6a19a; border-radius:6px; padding:11px 14px; background:#faf9f7; }
+.experience-analysis-finding strong { font-size:12px; color:#625e59; }
+.experience-analysis-finding.is-matching { border-left-color:#4b8e6e; }
+.experience-analysis-finding.is-matching strong { color:#286344; }
+.experience-analysis-finding.is-possible_conflict { border-left-color:#c57a30; background:#fff7eb; }
+.experience-analysis-finding.is-possible_conflict strong { color:#97551b; }
+.experience-analysis-finding.is-related { border-left-color:#7387b0; }
+.experience-analysis-text { display:block; width:100%; font-weight:400; margin-top:8px; min-height:128px; resize:vertical; }
+.experience-analysis-controls { display:flex; align-items:flex-end; flex-wrap:wrap; gap:12px; padding-top:12px; border-top:1px solid #ece6de; }
+.experience-analysis-controls label { flex:1 1 155px; max-width:260px; }
+.experience-analysis-controls select { margin-top:6px; }
+.experience-analysis-model { display:grid; gap:10px; padding-top:4px; }
+.experience-analysis-model > button,.experience-analysis-content > button { justify-self:start; }
+.experience-analysis-progress { color:#96662d; font-size:13px; margin:0; }
+.experience-analysis .field-hint { margin:0; line-height:1.7; }
+@media (max-width:640px) {
+  .experience-analysis { padding:14px; gap:14px; }
+  .experience-analysis-grid { grid-template-columns:1fr; }
+  .experience-analysis-controls label { max-width:none; }
+  .experience-analysis-controls > button,.experience-analysis-model > button,.experience-analysis-content > button { width:100%; }
+}

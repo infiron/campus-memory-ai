@@ -7,7 +7,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ..course_management import lock_catalog
-from ..models import AIAutomatedEvidenceRequest, AIPublication, AIPublicationEvidence, AIReviewJob, AIReviewReport, Experience
+from ..models import AIAutomatedEvidenceRequest, AIPublication, AIPublicationEvidence, AIReviewJob, AIReviewReport, Experience, ExperienceAttachment
 from ..models import AIPublicationClaim, AIPublicationClaimEvidence, AIPublicationManifest
 from ..models import OperationLog, ReviewLog, SourceRecord, utcnow
 from .ai import FIELDS
@@ -216,6 +216,9 @@ def _log(db: Session, exp: Experience, action: str, reason: str, *, policy: str 
 def apply_decision(db: Session, exp: Experience, report: AIReviewReport, decision: Decision, mode: str) -> None:
     if mode == "synthetic" and decision.action == "publish" and requires_governance_restore(db, exp.id):
         decision = Decision("hold", "administrator_restore_required")
+    if decision.action == "publish" and db.scalar(select(ExperienceAttachment.id).where(
+            ExperienceAttachment.experience_id == exp.id, ExperienceAttachment.submitted_at.is_not(None)).limit(1)):
+        decision = Decision("hold", "private_attachment_manual_review")
     executed = mode == "synthetic" and decision.action != "hold"
     mixed = (report.claim_payload or {}).get("schema_version") == 2
     policy = MIXED_DECISION_POLICY if mixed else POLICY_VERSION

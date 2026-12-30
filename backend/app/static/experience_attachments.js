@@ -1,6 +1,19 @@
 // Pending File objects live only in this authenticated page session.
 const pendingExperienceAttachments = new Map();
 const failedExperienceAttachments = new Map();
+const pendingAttachmentOptions = new WeakMap();
+const savedAttachmentOptions = new Map();
+const runningAttachmentAnalyses = new Map();
+const attachmentAnalysisRequests = new Map();
+
+async function waitForAttachmentAnalysis(id) {
+  // The automatic queue runs sequentially and is scoped to this experience.
+  const job = runningAttachmentAnalyses.get(id);
+  if (job) await job;
+  const requests = attachmentAnalysisRequests.get(id);
+  if (requests) await Promise.allSettled([...requests]);
+}
+
 const experienceAttachmentLimits = {max_files: 3, max_bytes: 10 * 1024 * 1024, max_total_bytes: 20 * 1024 * 1024};
 
 function pendingAttachmentFiles(key) {
@@ -44,7 +57,8 @@ async function savePendingExperienceAttachment(key, draftId) {
   // Keep every not-yet-saved file for retry; already successful uploads are removed.
   for (const file of [...pendingAttachmentFiles(draftId)]) {
     try {
-      await uploadExperienceAttachment(draftId, file);
+      const stored = await uploadExperienceAttachment(draftId, file);
+      savedAttachmentOptions.set(stored.id, pendingAttachmentOptions.get(file) || {});
       removePendingExperienceAttachment(draftId, file);
     } catch (error) {
       if (pendingAttachmentFiles(draftId).length) {
@@ -116,7 +130,7 @@ function renderExperienceAttachments(exp, editable = false) {
   return `<section class="experience-attachments" data-private-attachments="${exp.id}" data-attachment-editable="${editable}">
     <header class="experience-attachment-header">
       <div><h3>原始审核附件 <span class="experience-attachment-count" data-attachment-count></span></h3>
-        <p>仅本人及有审核权限的人员可见，不会公开或进入 AI 问答。</p></div>
+        <p>原文件及分析结果仅本人和有审核权限的人员可见。可将核对后的文字加入原文；附件不会直接公开或进入 AI 问答。</p></div>
       <div class="experience-file-actions">
         <button class="btn btn-ghost experience-compact-btn" type="button" data-refresh-attachments>刷新</button>
         ${editable ? '<button class="btn btn-ghost experience-compact-btn" type="button" data-edit-attachments>管理文件 ↑</button>' : ""}
@@ -223,6 +237,7 @@ function bindExperienceAttachments(root) {
           empty.textContent = "暂无原始附件";
           list.append(empty);
         }
+        const automatic = [];
         for (const file of data.results) {
           const {row, actions} = makeAttachmentRow(file.filename, file.byte_size, file.submitted ? "已送审" : "已保存待送审");
           const download = makeAttachmentButton("下载原文件", async () => {
@@ -238,7 +253,27 @@ function bindExperienceAttachments(root) {
               status.textContent = "已移除附件。";
             });
           }));
-          list.append(row);
+          const analysis = makeAttachmentAnalysis(root, id, file, mutable, current, data.analysis_enabled);
+          actions.append(analysis.toggle);
+          list.append(row, analysis.panel);
+          if (mutable && data.analysis_enabled && file.analysis_status === "not_analyzed") {
+            automatic.push(analysis.auto);
+          } else {
+            savedAttachmentOptions.delete(file.id);
+          }
+        }
+        const activeJob = runningAttachmentAnalyses.get(id);
+        if (automatic.length && activeJob) {
+          activeJob.finally(() => { if (current()) load(); });
+        } else if (automatic.length) {
+          const promise = (async () => {
+            for (const analyze of automatic) {
+              if (!current()) break;
+              await analyze();
+            }
+          })();
+          runningAttachmentAnalyses.set(id, promise);
+          promise.finally(() => { if (runningAttachmentAnalyses.get(id) === promise) runningAttachmentAnalyses.delete(id); });
         }
         if (editable) root.dispatchEvent(new CustomEvent("experience:attachments-loaded", {detail: data}));
       } catch (error) {
@@ -285,4 +320,148 @@ function bindExperienceAttachments(root) {
     updatePending();
     return load();
   }));
+}
+
+// Details are scoped to the authenticated panel and never put in browser storage.
+function makeAttachmentAnalysis(root, id, file, editable, current, enabled) {
+  const panel = document.createElement("section");
+  panel.className = "experience-analysis hidden";
+  panel.dataset.attachmentAnalysis = String(file.id);
+  const endpoint = `/experiences/${id}/attachments/${file.id}/analysis`;
+  let result = null, busy = false, opened = false, failure = "";
+  const labels = {not_analyzed:"待解析", ready:"已分析", needs_review:"需人工核对"};
+  const toggle = makeAttachmentButton((labels[file.analysis_status] || "查看") + " · 智能分析", async () => {
+    opened = !opened;
+    panel.classList.toggle("hidden", !opened);
+    toggle.setAttribute("aria-expanded", String(opened));
+    if (opened && !result && !busy) await request();
+    else if (opened && (busy || !panel.hasChildNodes())) render();
+  });
+  toggle.setAttribute("aria-expanded", "false");
+  const fieldLabels = {difficulty:"学习难点", assignments:"作业情况", assessment:"考核信息", advice:"备考建议"};
+  const relations = {matching:"可能一致", possible_conflict:"可能存在差异", related:"相关，需确认", not_located:"未定位直接线索"};
+  const modelNotes = {"configured-model-unavailable":"未配置模型，已使用本地规则。",
+    "privacy-warning":"检测到可能的联系方式，未向模型发送文本；请人工核对。",
+    "model-fallback":"模型暂不可用或输出未通过校验，已使用本地规则。"};
+
+  function render() {
+    if (!current()) return;
+    const previousPreview = panel.querySelector(".experience-analysis-text");
+    const edited = previousPreview?.value;
+    const originalText = previousPreview?.dataset.originalText;
+    const status = busy ? "分析中…" : failure ? "需重试" : labels[result?.status || file.analysis_status] || "智能分析";
+    toggle.textContent = status + " · 智能分析";
+    if (!opened) return;
+    const data = result;
+    const mode = data?.summary_mode === "configured-model" ? "配置模型" : "本地规则";
+    const compareMode = data?.comparison_mode === "configured-model" ? "配置模型 + 规则" : "本地规则";
+    panel.innerHTML = `<header class="experience-analysis-heading">
+      <div><h4>附件智能分析</h4><p>基于已保存的原文件 · 不改变原文与审核结论</p></div>
+      <span class="experience-analysis-badge">${esc(status)}</span></header>
+      ${busy ? '<p class="experience-analysis-progress" role="status">正在分析附件，请稍候。扫描 PDF 或图片可能耗时较长。</p>' : ""}
+      ${failure ? `<p class="experience-upload-error" role="status">${esc(failure)}</p>` : ""}
+      ${data?.status === "needs_review" ? `<p class="experience-upload-error">${esc(data.extraction?.error || "未识别到文字")} 原文件仍可下载，必要时切换语言并重试。</p>` : ""}
+      ${data?.status === "not_analyzed" ? '<p class="experience-feedback">尚未解析此文件。可以直接解析已保存的文件，无需重新上传。</p>' : ""}
+      ${data?.model_note ? `<p class="experience-feedback">${esc(modelNotes[data.model_note] || "本次采用本地规则。")}</p>` : ""}
+      ${data?.text ? `<div class="experience-analysis-content">
+        <div class="experience-analysis-subtitle"><h5>附件内容整理</h5><span>${esc(mode)}</span></div>
+        <div class="experience-analysis-grid">${Object.entries(fieldLabels).map(([key, label]) =>
+          `<div><strong>${esc(label)}</strong><p>${esc(data.summary?.[key] || "未提及")}</p></div>`).join("")}</div>
+        <div class="experience-analysis-subtitle"><h5>与经验原文比对</h5><span>${esc(compareMode)}</span></div>
+        ${data.comparison_stale ? '<p class="field-hint">经验原文已修改，旧模型比对不再使用；当前显示重新计算的规则比对。</p>' : ""}
+        <p class="field-hint">最多展示 12 段经验。匹配不证明真实性或独立来源；未匹配不代表错误。请核对原文件及适用学期。</p>
+        <div class="experience-analysis-findings">${(data.findings || []).map(item => `<article class="experience-analysis-finding is-${esc(item.relation)}">
+          <div class="experience-analysis-subtitle"><strong>${esc(relations[item.relation] || "需核对")}</strong></div>
+          <p><b>经验原文：</b>${esc(item.claim)}</p><p><b>附件摘录：</b>${esc(item.excerpt || "未定位直接对应的文字")}</p></article>`).join("")}</div>
+        <label class="field-label">提取文字（${editable ? "可核对、删改后引入原文" : "仅供审核核对"}）
+          <textarea class="textarea experience-analysis-text" rows="5" ${editable ? "" : "readonly"}></textarea>
+        </label>
+        <p class="field-hint">${esc([...(data.extraction?.warnings || []), ...(data.extraction?.privacy_warnings || [])].join(" "))}</p>
+        ${editable ? '<button class="btn btn-primary experience-compact-btn" type="button" data-analysis-append>追加核对后的文字到原文 ↑</button><p class="field-hint">追加后请再次保存原文并整理。只有确认送审并授权公开的经验内容才可能进入 AI 问答。</p>' : ""}
+        </div>` : ""}
+      ${data?.can_analyze || (failure && enabled && editable) ? `<div class="experience-analysis-controls">
+        ${data?.ocr_languages?.length && /\\.(png|jpe?g|webp|pdf)$/i.test(file.filename) ? `<label class="field-label">OCR 语言<select class="select" data-analysis-language>
+          <option value="zh-Hans-CN">简体中文</option><option value="en-US">English</option></select></label>` : ""}
+        <button class="btn btn-ghost experience-compact-btn" type="button" data-analysis-retry>${data?.status === "ready" ? "重新解析" : "解析附件"}</button>
+        </div>` : ""}
+      ${editable && data?.can_model && data?.text ? `<div class="experience-analysis-model">
+        <label class="experience-analysis-consent"><input type="checkbox" data-analysis-consent ${data.model_configured ? "" : "disabled"}><span><strong>允许本次使用配置模型</strong><small>向管理员配置的模型发送附件提取文字和已保存的经验原文；不发送原文件。请勿发送敏感信息。</small></span></label>
+        <button type="button" class="btn btn-primary experience-compact-btn" data-analysis-model ${data.model_configured ? "" : "disabled"}>AI 深度分析</button>
+        ${data.model_configured ? "" : '<p class="field-hint">当前未配置模型，本地解析与规则比对仍可使用。</p>'}</div>` : ""}
+      <p class="experience-feedback" data-analysis-note role="status" aria-live="polite"></p>`;
+    const preview = panel.querySelector(".experience-analysis-text");
+    if (preview) {
+      preview.value = originalText === data.text && edited !== undefined ? edited : data.text;
+      preview.dataset.originalText = data.text;
+    }
+    const language = panel.querySelector("[data-analysis-language]");
+    if (language) language.value = data.ocr_language || "zh-Hans-CN";
+    panel.querySelector("[data-analysis-retry]")?.addEventListener("click", () => {
+      if (editable && experienceSaving) return;
+      if (preview && preview.value !== data.text && !confirm("重新解析会替换未追加的文字，确定继续？")) return;
+      request({refresh:true, ocr_language:language?.value || null});
+    });
+    panel.querySelector("[data-analysis-model]")?.addEventListener("click", () => {
+      if (experienceSaving) return;
+      const note = panel.querySelector("[data-analysis-note]");
+      if (!panel.querySelector("[data-analysis-consent]").checked) {
+        note.textContent = "请先确认本次模型分析的授权说明。"; return;
+      }
+      if (experienceDraftChanges.get(id)?.raw_text !== undefined) {
+        note.textContent = "请先保存修改后的经验原文，再使用模型比对。"; return;
+      }
+      request({use_model:true});
+    });
+    panel.querySelector("[data-analysis-append]")?.addEventListener("click", () => {
+      const raw = root.querySelector("#submit-form [name=raw_text]");
+      if (experienceSaving || !raw || raw.disabled || !preview) return;
+      const note = panel.querySelector("[data-analysis-note]");
+      if (!checkExperienceImportReady(root)) return;
+      const text = preview.value.trim();
+      if (!text) { note.textContent = "请先核对并保留需要导入的文字。"; return; }
+      if (raw.value.includes(text)) { note.textContent = "这段文字已包含在原文中，无需重复追加。"; return; }
+      const combined = raw.value.trim() ? raw.value + "\n\n" + text : text;
+      if (Array.from(combined).length > 12000) { note.textContent = "原文合计最多 12000 字，请缩短需要引入的文字。"; return; }
+      raw.value = combined;
+      raw.dispatchEvent(new Event("input", {bubbles:true}));
+      root.querySelector("[data-draft-status]").textContent = "附件文字已追加，请保存原文并整理。";
+      focusExperienceSection(root.querySelector("#experience-original"));
+      raw.focus({preventScroll:true});
+    });
+    if (busy) panel.querySelectorAll("button, input, select, textarea").forEach(el => {el.disabled = true;});
+  }
+  function request(options = null) {
+    const promise = runRequest(options);
+    if (options) {
+      const requests = attachmentAnalysisRequests.get(id) || new Set();
+      requests.add(promise);
+      attachmentAnalysisRequests.set(id, requests);
+      promise.finally(() => {
+        requests.delete(promise);
+        if (!requests.size && attachmentAnalysisRequests.get(id) === requests) attachmentAnalysisRequests.delete(id);
+      });
+    }
+    return promise;
+  }
+  async function runRequest(options = null) {
+    if (!current() || busy) return;
+    busy = true; failure = ""; render();
+    try {
+      const data = await api(endpoint, options ? {method:"POST", body:options} : {});
+      if (current()) {
+        result = data;
+        if (data.retry_error) failure = data.retry_error + " 已保留上次解析结果。";
+      }
+    } catch (error) {
+      if (current()) failure = error.message + "。可刷新或重试，原文件不会丢失。";
+    } finally {
+      busy = false;
+      render();
+    }
+  }
+  return {toggle, panel, auto: async () => {
+    const options = savedAttachmentOptions.get(file.id) || {};
+    savedAttachmentOptions.delete(file.id);
+    await request(options);
+  }};
 }

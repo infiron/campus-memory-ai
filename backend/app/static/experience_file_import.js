@@ -12,16 +12,20 @@ function experienceFileContentType(file) {
 function renderExperienceFileImport() {
   return `<section class="experience-file-import" data-experience-import aria-labelledby="file-import-title" tabindex="-1">
     <header class="experience-upload-heading">
-      <div><h3 id="file-import-title">文件与 OCR</h3><p>添加原始审核附件，也可以提取文件中的文字。</p></div>
+      <div><h3 id="file-import-title">文件与 AI 智能解析</h3><p>保存原文件后自动解析文字、整理要点并辅助审核，也可提前 OCR 导入原文。</p></div>
       <span class="experience-private-tag">仅审核可见</span>
     </header>
     <fieldset class="experience-upload-modes">
       <legend class="experience-upload-legend">文件用途（选择文件前设置）</legend>
       <label><input type="radio" name="experience_file_mode" value="retain" checked>
-        <span><strong>保留原文件</strong><small>随经验保存，OCR 可选</small></span></label>
+        <span><strong>保留原文件</strong><small>保存后自动分析，OCR 可提前使用</small></span></label>
       <label><input type="radio" name="experience_file_mode" value="text">
         <span><strong>仅导入文字</strong><small>识别文字，不保存文件</small></span></label>
     </fieldset>
+    <label class="experience-analysis-consent" data-analysis-opt-in-row>
+      <input type="checkbox" data-analysis-opt-in disabled>
+      <span><strong>保存后使用已配置的 AI 模型深度分析</strong><small data-analysis-opt-in-note>仅在勾选时发送附件提取文字及经验原文至管理员配置的模型；原文件不发送。不勾选则在本地解析和比对。</small></span>
+    </label>
     <div class="experience-file-picker" data-file-picker>
       <span class="experience-upload-mark" aria-hidden="true">↑</span>
       <div class="experience-picker-copy"><strong>选择文件或拖放到这里</strong>
@@ -88,6 +92,7 @@ async function bindExperienceFileImport(host, experience) {
   const modes = [...panel.querySelectorAll('[name="experience_file_mode"]')];
   const languageField = panel.querySelector("[data-ocr-language-field]");
   const language = languageField.querySelector("select");
+  const modelOptIn = panel.querySelector("[data-analysis-opt-in]");
   const ocrPanel = panel.querySelector("[data-ocr-panel]");
   const extract = panel.querySelector("[data-extract-file]");
   const status = panel.querySelector("[data-file-import-status]");
@@ -127,6 +132,7 @@ async function bindExperienceFileImport(host, experience) {
   function setActive(file, textOnly = false) {
     clearPreview();
     activeFile = file;
+    if (!textOnly && windowsOcr) language.value = pendingAttachmentOptions.get(file)?.ocr_language || language.value;
     transient = textOnly;
     panel.dataset.transientFile = String(transient);
     syncExperienceUnloadWarning();
@@ -190,6 +196,9 @@ async function bindExperienceFileImport(host, experience) {
       }
       try {
         last = textOnly ? file : stageExperienceAttachment(key, file, saved, attachmentLimits);
+        if (!textOnly && last === file) pendingAttachmentOptions.set(file, {
+          use_model: modelOptIn.checked, ocr_language: windowsOcr ? language.value : null
+        });
         if (!textOnly && last !== file) issues.push(file.name + " 已在待保存列表中。");
         accepted++;
       } catch (error) { issues.push(file.name + "：" + error.message); }
@@ -198,7 +207,7 @@ async function bindExperienceFileImport(host, experience) {
       setActive(last, textOnly);
       host.dispatchEvent(new CustomEvent("experience:attachment-queue-changed"));
     }
-    status.textContent = (accepted ? (textOnly ? "文件已选择，请提取文字。" : "文件已加入待保存列表，可直接保存原文，无需 OCR。") : "") +
+    status.textContent = (accepted ? (textOnly ? "文件已选择，请提取文字。" : "文件已加入待保存列表。保存原文后自动解析附件，无需重复上传。") : "") +
       (issues.length ? " " + issues.join(" ") : "");
   }
 
@@ -227,13 +236,24 @@ async function bindExperienceFileImport(host, experience) {
   drop.classList.add("is-ready");
   renderQueue();
   const windowsOcr = limits.ocr_engine === "windows";
+  modelOptIn.disabled = !limits.model_configured;
+  modelOptIn.checked = Boolean(limits.model_configured && pendingAttachmentFiles(key).some(file => pendingAttachmentOptions.get(file)?.use_model));
+  if (!limits.model_configured) panel.querySelector("[data-analysis-opt-in-note]").textContent =
+    "当前未配置 AI 模型，将自动使用本地解析及规则比对。可在管理员配置模型后使用深度分析。";
+  modelOptIn.addEventListener("change", () => {
+    for (const file of pendingAttachmentFiles(key)) pendingAttachmentOptions.set(file, {
+      ...pendingAttachmentOptions.get(file), use_model: modelOptIn.checked
+    });
+  });
   languageField.classList.toggle("hidden", !windowsOcr);
   language.addEventListener("change", () => {
+    if (activeFile && !transient) pendingAttachmentOptions.set(activeFile, {...pendingAttachmentOptions.get(activeFile), ocr_language: language.value});
     clearPreview();
     status.textContent = "识别语言已切换，可重新提取文字。";
   });
   for (const radio of modes) radio.addEventListener("change", () => {
     fileInput.multiple = mode() === "retain";
+    panel.querySelector("[data-analysis-opt-in-row]").classList.toggle("hidden", mode() !== "retain");
   });
   fileInput.addEventListener("change", () => {
     const files = [...fileInput.files];

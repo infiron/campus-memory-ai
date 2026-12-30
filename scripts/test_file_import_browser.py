@@ -47,13 +47,29 @@ def assert_draft_focus(page):
 
 
 def exercise(browser, url, windows_ocr=False, mock_windows=False, attachments=False, fail_first_attachment=False,
-             mobile=False, screenshot_dir=None):
+             mobile=False, screenshot_dir=None, model_opt_in=False):
     page = browser.new_page(viewport={"width": 390, "height": 844} if mobile else {"width": 1440, "height": 1000},
                             reduced_motion="reduce")
     page.on("dialog", lambda dialog: dialog.accept())
     page.set_default_timeout(12000)
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
+    model_requests = []
+    if model_opt_in:
+        # Advertise a configured model only in the test UI. The server still has
+        # no provider configured, and must return its real safe local fallback.
+        def advertise_model(route):
+            if route.request.method != "GET":
+                route.continue_()
+                return
+            response = route.fetch()
+            route.fulfill(response=response, json=response.json() | {"model_configured": True})
+        page.route("**/api/experiences/file-import", advertise_model)
+        def track_analysis(request):
+            if request.method == "POST" and request.url.endswith("/analysis"):
+                model_requests.append(request.post_data_json)
+        page.on("request", track_analysis)
+
     page.goto(url)
     navigate_to(page, "submit")
     expect(page.locator("[data-experience-import]")).to_have_count(0)
@@ -108,6 +124,9 @@ def exercise(browser, url, windows_ocr=False, mock_windows=False, attachments=Fa
         page.route("**/api/experiences/file-import?ocr_language=*", respond_with_mock_ocr)
     image_file = {"name": "notes.png", "mimeType": "image/png", "buffer": buf.getvalue()}
     if attachments:
+        if model_opt_in:
+            expect(panel.locator("[data-analysis-opt-in]")).to_be_enabled()
+            panel.locator("[data-analysis-opt-in]").check()
         # Multi-file selection, then select one queued file for optional OCR.
         file_input.set_input_files([image_file, {"name": "补充.txt", "mimeType": "text/plain", "buffer": "原始审核补充说明".encode()}])
         expect(panel.locator("[data-staged-files] .experience-file-row")).to_have_count(2)
@@ -183,6 +202,23 @@ def exercise(browser, url, windows_ocr=False, mock_windows=False, attachments=Fa
         if screenshot_dir:
             page.locator("#draft-editor").evaluate("(el) => el.scrollIntoView({block:'start',behavior:'instant'})")
             page.screenshot(path=str(screenshot_dir / ("mobile-draft.png" if mobile else "desktop-draft.png")))
+        # The original-only TXT is analyzed automatically. The contributor can
+        # intentionally promote checked text into the normal AI draft workflow.
+        supplemental = attachment_panel.locator(".experience-file-row").filter(has_text="补充.txt")
+        expect(supplemental.get_by_role("button", name="已分析 · 智能分析")).to_be_visible(timeout=20000)
+        supplemental.get_by_role("button", name="已分析 · 智能分析").click()
+        analysis = attachment_panel.locator("[data-attachment-analysis]:visible")
+        expect(analysis.locator(".experience-analysis-text")).to_have_value("原始审核补充说明")
+        expect(analysis).to_contain_text("与经验原文比对")
+        if model_opt_in:
+            assert len(model_requests) >= 2 and all(req.get("use_model") is True for req in model_requests[:2])
+            expect(analysis).to_contain_text("未配置模型，已使用本地规则")
+        if screenshot_dir:
+            analysis.evaluate("(el) => el.scrollIntoView({block:'start',behavior:'instant'})")
+            page.screenshot(path=str(screenshot_dir / ("mobile-analysis.png" if mobile else "desktop-analysis.png")))
+        analysis.locator("[data-analysis-append]").click()
+        expect(raw).to_have_value(expected + "\n\n原始审核补充说明")
+        # The same uploader remains the only file selection surface.
         # Adding files to an existing draft goes back to the SAME uploader (never a second picker).
         attachment_panel.locator("[data-edit-attachments]").click()
         panel.locator("[data-file-picker]").evaluate("""el => {
@@ -223,6 +259,13 @@ def exercise(browser, url, windows_ocr=False, mock_windows=False, attachments=Fa
         expect(attachments_panel).to_contain_text("notes.png")
         expect(attachments_panel).to_contain_text("补充.txt")
         expect(attachments_panel).to_contain_text("第三份.txt")
+        supplemental = attachments_panel.locator(".experience-file-row").filter(has_text="补充.txt")
+        supplemental.get_by_role("button", name="已分析 · 智能分析").click()
+        reviewer_analysis = attachments_panel.locator("[data-attachment-analysis]:visible")
+        expect(reviewer_analysis.locator(".experience-analysis-text")).to_have_value("原始审核补充说明")
+        expect(reviewer_analysis.locator(".experience-analysis-text")).not_to_be_editable()
+        expect(reviewer_analysis).to_contain_text("可能一致")
+        expect(reviewer_analysis.locator("[data-analysis-model]")).to_have_count(0)
         with page.expect_download() as downloaded:
             attachments_panel.get_by_role("button", name="下载原文件").first.click()
         assert downloaded.value.suggested_filename == "notes.png"
@@ -242,6 +285,7 @@ def main():
     parser.add_argument("--attachments", action="store_true", help="Save the original and verify reviewer download")
     parser.add_argument("--fail-first-attachment", action="store_true", help="Synthetic upload error and retry; requires --attachments")
     parser.add_argument("--mobile", action="store_true")
+    parser.add_argument("--model-opt-in", action="store_true", help="Mock configured capability, verify explicit model choice and local fallback")
     parser.add_argument("--screenshot-dir", type=Path)
     args = parser.parse_args()
     if args.screenshot_dir:
@@ -275,7 +319,7 @@ def main():
                 with sync_playwright() as playwright:
                     browser = playwright.chromium.launch(executable_path=os.getenv("CHROMIUM_EXECUTABLE"))
                     try:
-                        exercise(browser, url, windows_ocr, args.mock_windows, args.attachments, args.fail_first_attachment, args.mobile, args.screenshot_dir)
+                        exercise(browser, url, windows_ocr, args.mock_windows, args.attachments, args.fail_first_attachment, args.mobile, args.screenshot_dir, args.model_opt_in)
                     finally:
                         browser.close()
             finally:
@@ -287,7 +331,7 @@ def main():
                     server.wait()
     kind = "mocked Windows OCR UI" if args.mock_windows else "real Windows OCR" if windows_ocr else "real Tesseract OCR"
     if args.attachments:
-        print("PASS: single picker, original attachments, draft scroll/focus, quota, revision, confirmation, reviewer download byte-for-byte.")
+        print("PASS: single picker, original attachments, automatic document analysis, checked text promotion, reviewer comparison, draft scroll/focus, quota, revision, confirmation, reviewer download byte-for-byte.")
     print(f"PASS: Chromium file selection, invalid upload, {kind}, preview correction, append, draft save, no auto-publication.")
 
 

@@ -1,6 +1,6 @@
 # 校园集体记忆 AI 传承助手
 
-**文件导入与 OCR（本地新增功能）**：贡献者可从 TXT、DOCX、PDF 或图片提取文字，在预览中核对后追加到经验原文，继续使用既有 AI 整理与人工审核。安装及限制见 [文件导入与 OCR 指南](docs/file-import-ocr.md)。
+**文件导入、OCR 与私有附件 AI 分析**：贡献者可从 TXT、DOCX、PDF 或图片提取文字，保存原文件后自动生成私有内容整理与经验比对，经明确授权可调用本项目配置模型。审核员可查看线索和下载原文件；核对后的文字可追加到经验原文，继续使用既有 AI 整理与人工审核。安装及限制见 [文件导入与 OCR 指南](docs/file-import-ocr.md)。
 
 ## Phase 6A.5 maintenance focus and answer presentation
 

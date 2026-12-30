@@ -1,13 +1,15 @@
-"""Private original-file storage, separate from OCR, public sources and AI inputs."""
+"""Private original-file storage and consent-based document analysis, separate from public sources."""
 import asyncio
 import hashlib
 import io
 import unicodedata
 import zipfile
+from typing import Literal
 from threading import BoundedSemaphore
 from urllib.parse import quote, unquote
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
+from pydantic import BaseModel, StrictBool
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import SQLAlchemyError
@@ -16,8 +18,10 @@ from starlette.concurrency import run_in_threadpool
 from .config import settings
 from .course_management import lock_catalog
 from .database import get_db
+from . import file_import
 from .file_import import MAX_BYTES
-from .models import Experience, ExperienceAttachment, OperationLog, User
+from .models import Experience, ExperienceAttachment, ExperienceAttachmentAnalysis, OperationLog, User, utcnow
+from .services import attachment_ai
 from .security import get_current_session, get_current_user, has_role, require_roles
 
 router = APIRouter(prefix="/api/experiences/{experience_id}/attachments", tags=["private review attachments"])
@@ -125,7 +129,12 @@ def _lookup(db, exp, owner, attachment_id):
 @router.get("")
 def list_attachments(experience_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     exp, owner = _experience(db, experience_id, user)
-    return {"results": [_metadata(file) for file in _files(db, exp, owner)],
+    results = []
+    for file in _files(db, exp, owner):
+        analysis = db.get(ExperienceAttachmentAnalysis, file.id)
+        results.append({**_metadata(file), "analysis_status": _analysis_status(analysis, file)})
+    return {"results": results,
+            "analysis_enabled": settings.file_import_enabled,
             "can_upload": settings.file_import_enabled and owner and has_role(user, "contributor")
                           and exp.status in EDITABLE,
             "max_files": MAX_FILES, "max_bytes": MAX_BYTES, "max_total_bytes": MAX_TOTAL_BYTES}
@@ -224,8 +233,167 @@ def delete_attachment(experience_id: int, attachment_id: int, db: Session = Depe
     file = _lookup(db, exp, owner, attachment_id)
     if file.submitted_at is not None:
         raise HTTPException(409, "已送审附件为审核记录，不能删除；修订时可添加补充附件。")
+    analysis = db.get(ExperienceAttachmentAnalysis, file.id)
+    if analysis is not None:
+        db.delete(analysis)
+        db.flush()
     db.delete(file)
     db.add(OperationLog(actor_id=user.id, action="experience.attachment_remove", target_type="experience",
                        target_id=str(exp.id), result="success", details={"attachment_id": attachment_id}))
     db.commit()
     return {"message": "已移除未送审附件。"}
+
+
+class AnalysisRequest(BaseModel):
+    ocr_language: Literal["zh-Hans-CN", "en-US"] | None = None
+    refresh: StrictBool = False
+    use_model: StrictBool = False
+
+
+_analysis_slots = BoundedSemaphore(2)
+
+
+def _analysis_status(analysis, file):
+    if analysis is None or analysis.file_sha256 != file.sha256:
+        return "not_analyzed"
+    return "ready" if analysis.text else "needs_review"
+
+
+def _analysis_result(exp, file, analysis, user, owner):
+    status = _analysis_status(analysis, file)
+    can_model = owner and has_role(user, "contributor") and exp.status in EDITABLE and settings.file_import_enabled
+    can_analyze = settings.file_import_enabled and (can_model or
+        (has_role(user, "reviewer", "admin") and file.submitted_at is not None and exp.status in REVIEWABLE))
+    engine = file_import.ocr_engine() if settings.file_import_enabled else None
+    out = {"status": status, "can_analyze": can_analyze, "can_model": can_model,
+           "model_configured": settings.llm_enabled, "ocr_engine": engine,
+           "ocr_languages": list(file_import.WINDOWS_OCR_LANGUAGES) if engine == "windows" else []}
+    if status == "not_analyzed":
+        return out
+    model = analysis.model_result
+    fresh = model is not None and analysis.model_raw_sha256 == attachment_ai.digest(exp.raw_text)
+    out.update({"text": analysis.text, "extraction": analysis.extraction, "ocr_language": analysis.ocr_language,
+                "updated_at": analysis.updated_at.isoformat(), "model_note": analysis.model_note,
+                "summary_mode": "configured-model" if model is not None else "local-rules",
+                "comparison_mode": "configured-model" if fresh else "local-rules",
+                "comparison_stale": model is not None and not fresh,
+                "summary": model["summary"] if model is not None else attachment_ai.rule_summary(analysis.text),
+                "findings": model["findings"] if fresh else (
+                    attachment_ai.local_findings(exp.raw_text, analysis.text) if analysis.text else [])})
+    return out
+
+
+def _analysis_access(db, exp_id, attachment_id, user, use_model=False):
+    exp, owner = _experience(db, exp_id, user)
+    file = _lookup(db, exp, owner, attachment_id)
+    editable_owner = owner and has_role(user, "contributor") and exp.status in EDITABLE
+    reviewing = has_role(user, "reviewer", "admin") and file.submitted_at is not None and exp.status in REVIEWABLE
+    if not settings.file_import_enabled:
+        raise HTTPException(503, "附件分析尚未启用。")
+    if not editable_owner and not reviewing:
+        raise HTTPException(403, "当前状态不可分析附件。")
+    if use_model and not editable_owner:
+        raise HTTPException(403, "仅贡献者在送审前可授权配置模型分析附件文字。")
+    return exp, file, owner
+
+
+@router.get("/{attachment_id}/analysis")
+def get_attachment_analysis(experience_id: int, attachment_id: int, response: Response,
+                            db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    exp, owner = _experience(db, experience_id, user)
+    file = _lookup(db, exp, owner, attachment_id)
+    response.headers["Cache-Control"] = "private, no-store"
+    return _analysis_result(exp, file, db.get(ExperienceAttachmentAnalysis, file.id), user, owner)
+
+
+@router.post("/{attachment_id}/analysis")
+async def analyze_attachment(experience_id: int, attachment_id: int, options: AnalysisRequest,
+                             request: Request, response: Response, db: Session = Depends(get_db),
+                             user: User = Depends(get_current_user)):
+    """Analyze the saved bytes, not client-provided extracted text. No publication side effects."""
+    exp, file, owner = _analysis_access(db, experience_id, attachment_id, user, options.use_model)
+    previous = db.get(ExperienceAttachmentAnalysis, file.id)
+    previous_updated_at = previous.updated_at if previous is not None else None
+    valid = _analysis_status(previous, file) != "not_analyzed"
+    if valid and not options.refresh and not options.use_model:
+        response.headers["Cache-Control"] = "private, no-store"
+        return _analysis_result(exp, file, previous, user, owner)
+    if not _analysis_slots.acquire(blocking=False):
+        raise HTTPException(429, "附件分析繁忙，请稍后重试。")
+    try:
+        engine = file_import.ocr_engine()
+        language = ((options.ocr_language or (previous.ocr_language if valid else "") or
+                     file_import.WINDOWS_OCR_LANGUAGES[0]) if engine == "windows" else "")
+        raw_text, file_hash = exp.raw_text, file.sha256
+        extract_again = not valid or options.refresh
+        if extract_again:
+            data, media = file.content, file.media_type
+            if hashlib.sha256(data).hexdigest() != file_hash:
+                raise HTTPException(409, "原始附件完整性校验失败，请联系管理员。")
+        else:
+            text, extraction = previous.text, dict(previous.extraction)
+            language = previous.ocr_language
+        db.rollback()  # no transaction across OCR or model requests
+        if extract_again:
+            if not file_import._slots.acquire(blocking=False):
+                raise HTTPException(429, "正在识别其他文件，请稍后重试。")
+            try:
+                try:
+                    extracted = await run_in_threadpool(file_import._extract, data, media, engine, language)
+                    text = extracted.pop("text")
+                    extraction = extracted
+                except HTTPException as exc:
+                    # Keep the original attachment available; failures are visible/retryable.
+                    text, extraction = "", {"error": str(exc.detail)}
+            finally:
+                file_import._slots.release()
+        model, note = None, None
+        if options.use_model and text:
+            # A fresh explicit request authorizes this call only, not future automatic sends.
+            db.expire_all()
+            active_session = get_current_session(request.headers.get("authorization"), db)
+            active_user = db.get(User, active_session.user_id)
+            current_exp, current_file, _ = _analysis_access(db, experience_id, attachment_id, active_user, True)
+            if current_exp.raw_text != raw_text or current_file.sha256 != file_hash:
+                raise HTTPException(409, "附件或原文已修改，请重新发起分析。")
+            db.rollback()
+            model, note = await attachment_ai.model_analysis(raw_text, text)
+        lock_catalog(db)
+        db.expire_all()
+        session = get_current_session(request.headers.get("authorization"), db)
+        user = db.get(User, session.user_id)
+        exp, file, owner = _analysis_access(db, experience_id, attachment_id, user, options.use_model)
+        if file.sha256 != file_hash:
+            raise HTTPException(409, "附件已变更，请刷新后重新分析。")
+        existing = db.get(ExperienceAttachmentAnalysis, file.id)
+        # Avoid replacing a concurrent successful result with an automatic local retry.
+        if not options.refresh and not options.use_model and _analysis_status(existing, file) != "not_analyzed":
+            response.headers["Cache-Control"] = "private, no-store"
+            return _analysis_result(exp, file, existing, user, owner)
+        if (existing.updated_at if existing is not None else None) != previous_updated_at:
+            raise HTTPException(409, "附件已有新的分析结果，请刷新后重试。")
+        # A failed retry must not destroy previously recovered text or model hints.
+        if existing is not None and existing.text and not text:
+            response.headers["Cache-Control"] = "private, no-store"
+            return {**_analysis_result(exp, file, existing, user, owner),
+                    "retry_error": extraction.get("error", "重新解析未获得文字，保留上次结果。")}
+        if existing is None:
+            existing = ExperienceAttachmentAnalysis(attachment_id=file.id, file_sha256=file_hash)
+            db.add(existing)
+        existing.text, existing.extraction, existing.ocr_language = text, extraction, language
+        existing.file_sha256 = file_hash
+        existing.model_result, existing.model_note = model, note
+        existing.model_raw_sha256 = attachment_ai.digest(raw_text) if model is not None else None
+        existing.updated_at = utcnow()
+        db.add(OperationLog(actor_id=user.id, action="experience.attachment_analyze",
+                            target_type="experience", target_id=str(exp.id), result="success",
+                            details={"attachment_id": file.id, "mode": "configured-model" if model else "local-rules",
+                                     "parsed": bool(text)}))
+        db.commit()
+        response.headers["Cache-Control"] = "private, no-store"
+        return _analysis_result(exp, file, existing, user, owner)
+    except SQLAlchemyError:
+        db.rollback()
+        raise HTTPException(503, "附件分析暂无法保存，请稍后重试。") from None
+    finally:
+        _analysis_slots.release()

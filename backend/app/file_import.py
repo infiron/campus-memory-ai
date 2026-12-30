@@ -43,7 +43,7 @@ def ocr_engine():
 def capability(_user: _contributor):
     engine = ocr_engine()
     return {"enabled": settings.file_import_enabled, "max_bytes": MAX_BYTES, "max_text": MAX_TEXT,
-            "ocr_engine": engine, "ocr_languages": list(WINDOWS_OCR_LANGUAGES) if engine == "windows" else []}
+            "model_configured": settings.llm_enabled, "ocr_engine": engine, "ocr_languages": list(WINDOWS_OCR_LANGUAGES) if engine == "windows" else []}
 
 
 def _extract(data, media_type, engine, language):
