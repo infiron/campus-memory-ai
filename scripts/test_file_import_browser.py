@@ -47,7 +47,7 @@ def assert_draft_focus(page):
 
 
 def exercise(browser, url, windows_ocr=False, mock_windows=False, attachments=False, fail_first_attachment=False,
-             mobile=False, screenshot_dir=None, model_opt_in=False):
+             mobile=False, screenshot_dir=None, model_opt_in=False, public_attachments=False):
     page = browser.new_page(viewport={"width": 390, "height": 844} if mobile else {"width": 1440, "height": 1000},
                             reduced_motion="reduce")
     page.on("dialog", lambda dialog: dialog.accept())
@@ -223,7 +223,7 @@ def exercise(browser, url, windows_ocr=False, mock_windows=False, attachments=Fa
         attachment_panel.locator("[data-edit-attachments]").click()
         panel.locator("[data-file-picker]").evaluate("""el => {
             const transfer = new DataTransfer();
-            transfer.items.add(new File(["第三个附件"], "第三份.txt", {type:"text/plain"}));
+            transfer.items.add(new File(["紫晶轨迹符号用于路径验证。"], "第三份.txt", {type:"text/plain"}));
             el.dispatchEvent(new DragEvent("drop", {bubbles:true, cancelable:true, dataTransfer:transfer}));
         }""")
         expect(panel.locator("[data-staged-files]")).to_contain_text("第三份.txt")
@@ -240,6 +240,20 @@ def exercise(browser, url, windows_ocr=False, mock_windows=False, attachments=Fa
         page.locator("#save-draft").click()
         assert_draft_focus(page)
         expect(page.locator('#draft-edit-form [name="difficulty"]')).to_have_value("合成核对：定义与证明步骤")
+        if public_attachments:
+            third = attachment_panel.locator(".experience-file-row").filter(has_text="第三份.txt")
+            expect(third.get_by_role("button", name="已分析 · 智能分析")).to_be_visible(timeout=20000)
+            third.get_by_role("button", name="已分析 · 智能分析").click()
+            publication = attachment_panel.locator("[data-attachment-analysis]:visible .experience-publication-panel")
+            expect(publication.locator("[data-publication-authorize]")).to_be_enabled()
+            publication.locator("[data-publication-consent]").check()
+            publication.locator("[data-publication-authorize]").click()
+            expect(third.locator("[data-publication-status]")).to_have_text("已授权 · 待审核")
+            expect(publication.locator(".experience-publication-text")).to_have_text("紫晶轨迹符号用于路径验证。")
+            if screenshot_dir:
+                publication.evaluate("(el) => el.scrollIntoView({block:'center',behavior:'instant'})")
+                page.screenshot(path=str(screenshot_dir / ("mobile-publication.png" if mobile else "desktop-publication.png")))
+
         page.locator('[name="publication_authorized"]').check()
         with page.expect_response(lambda r: r.url.endswith(f"/api/experiences/{exp_id}/confirm") and r.request.method == "POST") as confirmed:
             page.locator('#draft-edit-form button[type="submit"]').click()
@@ -270,6 +284,43 @@ def exercise(browser, url, windows_ocr=False, mock_windows=False, attachments=Fa
             attachments_panel.get_by_role("button", name="下载原文件").first.click()
         assert downloaded.value.suggested_filename == "notes.png"
         assert Path(downloaded.value.path()).read_bytes() == buf.getvalue()
+        if public_attachments:
+            # The reviewer explicitly selects only the authorized attachment.
+            third = attachments_panel.locator(".experience-file-row").filter(has_text="第三份.txt")
+            expect(third.locator("[data-publication-status]")).to_have_text("已授权 · 待审核")
+            third.get_by_role("button", name="已分析 · 智能分析").click()
+            review_checkbox = attachments_panel.locator("[data-review-publication]")
+            expect(review_checkbox).to_have_count(1)
+            review_checkbox.check()
+            expect(attachments_panel.locator(".experience-publication-text")).to_have_text("紫晶轨迹符号用于路径验证。")
+            card.locator(".review-claim").fill("合成路径验证学习方法")
+            with page.expect_response(lambda r: r.url.endswith(f"/api/experiences/{exp_id}/review") and r.request.method == "POST") as approved:
+                card.locator('[data-review-action="approve"]').click()
+            assert approved.value.status == 200, approved.value.text()
+            assert approved.value.json()["experience"]["status"] == "published"
+            expect(card).to_have_count(0)
+            navigate_to(page, "search")
+            page.locator("#search-query").fill("紫晶轨迹")
+            page.locator('#search-form button[type="submit"]').click()
+            found = page.locator("#search-results .result-item").filter(has_text="第三份.txt")
+            expect(found).to_be_visible()
+            expect(found).to_contain_text("紫晶轨迹符号用于路径验证")
+            expect(found).not_to_contain_text("notes.png")
+            if screenshot_dir:
+                found.evaluate("(el) => el.scrollIntoView({block:'center',behavior:'instant'})")
+                page.screenshot(path=str(screenshot_dir / ("mobile-search.png" if mobile else "desktop-search.png")))
+            found.get_by_role("button", name="查看详情").click()
+            detail = page.locator("#detail-dialog .source-attachment-detail")
+            expect(detail).to_have_count(1)
+            detail.locator("summary").click()
+            expect(detail.locator(".source-attachment-text")).to_have_text("紫晶轨迹符号用于路径验证。")
+            page.locator("#detail-dialog [data-close-detail]").first.click()
+            navigate_to(page, "qa")
+            page.locator("#qa-question").fill("紫晶轨迹符号怎么使用？")
+            page.locator('#qa-form button[type="submit"]').click()
+            expect(page.locator("#qa-result")).to_contain_text("紫晶轨迹符号用于路径验证")
+            expect(page.locator("#qa-result .citation-attachment-name")).to_contain_text("第三份.txt")
+
     else:
         expect(attachment_panel).to_contain_text("暂无原始附件")
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 2"), "Unexpected horizontal overflow"
@@ -285,6 +336,7 @@ def main():
     parser.add_argument("--attachments", action="store_true", help="Save the original and verify reviewer download")
     parser.add_argument("--fail-first-attachment", action="store_true", help="Synthetic upload error and retry; requires --attachments")
     parser.add_argument("--mobile", action="store_true")
+    parser.add_argument("--public-attachments", action="store_true", help="Verify consent, reviewer selection, search detail and cited document QA")
     parser.add_argument("--model-opt-in", action="store_true", help="Mock configured capability, verify explicit model choice and local fallback")
     parser.add_argument("--screenshot-dir", type=Path)
     args = parser.parse_args()
@@ -319,7 +371,7 @@ def main():
                 with sync_playwright() as playwright:
                     browser = playwright.chromium.launch(executable_path=os.getenv("CHROMIUM_EXECUTABLE"))
                     try:
-                        exercise(browser, url, windows_ocr, args.mock_windows, args.attachments, args.fail_first_attachment, args.mobile, args.screenshot_dir, args.model_opt_in)
+                        exercise(browser, url, windows_ocr, args.mock_windows, args.attachments, args.fail_first_attachment, args.mobile, args.screenshot_dir, args.model_opt_in, args.public_attachments)
                     finally:
                         browser.close()
             finally:
@@ -330,6 +382,8 @@ def main():
                     server.kill()
                     server.wait()
     kind = "mocked Windows OCR UI" if args.mock_windows else "real Windows OCR" if windows_ocr else "real Tesseract OCR"
+    if args.public_attachments:
+        print("PASS: owner attachment consent, explicit reviewer selection, public search and detail, attachment citation in AI Q&A.")
     if args.attachments:
         print("PASS: single picker, original attachments, automatic document analysis, checked text promotion, reviewer comparison, draft scroll/focus, quota, revision, confirmation, reviewer download byte-for-byte.")
     print(f"PASS: Chromium file selection, invalid upload, {kind}, preview correction, append, draft save, no auto-publication.")

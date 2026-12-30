@@ -12,8 +12,8 @@ function experienceFileContentType(file) {
 function renderExperienceFileImport() {
   return `<section class="experience-file-import" data-experience-import aria-labelledby="file-import-title" tabindex="-1">
     <header class="experience-upload-heading">
-      <div><h3 id="file-import-title">文件与 AI 智能解析</h3><p>保存原文件后自动解析文字、整理要点并辅助审核，也可提前 OCR 导入原文。</p></div>
-      <span class="experience-private-tag">仅审核可见</span>
+      <div><h3 id="file-import-title">文件与 AI 智能解析</h3><p>保存原文件后自动解析与辅助审核。在草稿的智能分析中核对并授权公开文字，审核通过后可用于检索及 AI 问答。</p></div>
+      <span class="experience-private-tag">原文件私有</span>
     </header>
     <fieldset class="experience-upload-modes">
       <legend class="experience-upload-legend">文件用途（选择文件前设置）</legend>

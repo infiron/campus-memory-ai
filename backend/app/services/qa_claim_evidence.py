@@ -176,7 +176,7 @@ async def order(question, items, current_ids, limit):
     items = sorted((item for item in items if not item.get("_qa_reject")), key=_rank)
     current = current_ids([item["id"] for item in items])
     items = [item for item in items if item["id"] in current]
-    scores = await _semantic(question, items[:RERANK_LIMIT], current_ids)
+    scores = await _semantic(question, [item for item in items if "_qa_span" in item][:RERANK_LIMIT], current_ids)
     current = current_ids([item["id"] for item in items])
     items = [item for item in items if item["id"] in current]
     for item in items:
@@ -200,6 +200,9 @@ async def order(question, items, current_ids, limit):
 
 
 def still_current(db, item, version):
+    if "_attachment_citation" in item:
+        from .attachment_publication import citation_current
+        return citation_current(db, item["id"], item["_attachment_citation"], item["answer_excerpt"])
     if "_qa_span" not in item:
         return True
     source = db.get(SourceRecord, item["id"])
@@ -231,6 +234,10 @@ def snapshot(item):
 
 def historical_quote_current(db, link):
     saved = link.citation_snapshot or {}
+    if "attachment" in saved:
+        from .attachment_publication import citation_current
+        return (saved.get("source_version") == ai_review._source_version(link.source)
+                and citation_current(db, link.source_id, saved["attachment"], link.claim))
     if not saved.get("fi2"):
         return True
     span = saved.get("source_excerpt_span")

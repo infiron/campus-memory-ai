@@ -36,7 +36,7 @@ from .seed import seed_database
 from .services.account_setup import clear_setup_token, issue_setup_token, valid_password_link
 from .services.ai import extract_experience, answer_from_evidence, citation_excerpt, rule_based_extract
 from .services import llm
-from .services import ai_credibility, feedback_closure, qa_claim_evidence
+from .services import ai_credibility, feedback_closure, qa_claim_evidence, attachment_publication
 from .services.ai_review import enqueue_confirmed, read_review
 from .services.ai_review_decision import (
     close_publication, latest_decision_report, reconcile_publications, suspend_invalid_publications,
@@ -136,6 +136,7 @@ class ReviewAction(BaseModel):
     expected_updated_at: str | None = Field(default=None, max_length=32)
     claim_review: ClaimReviewInput | None = None
     quality_review: QualityReviewInput | None = None
+    public_attachment_ids: list[Annotated[int, Field(strict=True, gt=0, le=2**63 - 1)]] = Field(default_factory=list, max_length=3)
 
 class ExperienceEvidenceSubmit(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
@@ -644,9 +645,10 @@ def create_app() -> FastAPI:
 
     @app.get("/api/search")
     def search(
-        course_id: int | None = None, term: str | None = None, q: str | None = None,
+        response: Response, course_id: int | None = None, term: str | None = None, q: str | None = None,
         limit: int = Query(30, ge=1, le=100), page: int = Query(1, ge=1), db: Session = Depends(get_db),
     ):
+        response.headers["Cache-Control"] = "no-store"
         result = search_sources(db, course_id=course_id, term=term, query=q, limit=limit, page=page)
         return {**result, "policy": "仅展示已发布且允许公开的记录；仅可展示链接的来源不参与AI生成与评分。"}
 
@@ -963,7 +965,7 @@ def create_app() -> FastAPI:
             raise HTTPException(status_code=403, detail="审核员不得审核自己提交的内容")
         if body.expected_updated_at is not None and body.expected_updated_at != _iso(exp.updated_at):
             raise HTTPException(status_code=409, detail="记录已更新，请刷新审核队列后重试")
-        if (body.claim_review or body.quality_review is not None) and body.action != "approve":
+        if (body.claim_review or body.quality_review is not None or body.public_attachment_ids) and body.action != "approve":
             raise HTTPException(422, "主张及评分核查仅随通过发布保存")
         reason = body.reason.strip()
         reopening = body.action in {"reopen_revision", "reopen_rejected"}
@@ -1042,6 +1044,11 @@ def create_app() -> FastAPI:
             if exp.experience_date is not None or (exp.source and source_occurrence_date(exp.source) is not None):
                 details["experience_date"] = _iso(exp.experience_date)
             source = make_internal_source(db, exp, user.id, group, body.unresolved_conflict, body.major_course_change)
+            if body.public_attachment_ids and (source.permission != "full_text_allowed" or source.status != "active"):
+                raise HTTPException(409, "经验来源未获全文许可，不能公开附件文字。")
+            if attachment_publication.approve_publications(db, exp, body.public_attachment_ids, user.id):
+                source.updated_at = utcnow()
+                details["public_attachment_ids"] = body.public_attachment_ids
             previous_claim_review = source.claim_review
             source.claim_review = claim_review_record(db, source, group, body.claim_review, user) if body.claim_review else None
             if previous_claim_review or source.claim_review:
@@ -1382,6 +1389,11 @@ def create_app() -> FastAPI:
         if not source:
             raise HTTPException(status_code=404, detail="来源不存在或当前不可公开访问")
         result = source_dict(db, source)
+        response.headers["Cache-Control"] = "no-store"
+        result["published_attachments"] = [
+            {key: document[key] for key in ("attachment_id", "filename", "text")}
+            for document in attachment_publication.published_documents(db, [source.id]).get(source.id, [])
+        ]
         if (user and has_role(user, "reviewer", "admin") and source.experience
                 and source.experience.submitter_id != user.id and result["score"] is not None
                 and ai_credibility.settings.ai_public_credibility and ai_credibility.enabled(source.experience)
@@ -1660,7 +1672,9 @@ def create_app() -> FastAPI:
                 link = EvidenceLink(
                     answer_id=answer.id, source_id=item["id"], claim=quote,
                     citation_snapshot=citation_snapshot(sources[item["id"]], quote) | (
-                        qa_claim_evidence.snapshot(item) if "_qa_span" in item else {}),
+                        qa_claim_evidence.snapshot(item) if "_qa_span" in item else
+                        {"attachment": item["_attachment_citation"], "source_excerpt_span": None}
+                        if "_attachment_citation" in item else {}),
                     stance=item["stance"],
                     citation_use=item["citation_use"], scope_note=item.get("scope_note"), relevance_score=item.get("relevance", 0), score_a=item["score_a"], score_s=item["score_s"],
                     score_t=item["score_t"], score_d=item["score_d"], credibility_score=item["score"],
@@ -1689,6 +1703,8 @@ def create_app() -> FastAPI:
                                  if "_qa_claim" in item else {}),
                               "quality_breakdown": item.get("quality_breakdown"),
                               "limitations": item.get("limitations", []), "citation_use": item["citation_use"],
+                              **({"attachment_filename": item["_attachment_citation"]["filename"]}
+                                 if "_attachment_citation" in item else {}),
                               "quote": citation_excerpt(item), "stance": item["stance"], "scope_note": item.get("scope_note", ""), "demo_data": item.get("demo_data", False)})
         return {"answer_id": answer.id, "can_vote": user_id is not None, "question": body.question, "answer": answer_text, "sufficiency": answer.sufficiency,
                 "model_mode": model_mode, "citations": citations, "next_view": next_view,
@@ -1762,6 +1778,8 @@ def create_app() -> FastAPI:
             citations.append({
                 "source_id": link.source_id, "evidence_link_id": link.id,
                 "source_code": link.source.source_code, "title": link.source.title,
+                **({"attachment_filename": link.citation_snapshot["attachment"]["filename"]}
+                   if (link.citation_snapshot or {}).get("attachment") else {}),
                 "claim": link.claim, "stance": link.stance, "citation_use": link.citation_use,
                 "scope_note": link.scope_note, "relevance_score": link.relevance_score,
                 "credibility_score": link.credibility_score, "credibility_grade": link.credibility_grade,

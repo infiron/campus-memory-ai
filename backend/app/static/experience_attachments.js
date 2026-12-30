@@ -126,11 +126,11 @@ function makeAttachmentButton(label, callback, primary = false) {
   return button;
 }
 
-function renderExperienceAttachments(exp, editable = false) {
-  return `<section class="experience-attachments" data-private-attachments="${exp.id}" data-attachment-editable="${editable}">
+function renderExperienceAttachments(exp, editable = false, reviewing = false) {
+  return `<section class="experience-attachments" data-private-attachments="${exp.id}" data-attachment-editable="${editable}" data-attachment-reviewing="${reviewing}" data-attachments-loaded="false">
     <header class="experience-attachment-header">
       <div><h3>原始审核附件 <span class="experience-attachment-count" data-attachment-count></span></h3>
-        <p>原文件及分析结果仅本人和有审核权限的人员可见。可将核对后的文字加入原文；附件不会直接公开或进入 AI 问答。</p></div>
+        <p>原文件始终私有。经贡献者授权且审核员明确选中发布的文件名及提取文字，可用于经验检索和 AI 问答。 ${reviewing ? "有已授权附件时，请展开智能分析核对快照并勾选发布。" : ""}</p></div>
       <div class="experience-file-actions">
         <button class="btn btn-ghost experience-compact-btn" type="button" data-refresh-attachments>刷新</button>
         ${editable ? '<button class="btn btn-ghost experience-compact-btn" type="button" data-edit-attachments>管理文件 ↑</button>' : ""}
@@ -169,6 +169,7 @@ function bindExperienceAttachments(root) {
   return Promise.allSettled([...root.querySelectorAll("[data-private-attachments]")].map(panel => {
     const id = Number(panel.dataset.privateAttachments);
     const editable = panel.dataset.attachmentEditable === "true";
+    const reviewing = panel.dataset.attachmentReviewing === "true";
     const token = state.token;
     const current = () => panel.isConnected && state.token === token;
     const status = panel.querySelector("[data-attachment-status]");
@@ -224,6 +225,7 @@ function bindExperienceAttachments(root) {
     async function load() {
       if (!current() || loading) return;
       loading = true;
+      panel.dataset.attachmentsLoaded = "false";
       try {
         const data = await api(`/experiences/${id}/attachments`);
         if (!current()) return;
@@ -253,7 +255,15 @@ function bindExperienceAttachments(root) {
               status.textContent = "已移除附件。";
             });
           }));
-          const analysis = makeAttachmentAnalysis(root, id, file, mutable, current, data.analysis_enabled);
+          const publicationBadge = document.createElement("span");
+          publicationBadge.className = "experience-publication-state";
+          function setPublication(status) {
+            publicationBadge.dataset.publicationStatus = status || "private";
+            publicationBadge.textContent = ({private:"仅审核", authorized:"已授权 · 待审核", approved:"已审核发布", restricted:"已审核 · 许可受限"})[status] || "仅审核";
+          }
+          setPublication(file.publication_status);
+          row.querySelector(".experience-file-meta").append(publicationBadge);
+          const analysis = makeAttachmentAnalysis(root, id, file, mutable, current, data.analysis_enabled, reviewing, setPublication);
           actions.append(analysis.toggle);
           list.append(row, analysis.panel);
           if (mutable && data.analysis_enabled && file.analysis_status === "not_analyzed") {
@@ -275,6 +285,8 @@ function bindExperienceAttachments(root) {
           runningAttachmentAnalyses.set(id, promise);
           promise.finally(() => { if (runningAttachmentAnalyses.get(id) === promise) runningAttachmentAnalyses.delete(id); });
         }
+        panel.dataset.attachmentsLoaded = "true";
+        panel.dataset.authorizedCount = String(data.results.filter(file => file.publication_status === "authorized").length);
         if (editable) root.dispatchEvent(new CustomEvent("experience:attachments-loaded", {detail: data}));
       } catch (error) {
         if (current()) list.textContent = error.message;
@@ -323,7 +335,7 @@ function bindExperienceAttachments(root) {
 }
 
 // Details are scoped to the authenticated panel and never put in browser storage.
-function makeAttachmentAnalysis(root, id, file, editable, current, enabled) {
+function makeAttachmentAnalysis(root, id, file, editable, current, enabled, reviewing, setPublication) {
   const panel = document.createElement("section");
   panel.className = "experience-analysis hidden";
   panel.dataset.attachmentAnalysis = String(file.id);
@@ -346,11 +358,15 @@ function makeAttachmentAnalysis(root, id, file, editable, current, enabled) {
 
   function render() {
     if (!current()) return;
+    const selectedReview = panel.querySelector("[data-review-publication]");
+    const wasSelected = selectedReview?.checked;
+    const selectedDigest = selectedReview?.dataset.publicationDigest;
     const previousPreview = panel.querySelector(".experience-analysis-text");
     const edited = previousPreview?.value;
     const originalText = previousPreview?.dataset.originalText;
     const status = busy ? "分析中…" : failure ? "需重试" : labels[result?.status || file.analysis_status] || "智能分析";
     toggle.textContent = status + " · 智能分析";
+    if (result?.publication) setPublication(result.publication.status);
     if (!opened) return;
     const data = result;
     const mode = data?.summary_mode === "configured-model" ? "配置模型" : "本地规则";
@@ -379,6 +395,7 @@ function makeAttachmentAnalysis(root, id, file, editable, current, enabled) {
         <p class="field-hint">${esc([...(data.extraction?.warnings || []), ...(data.extraction?.privacy_warnings || [])].join(" "))}</p>
         ${editable ? '<button class="btn btn-primary experience-compact-btn" type="button" data-analysis-append>追加核对后的文字到原文 ↑</button><p class="field-hint">追加后请再次保存原文并整理。只有确认送审并授权公开的经验内容才可能进入 AI 问答。</p>' : ""}
         </div>` : ""}
+      ${data?.publication ? renderAttachmentPublication(data.publication, file, editable, reviewing) : ""}
       ${data?.can_analyze || (failure && enabled && editable) ? `<div class="experience-analysis-controls">
         ${data?.ocr_languages?.length && /\\.(png|jpe?g|webp|pdf)$/i.test(file.filename) ? `<label class="field-label">OCR 语言<select class="select" data-analysis-language>
           <option value="zh-Hans-CN">简体中文</option><option value="en-US">English</option></select></label>` : ""}
@@ -394,6 +411,24 @@ function makeAttachmentAnalysis(root, id, file, editable, current, enabled) {
       preview.value = originalText === data.text && edited !== undefined ? edited : data.text;
       preview.dataset.originalText = data.text;
     }
+    const reviewBox = panel.querySelector("[data-review-publication]");
+    if (reviewBox && wasSelected && reviewBox.dataset.publicationDigest === selectedDigest) reviewBox.checked = true;
+    panel.querySelector("[data-publication-authorize]")?.addEventListener("click", () => {
+      if (experienceSaving || busy) return;
+      if (!panel.querySelector("[data-publication-consent]")?.checked) {
+        panel.querySelector("[data-publication-note]").textContent = "请先核对公开文字并确认授权声明。";
+        return;
+      }
+      if (preview && preview.value !== data.text) {
+        panel.querySelector("[data-publication-note]").textContent = "公开授权仅针对服务端原始提取文字。请先使用脱敏文件或恢复该提取文字后核对授权。";
+        return;
+      }
+      changePublication(true);
+    });
+    panel.querySelector("[data-publication-withdraw]")?.addEventListener("click", () => {
+      if (experienceSaving || busy) return;
+      if (confirm("撤回此附件的公开授权？文件仍保留在审核材料中；已公开的附件文字将退出检索及 AI 问答。")) changePublication(false);
+    });
     const language = panel.querySelector("[data-analysis-language]");
     if (language) language.value = data.ocr_language || "zh-Hans-CN";
     panel.querySelector("[data-analysis-retry]")?.addEventListener("click", () => {
@@ -430,6 +465,28 @@ function makeAttachmentAnalysis(root, id, file, editable, current, enabled) {
     });
     if (busy) panel.querySelectorAll("button, input, select, textarea").forEach(el => {el.disabled = true;});
   }
+  async function changePublication(authorize) {
+    if (!current() || busy || experienceSaving) return;
+    busy = true;
+    if (editable) { experienceSaving = true; syncExperienceUnloadWarning(); }
+    failure = "";
+    render();
+    try {
+      const data = await api(endpoint.replace(/\/analysis$/, "/publication"), {
+        method:"PUT", body:{authorize, expected_text_sha256:authorize ? result.publication.current_text_sha256 : null}
+      });
+      if (current()) {
+        result.publication = data.publication;
+        toast(authorize ? "已保存附件公开授权，等待审核员确认发布。" : "附件公开授权已撤回。");
+      }
+    } catch (error) {
+      if (current()) failure = error.message;
+    } finally {
+      busy = false;
+      if (editable) { experienceSaving = false; syncExperienceUnloadWarning(); }
+      render();
+    }
+  }
   function request(options = null) {
     const promise = runRequest(options);
     if (options) {
@@ -464,4 +521,32 @@ function makeAttachmentAnalysis(root, id, file, editable, current, enabled) {
     savedAttachmentOptions.delete(file.id);
     await request(options);
   }};
+}
+
+
+function renderAttachmentPublication(publication, file, editable, reviewing) {
+  const status = publication.status;
+  const label = ({private:"仅审核 · 未授权公开", authorized:"已授权 · 待审核确认", approved:"已审核发布 · 受来源许可约束", restricted:"已审核 · 当前不可公开"})[status] || "仅审核";
+  const changed = publication.current_text_sha256 && publication.text_sha256 &&
+    publication.current_text_sha256 !== publication.text_sha256;
+  return `<section class="experience-publication-panel">
+    <div class="experience-analysis-subtitle"><h5>文件公开与知识库</h5><span>${esc(label)}</span></div>
+    <p class="field-hint">原始文件不会公开。仅获得授权并通过人工审核的文件名及提取文字可以公开检索和供 AI 引用。附件与本条经验属于同一来源。</p>
+    ${publication.authorized_text ? `<div class="experience-publication-snapshot">
+      <strong>已授权的公开文字（审核使用此快照）</strong>
+      <div class="experience-publication-text">${esc(publication.authorized_text)}</div>
+      <small>授权时间：${esc(prettyDate(publication.authorized_at))}</small>
+      </div>` : ""}
+    ${changed ? '<p class="notice warning">当前重新识别的文字与已授权快照不同。公开范围不会自动改变；如需更新，贡献者须重新授权并送审。</p>' : ""}
+    ${editable && publication.can_authorize ? `<label class="experience-analysis-consent">
+      <input type="checkbox" data-publication-consent><span><strong>我已核对当前完整提取文字及文件名，有权公开并用于 AI 问答</strong><small>确认不包含隐私、个人联系方式或未授权的课程资料；同意在审核通过后公开提取文字（包括被配置模型引用）。</small></span>
+      </label><button type="button" class="btn btn-primary experience-compact-btn" data-publication-authorize>${status === "private" ? "授权公开附件文字" : "重新授权当前提取文字"}</button>` : ""}
+    ${editable && publication.privacy_warnings?.length ? `<p class="experience-upload-error">${esc(publication.privacy_warnings.join("、"))}。请改用脱敏文件；不可授权当前文字。</p>` : ""}
+    ${reviewing && publication.can_review ? `<label class="experience-analysis-consent experience-review-publish">
+      <input type="checkbox" data-review-publication value="${file.id}" data-publication-digest="${esc(publication.text_sha256)}"><span><strong>已核对授权快照，随经验发布该附件文字</strong><small>确认有权使用、无敏感内容且适用范围准确。未勾选则保持私有。</small></span>
+      </label>` : ""}
+    ${reviewing && status === "private" ? '<p class="field-hint">贡献者未授权公开；审核员只能将此附件用于私有审核。</p>' : ""}
+    ${publication.can_withdraw ? '<button type="button" class="btn btn-ghost experience-compact-btn" data-publication-withdraw>撤回附件公开授权</button>' : ""}
+    <p class="experience-feedback" data-publication-note role="status" aria-live="polite"></p>
+  </section>`;
 }

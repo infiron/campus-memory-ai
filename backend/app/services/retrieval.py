@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 import re
 from .embeddings import semantic_similarity_map
 from .ai import evidence_excerpt
+from .attachment_publication import published_documents, citation_pointer
 from .claim_review import comparison_text, independent_groups, known_term, source_scope
 from .input_policy import privacy_warnings
 from sqlalchemy import select
@@ -138,6 +139,7 @@ def search_sources(
     query: str | None = None, limit: int = 50, *, page: int = 1,
 ) -> dict:
     candidates = _query_base(db)
+    documents = published_documents(db, [source.id for source in candidates])
     course_school = _course_school(db, course_id)
     query = (query or "").strip().lower()
     term = (term or "").strip()
@@ -152,7 +154,10 @@ def search_sources(
             continue
         if term and (source.term or "").strip() != term:
             continue
-        content = source_content(source)
+        docs = documents.get(source.id, [])
+        content = source_content(source) + " " + source.source_code
+        if docs:
+            content += " " + " ".join(doc["filename"] + " " + doc["text"] for doc in docs)
         score = 1.0
         if query:
             matched = q_tokens & tokenize(content)
@@ -165,6 +170,15 @@ def search_sources(
         item = source_dict(db, source, score_run=score_run)
         item["relevance"] = round(score, 3)
         item["navigation_only"] = source.permission == "link_only"
+        item["public_attachment_count"] = len(docs)
+        if docs:
+            matched_docs = [doc for doc in docs if not query or query in
+                            (doc["filename"] + " " + doc["text"]).lower()
+                            or q_tokens & tokenize(doc["filename"] + " " + doc["text"])]
+            item["matched_attachments"] = [
+                {"attachment_id": doc["attachment_id"], "filename": doc["filename"],
+                 "excerpt": _document_preview(doc["text"], query, q_tokens)}
+                for doc in matched_docs]
         results.append(item)
     results.sort(key=lambda item: (-item["relevance"], -(item["score"] or 0), item["id"]))
     page_size = max(1, min(limit, 100))
@@ -177,6 +191,17 @@ def search_sources(
         "results": page_results, "count": len(page_results), "total": total,
         "page": current_page, "page_size": page_size, "total_pages": total_pages,
     }
+
+
+def _document_preview(text, query, tokens):
+    size = 260
+    lower = text.lower()
+    start = lower.find(query) if query else 0
+    if start < 0:
+        positions = [lower.find(token) for token in sorted(tokens, key=lambda t: (-len(t), t))]
+        start = next((pos for pos in positions if pos >= 0), 0)
+    start = max(0, start - 70)
+    return ("…" if start else "") + text[start:start + size] + ("…" if start + size < len(text) else "")
 
 
 _QUESTION_FILLER = re.compile(
@@ -215,6 +240,31 @@ def _best_passage(question: str, excerpt: str, metadata: list[str], historical: 
         relevance = len(matches) / len(query_focus or query_words)
         if best is None or relevance > best[1]:
             best = passage, relevance
+    return best
+
+
+def _best_document_passage(question, document, metadata, historical):
+    """Search across the whole approved extraction, not just its first 1000 characters."""
+    text = document["text"]
+    best = None
+    # Keep exact source spans; use overlapping windows only for exceptionally
+    # long sentences/lines so queries near a window boundary still have context.
+    for paragraph in re.finditer(r"[^。！？!?；;\n]+[。！？!?；;]?", text):
+        original = paragraph.group()
+        for offset in range(0, len(original), 800):
+            start = paragraph.start() + offset
+            window = original[offset:offset + 1000]
+            if not window.strip():
+                continue
+            match = _best_passage(question, window, metadata, historical)
+            if match is None:
+                continue
+            quote, score = match
+            pos = window.find(quote)
+            if pos < 0:
+                continue
+            if best is None or score > best[1]:
+                best = (quote, score, citation_pointer(document, start + pos, start + pos + len(quote)))
     return best
 
 
@@ -276,6 +326,7 @@ async def retrieve_evidence(
         if excerpt and not privacy_warnings(excerpt) and not privacy_warnings(source.term):
             eligible.append((source, excerpt))
 
+    documents = published_documents(db, [source.id for source, _ in eligible])
     if eligible and validate_candidates is not None:
         current = validate_candidates([source.id for source, _ in eligible])
         eligible = [(source, excerpt) for source, excerpt in eligible if source.id in current]
@@ -292,10 +343,23 @@ async def retrieve_evidence(
         metadata = [source.course_name, source.term, course_school, source.school, term]
         claim = claim_hits.get(source.id)
         match = (claim["quote"], claim["lexical"]) if claim else _best_passage(question, excerpt, metadata, historical)
-        if match is None:
+        document_match = None
+        # A document is a reviewed supplement to its parent, not a new source
+        # or proof of the parent claim. Never apply cross-term general-advice
+        # scope to attachments by implication.
+        if not official_only and not claim and (not term or comparison_text(source.term) == comparison_text(term)):
+            for document in documents.get(source.id, []):
+                candidate = _best_document_passage(question, document, metadata, historical)
+                if candidate and (document_match is None or candidate[1] > document_match[1]):
+                    document_match = candidate
+        use_document = document_match is not None and (match is None or document_match[1] > match[1])
+        if use_document:
+            passage, lexical, pointer = document_match
+        elif match is not None:
+            passage, lexical = match
+        else:
             continue
-        passage, lexical = match
-        semantic = semantic_scores.get(source.id)
+        semantic = None if use_document else semantic_scores.get(source.id)
         relevance = lexical if semantic is None else 0.75 * lexical + 0.25 * semantic
         item = source_dict(db, source, score_run=score_run)
         citation_use, note = _citation_scope(source, item, term, historical)
@@ -307,7 +371,13 @@ async def retrieve_evidence(
                     scope_note=note, unresolved_conflict=conflict,
                     comparison_scope=(source.school, source.course_id, scope) if scope else None,
                     independent_origin=origins.get(source.id))
-        if pilot:
+        if use_document:
+            item["_attachment_citation"] = pointer
+            item["_attachment_pilot"] = pilot
+            item["independent_origin"] = None
+            item["scope_note"] = "；".join(filter(None, (note, "审核附件：" + pointer["filename"] +
+                "（来源评分沿用关联经验，附件不单独计分或算作独立证据）")))
+        elif pilot:
             qa_claim_evidence.prepare(item, source, claim, lexical, question, term)
         (primary if item["citation_use"] == "primary" else supplements).append(item)
     if pilot:

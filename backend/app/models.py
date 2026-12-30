@@ -187,6 +187,20 @@ class ExperienceAttachmentAnalysis(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
+class ExperienceAttachmentPublication(Base):
+    """Immutable contributor-authorized text snapshot; visible only after human approval."""
+    __tablename__ = "experience_attachment_publications"
+
+    attachment_id: Mapped[int] = mapped_column(ForeignKey("experience_attachments.id", ondelete="CASCADE"),
+                                                  primary_key=True)
+    file_sha256: Mapped[str] = mapped_column(String(64))
+    text_sha256: Mapped[str] = mapped_column(String(64))
+    text: Mapped[str] = mapped_column(Text)
+    authorized_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    approved_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+
+
 class LLMAdmissionState(Base):
     __tablename__ = "llm_admission_state"
 

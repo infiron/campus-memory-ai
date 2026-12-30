@@ -116,7 +116,7 @@ function reviewCard(exp) {
     <span class="field-label">冲突解决依据（适用时）</span>
     <textarea class="textarea review-conflict-resolution" rows="2" maxlength="2000"></textarea>
     </label>` : "";
-  return `<div class="card card-pad review-card" data-review-id="${exp.id}" data-review-updated-at="${esc(exp.updated_at)}"><div class="section-title-row"><div><h2 style="margin:0;font-size:15px">${esc(exp.course_name)} · ${esc(exp.term)}</h2><p>#EXP-${exp.id} · 提交者 ${esc(exp.submitter_name)} · ${reviewSubmissionTime(exp)}</p><p class="review-publication-authorization">${exp.publication_authorized_at ? `已确认发布授权 · ${esc(reviewTime(exp.publication_authorized_at))}` : "历史记录未留存发布授权声明"}</p></div>${statusTag(exp.status)}</div>${reviewExperienceMetadata(exp)}${reviewExperienceText(exp)}${renderExperienceAttachments(exp)}${renderExperienceRevisionHistory(exp, true)}${renderExperienceEvidence(exp)}${renderAIReviewControl(exp)}${recheck}${exp.privacy_warnings?.length?`<div class="notice warning" style="margin-top:10px"><span class="notice-icon">!</span><div>隐私检查提示：${esc(exp.privacy_warnings.join("、"))}。请先要求贡献者修订，系统会阻止直接发布。</div></div>`:""}${reviewConfirmedFields(exp)}<div class="form-grid" style="margin-top:14px"><div class="field"><label class="field-label">主张 / 主题组（通过时必填）</label><input class="input review-claim" placeholder="例如：线性代数-期末复习方法"></div><div class="field"><label class="field-label" for="review-reason-${exp.id}">处理理由（退回、拒绝、补证必填）</label><textarea id="review-reason-${exp.id}" class="textarea review-reason" rows="2" maxlength="2000"
+  return `<div class="card card-pad review-card" data-review-id="${exp.id}" data-review-updated-at="${esc(exp.updated_at)}"><div class="section-title-row"><div><h2 style="margin:0;font-size:15px">${esc(exp.course_name)} · ${esc(exp.term)}</h2><p>#EXP-${exp.id} · 提交者 ${esc(exp.submitter_name)} · ${reviewSubmissionTime(exp)}</p><p class="review-publication-authorization">${exp.publication_authorized_at ? `已确认发布授权 · ${esc(reviewTime(exp.publication_authorized_at))}` : "历史记录未留存发布授权声明"}</p></div>${statusTag(exp.status)}</div>${reviewExperienceMetadata(exp)}${reviewExperienceText(exp)}${renderExperienceAttachments(exp, false, true)}${renderExperienceRevisionHistory(exp, true)}${renderExperienceEvidence(exp)}${renderAIReviewControl(exp)}${recheck}${exp.privacy_warnings?.length?`<div class="notice warning" style="margin-top:10px"><span class="notice-icon">!</span><div>隐私检查提示：${esc(exp.privacy_warnings.join("、"))}。请先要求贡献者修订，系统会阻止直接发布。</div></div>`:""}${reviewConfirmedFields(exp)}<div class="form-grid" style="margin-top:14px"><div class="field"><label class="field-label">主张 / 主题组（通过时必填）</label><input class="input review-claim" placeholder="例如：线性代数-期末复习方法"></div><div class="field"><label class="field-label" for="review-reason-${exp.id}">处理理由（退回、拒绝、补证必填）</label><textarea id="review-reason-${exp.id}" class="textarea review-reason" rows="2" maxlength="2000"
         aria-describedby="review-reason-hint-${exp.id}" placeholder="说明审核结论、标记依据或需要补充的证据"></textarea>
       <div class="field-hint" id="review-reason-hint-${exp.id}" data-review-reason-hint aria-live="polite">通过时可选；勾选冲突或重大课程变化后必填。</div></div></div><div class="grid grid-2" style="margin-top:11px"><label class="checkline"><input type="checkbox" class="review-conflict">该主张存在尚未解决的实质性冲突（会降低一致性分并禁止“最可信参考”标签）</label><label class="checkline"><input type="checkbox" class="review-major-change">已知重大课程变化（时效分T=30，并限制适用范围）</label></div>${resolution}${claimReviewFields()}${qualityReviewFields()}<div class="form-footer"><button class="btn btn-success btn-inline" data-review-action="approve">通过并发布</button><button class="btn btn-ghost btn-inline" data-review-action="return">退回修改</button><button class="btn btn-ghost btn-inline" data-review-action="request_evidence">暂缓补证</button><button class="btn btn-danger btn-inline" data-review-action="reject">拒绝</button></div></div>`;
 }
@@ -174,8 +174,18 @@ function bindReviewDecisions(resultsHost, refreshQueue) {
         reasonInput.focus();
         return;
       }
+      const attachmentPanel = card.querySelector("[data-private-attachments]");
+      if (action === "approve" && attachmentPanel && attachmentPanel.dataset.attachmentsLoaded !== "true") {
+        toast("请先等审核附件读取完成，或点击附件区域刷新。", true);
+        return;
+      }
+      const publicAttachmentIds = action === "approve" ? [...card.querySelectorAll("[data-review-publication]:checked")].map(el => Number(el.value)) : [];
+      const authorizedCount = Number(attachmentPanel?.dataset.authorizedCount || 0);
+      const approvedMessage = publicAttachmentIds.length ? `确定审核通过并公开该经验及已勾选的 ${publicAttachmentIds.length} 份附件文字？其余附件保持私有。`
+        : authorizedCount ? `此经验有 ${authorizedCount} 份已授权附件，尚未勾选发布。本次仅公开经验原文，附件仍私有。确定继续？`
+        : "确定审核通过并公开该经验？";
       const confirmation = {
-        approve: "确定审核通过并公开该经验？", return: "确定退回该经验？", reject: "确定拒绝该经验？",
+        approve: approvedMessage, return: "确定退回该经验？", reject: "确定拒绝该经验？",
         request_evidence: "确定要求贡献者补充证据？收到回复后，经验会自动返回待审核。",
         unpublish: "确定下架？此经验将不再用于公开检索、评分或新的问答。"
       };
@@ -187,13 +197,14 @@ function bindReviewDecisions(resultsHost, refreshQueue) {
           action, reason, claim_group: claimGroup, expected_updated_at: card.dataset.reviewUpdatedAt,
           unresolved_conflict: unresolvedConflict,
           major_course_change: majorCourseChange,
+          public_attachment_ids: publicAttachmentIds,
           conflict_resolution: action === "approve" ? card.querySelector(".review-conflict-resolution")?.value.trim() : undefined,
           claim_review: action === "approve" ? readClaimReview(claimPanel) : null,
           quality_review: action === "approve" ? readQualityReview(card) : null,
         } });
         if (resultsHost.isConnected && token === state.token) {
           const message = reopening ? "已重新开启修订，原贡献者可以编辑草稿。"
-            : action === "request_evidence" ? "已请求贡献者补充证据。" : "审核结果已记录。";
+            : action === "request_evidence" ? "已请求贡献者补充证据。" : (action === "approve" && publicAttachmentIds.length ? "已发布经验及 " + publicAttachmentIds.length + " 份授权附件文字。" : "审核结果已记录。");
           toast(message);
           await refreshQueue();
           await refreshShared();

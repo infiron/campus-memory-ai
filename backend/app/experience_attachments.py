@@ -9,7 +9,7 @@ from threading import BoundedSemaphore
 from urllib.parse import quote, unquote
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
-from pydantic import BaseModel, StrictBool
+from pydantic import BaseModel, Field, StrictBool
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import SQLAlchemyError
@@ -20,8 +20,10 @@ from .course_management import lock_catalog
 from .database import get_db
 from . import file_import
 from .file_import import MAX_BYTES
-from .models import Experience, ExperienceAttachment, ExperienceAttachmentAnalysis, OperationLog, User, utcnow
-from .services import attachment_ai
+from .models import Experience, ExperienceAttachment, ExperienceAttachmentAnalysis, ExperienceAttachmentPublication, OperationLog, User, utcnow
+from .services import attachment_ai, attachment_publication
+from .services.input_policy import privacy_warnings
+from .services.ai_review_decision import suspend_invalid_publications
 from .security import get_current_session, get_current_user, has_role, require_roles
 
 router = APIRouter(prefix="/api/experiences/{experience_id}/attachments", tags=["private review attachments"])
@@ -132,7 +134,9 @@ def list_attachments(experience_id: int, db: Session = Depends(get_db), user: Us
     results = []
     for file in _files(db, exp, owner):
         analysis = db.get(ExperienceAttachmentAnalysis, file.id)
-        results.append({**_metadata(file), "analysis_status": _analysis_status(analysis, file)})
+        publication = db.get(ExperienceAttachmentPublication, file.id)
+        results.append({**_metadata(file), "analysis_status": _analysis_status(analysis, file),
+                        "publication_status": _publication_state(db, exp, file, publication)})
     return {"results": results,
             "analysis_enabled": settings.file_import_enabled,
             "can_upload": settings.file_import_enabled and owner and has_role(user, "contributor")
@@ -233,6 +237,10 @@ def delete_attachment(experience_id: int, attachment_id: int, db: Session = Depe
     file = _lookup(db, exp, owner, attachment_id)
     if file.submitted_at is not None:
         raise HTTPException(409, "已送审附件为审核记录，不能删除；修订时可添加补充附件。")
+    publication = db.get(ExperienceAttachmentPublication, file.id)
+    if publication is not None:
+        db.delete(publication)
+        db.flush()
     analysis = db.get(ExperienceAttachmentAnalysis, file.id)
     if analysis is not None:
         db.delete(analysis)
@@ -259,7 +267,7 @@ def _analysis_status(analysis, file):
     return "ready" if analysis.text else "needs_review"
 
 
-def _analysis_result(exp, file, analysis, user, owner):
+def _analysis_result(db, exp, file, analysis, user, owner):
     status = _analysis_status(analysis, file)
     can_model = owner and has_role(user, "contributor") and exp.status in EDITABLE and settings.file_import_enabled
     can_analyze = settings.file_import_enabled and (can_model or
@@ -268,6 +276,7 @@ def _analysis_result(exp, file, analysis, user, owner):
     out = {"status": status, "can_analyze": can_analyze, "can_model": can_model,
            "model_configured": settings.llm_enabled, "ocr_engine": engine,
            "ocr_languages": list(file_import.WINDOWS_OCR_LANGUAGES) if engine == "windows" else []}
+    out.update(_publication_details(db, exp, file, analysis, user, owner))
     if status == "not_analyzed":
         return out
     model = analysis.model_result
@@ -303,7 +312,7 @@ def get_attachment_analysis(experience_id: int, attachment_id: int, response: Re
     exp, owner = _experience(db, experience_id, user)
     file = _lookup(db, exp, owner, attachment_id)
     response.headers["Cache-Control"] = "private, no-store"
-    return _analysis_result(exp, file, db.get(ExperienceAttachmentAnalysis, file.id), user, owner)
+    return _analysis_result(db, exp, file, db.get(ExperienceAttachmentAnalysis, file.id), user, owner)
 
 
 @router.post("/{attachment_id}/analysis")
@@ -317,7 +326,7 @@ async def analyze_attachment(experience_id: int, attachment_id: int, options: An
     valid = _analysis_status(previous, file) != "not_analyzed"
     if valid and not options.refresh and not options.use_model:
         response.headers["Cache-Control"] = "private, no-store"
-        return _analysis_result(exp, file, previous, user, owner)
+        return _analysis_result(db, exp, file, previous, user, owner)
     if not _analysis_slots.acquire(blocking=False):
         raise HTTPException(429, "附件分析繁忙，请稍后重试。")
     try:
@@ -369,13 +378,13 @@ async def analyze_attachment(experience_id: int, attachment_id: int, options: An
         # Avoid replacing a concurrent successful result with an automatic local retry.
         if not options.refresh and not options.use_model and _analysis_status(existing, file) != "not_analyzed":
             response.headers["Cache-Control"] = "private, no-store"
-            return _analysis_result(exp, file, existing, user, owner)
+            return _analysis_result(db, exp, file, existing, user, owner)
         if (existing.updated_at if existing is not None else None) != previous_updated_at:
             raise HTTPException(409, "附件已有新的分析结果，请刷新后重试。")
         # A failed retry must not destroy previously recovered text or model hints.
         if existing is not None and existing.text and not text:
             response.headers["Cache-Control"] = "private, no-store"
-            return {**_analysis_result(exp, file, existing, user, owner),
+            return {**_analysis_result(db, exp, file, existing, user, owner),
                     "retry_error": extraction.get("error", "重新解析未获得文字，保留上次结果。")}
         if existing is None:
             existing = ExperienceAttachmentAnalysis(attachment_id=file.id, file_sha256=file_hash)
@@ -391,9 +400,101 @@ async def analyze_attachment(experience_id: int, attachment_id: int, options: An
                                      "parsed": bool(text)}))
         db.commit()
         response.headers["Cache-Control"] = "private, no-store"
-        return _analysis_result(exp, file, existing, user, owner)
+        return _analysis_result(db, exp, file, existing, user, owner)
     except SQLAlchemyError:
         db.rollback()
         raise HTTPException(503, "附件分析暂无法保存，请稍后重试。") from None
     finally:
         _analysis_slots.release()
+
+
+class PublicationAuthorization(BaseModel):
+    authorize: StrictBool
+    expected_text_sha256: str | None = Field(default=None, min_length=64, max_length=64)
+
+
+def _publication_state(db, exp, file, publication):
+    if not attachment_publication.valid_snapshot(file, publication):
+        return "private"
+    if publication.approved_at is not None and exp.status == "published":
+        visible = exp.source and any(document["attachment_id"] == file.id for document in
+            attachment_publication.published_documents(db, [exp.source.id]).get(exp.source.id, []))
+        return "approved" if visible else "restricted"
+    return "authorized"
+
+
+def _publication_details(db, exp, file, analysis, user, owner):
+    publication = db.get(ExperienceAttachmentPublication, file.id)
+    status = _publication_state(db, exp, file, publication)
+    contributor = owner and has_role(user, "contributor")
+    current_text = analysis.text if _analysis_status(analysis, file) == "ready" else ""
+    warnings = privacy_warnings(file.filename + "\n" + current_text)
+    authorized = status != "private"
+    return {
+        "publication": {
+            "status": status,
+            "authorized_text": publication.text if authorized else None,
+            "authorized_at": publication.authorized_at.isoformat() if authorized else None,
+            "text_sha256": publication.text_sha256 if authorized else None,
+            "can_authorize": bool(contributor and exp.status in EDITABLE and settings.file_import_enabled
+                                  and current_text and not warnings),
+            "can_withdraw": bool(contributor and publication is not None),
+            "can_review": bool(not owner and has_role(user, "reviewer", "admin")
+                               and exp.status == "pending_review" and authorized and file.submitted_at is not None),
+            "current_text_sha256": attachment_publication.text_digest(current_text) if current_text else None,
+            "privacy_warnings": warnings,
+        }
+    }
+
+
+@router.put("/{attachment_id}/publication")
+def set_attachment_publication(experience_id: int, attachment_id: int, body: PublicationAuthorization,
+                               response: Response, db: Session = Depends(get_db),
+                               user: User = Depends(require_roles("contributor"))):
+    """Authorize the exact stored OCR snapshot, or withdraw its public-use authorization."""
+    lock_catalog(db)
+    exp, owner = _experience(db, experience_id, user)
+    if not owner:
+        raise HTTPException(403, "仅原贡献者可授权或撤回附件公开使用。")
+    file = _lookup(db, exp, owner, attachment_id)
+    analysis = db.get(ExperienceAttachmentAnalysis, file.id)
+    publication = db.get(ExperienceAttachmentPublication, file.id)
+    previously_approved = publication is not None and publication.approved_at is not None
+    if body.authorize:
+        _experience(db, experience_id, user, write=True)
+        if not settings.file_import_enabled:
+            raise HTTPException(503, "附件公开授权暂未启用。")
+        if _analysis_status(analysis, file) != "ready":
+            raise HTTPException(422, "请先解析文件并核对提取文字。")
+        text = analysis.text
+        digest = attachment_publication.text_digest(text)
+        if digest != body.expected_text_sha256:
+            raise HTTPException(409, "附件提取结果已变更，请刷新后重新核对并授权。")
+        if privacy_warnings(file.filename + "\n" + text):
+            raise HTTPException(422, "附件文字或文件名可能包含联系方式。请使用脱敏文件，不能直接公开。")
+        if publication is None:
+            publication = ExperienceAttachmentPublication(attachment_id=file.id, file_sha256=file.sha256,
+                                                          text_sha256=digest, text=text, authorized_at=utcnow())
+            db.add(publication)
+        else:
+            publication.text, publication.text_sha256, publication.file_sha256 = text, digest, file.sha256
+            publication.authorized_at = utcnow()
+            publication.approved_at = publication.approved_by = None
+        action = "experience.attachment_publication_authorize"
+    else:
+        if publication is not None:
+            db.delete(publication)
+        action = "experience.attachment_publication_withdraw"
+        # A pending reviewer must refresh after withdrawal; a public citation
+        # must also become invalid, even if the experience itself stays visible.
+        exp.updated_at = utcnow()
+        if previously_approved and exp.source is not None:
+            exp.source.updated_at = utcnow()
+    db.add(OperationLog(actor_id=user.id, action=action, target_type="experience",
+                       target_id=str(exp.id), result="success", details={"attachment_id": file.id}))
+    db.flush()
+    if not body.authorize and previously_approved:
+        suspend_invalid_publications(db)
+    db.commit()
+    response.headers["Cache-Control"] = "private, no-store"
+    return _publication_details(db, exp, file, analysis, user, owner)

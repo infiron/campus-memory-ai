@@ -365,7 +365,8 @@ function resultCard(item, index) {
   ].join("");
   const limitations = [...new Set([...(item.limitations || []), item.permission_note].filter(Boolean))];
   return `<article class="result-item"><div class="result-top"><div><h3 class="result-title">${esc(item.title)}</h3><div class="result-meta"><span>${esc(sourceInfo)}</span><span>编号 ${esc(item.source_code || item.id)}</span>${item.timeliness?.date
-    ? `<span>${item.timeliness.basis === "experience_date" ? "经历日期" : "发布日期"} ${esc(item.timeliness.date)}</span>` : "<span>日期未注明</span>"}</div></div><div class="tag-line">${tags}${item.score != null ? scorePill(item.score,item.grade) : tag("未评分", "gray")}</div></div>${credibilityRank(item)}<p class="result-excerpt">${esc((item.content_excerpt || "该来源未登记可显示的正文。").slice(0,500))}</p>${limitations.length ? `<p class="small muted">限制：${esc(limitations.join("；"))}</p>` : ""}<div class="result-actions"><button class="btn btn-ghost btn-inline" data-source-details="${item.id}">查看详情</button>${item.url ? `<a class="btn btn-ghost btn-inline" href="${esc(item.url)}" target="_blank" rel="noopener noreferrer">打开原始链接 ↗</a>` : ""}${item.scope_note ? `<span class="small muted">${esc(item.scope_note)}</span>` : ""}</div></article>`;
+    ? `<span>${item.timeliness.basis === "experience_date" ? "经历日期" : "发布日期"} ${esc(item.timeliness.date)}</span>` : "<span>日期未注明</span>"}</div></div><div class="tag-line">${tags}${item.score != null ? scorePill(item.score,item.grade) : tag("未评分", "gray")}</div></div>${credibilityRank(item)}<p class="result-excerpt">${esc((item.content_excerpt || "该来源未登记可显示的正文。").slice(0,500))}</p> ${item.public_attachment_count ? `<section class="search-attachment-matches"><h4>已审核附件 · ${item.public_attachment_count} 份</h4>${(item.matched_attachments || []).map(doc => `<div class="search-attachment-match"><strong>${esc(doc.filename)}</strong><p>${esc(doc.excerpt)}</p></div>`).join("")}<p class="small muted">点击查看详情阅读获准公开的附件文字。</p></section>` : ""}
+${limitations.length ? `<p class="small muted">限制：${esc(limitations.join("；"))}</p>` : ""}<div class="result-actions"><button class="btn btn-ghost btn-inline" data-source-details="${item.id}">查看详情</button>${item.url ? `<a class="btn btn-ghost btn-inline" href="${esc(item.url)}" target="_blank" rel="noopener noreferrer">打开原始链接 ↗</a>` : ""}${item.scope_note ? `<span class="small muted">${esc(item.scope_note)}</span>` : ""}</div></article>`;
 }
 async function readSourceForAction(button, path, show) {
   const token = state.token, sequence = renderSequence;
@@ -430,6 +431,9 @@ function showSourceDetail(item, button) {
   ${qualityScoreDetails(item.quality_breakdown)}
   ${credibilityBadge(item)}${credibilityRank(item)}
   <div class="subsection-title">内容 / 摘要</div><div class="policy-callout" style="white-space:pre-wrap">${esc(item.content_excerpt || item.content_unavailable_reason || "未登记正文")}</div>
+  ${item.published_attachments?.length ? `<section class="source-attachment-section"><div class="subsection-title">已审核附件文字 · ${item.published_attachments.length} 份</div>
+    <p class="small muted">以下为贡献者授权且审核通过的文字，可供 AI 引用；原文件不公开。</p>
+    ${item.published_attachments.map(doc => `<details class="source-attachment-detail"><summary>${esc(doc.filename)}</summary><div class="source-attachment-text">${esc(doc.text)}</div></details>`).join("")}</section>` : ""}
   <div class="subsection-title">来源与范围</div><div class="policy-callout">作者：${esc(item.author || "未注明")}<br>学校 / 课程：${esc(item.school || "未注明")} / ${esc(item.course_name || "未指定")}<br>适用学期：${esc(item.term || "未注明")}<br>可信度：${item.score == null ? "不计分" : Number(item.score).toFixed(1) + "（" + esc(item.grade) + "）"}<br>链接状态：${esc(item.link_status_note || linkStatusLabels[item.link_status] || "未记录")}<br>限制：${esc((item.limitations || []).join("；") || "未记录")}<br>${item.url ? `原始链接：<a href="${esc(item.url)}" target="_blank" rel="noopener noreferrer">${esc(item.url)}</a>` : "内部记录以稳定记录 ID 定位。"}</div>
   ${item.credibility_activation_available ? `<section data-public-credibility>
     <button class="btn btn-ghost btn-inline" type="button" data-open-credibility>查看可信度评估</button>
@@ -542,6 +546,7 @@ function renderQaCitation(citation, index) {
     <div class="tag-line">${scorePill(citation.score, citation.grade)} ${credibilityBadge(citation)}</div>
     ${credibilityRank(citation)}
     ${citation.score_reference_date ? `<p class="small muted">${esc(citation.rule_version)} · 评分日 ${esc(citation.score_reference_date)}</p>` : ""}
+    ${citation.attachment_filename ? `<p class="citation-attachment-name">引用附件：${esc(citation.attachment_filename)}</p>` : ""}
     ${citation.scope_note ? `<p class="small muted">${esc(citation.scope_note)}</p>` : ""}
     ${citation.agreement ? `<p class="small muted">A ${citation.score_a} · ${esc(agreementText(citation.agreement))}</p>` : ""}
     ${citation.timeliness ? `<p class="small muted">T ${citation.score_t} · ${esc(timelinessText(citation.timeliness))}</p>` : ""}

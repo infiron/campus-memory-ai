@@ -1537,3 +1537,43 @@ dialog.login-dialog.dialog-card {
   .experience-analysis-controls label { max-width:none; }
   .experience-analysis-controls > button,.experience-analysis-model > button,.experience-analysis-content > button { width:100%; }
 }
+
+/* Published document snapshots: visually separate public consent from AI-model consent. */
+.experience-publication-state {
+  display:inline-block; background:#f0ede8; color:#6d635a; border-radius:4px;
+  font-size:10px; font-weight:650; padding:2px 6px; line-height:1.5;
+}
+.experience-publication-state[data-publication-status="authorized"] { background:#fff0de; color:#94541e; }
+.experience-publication-state[data-publication-status="approved"] { background:#e8f2e9; color:#286344; }
+.experience-publication-panel {
+  display:grid; gap:12px; padding:16px; border:1px solid #e8dacb;
+  border-radius:9px; background:#fffaf3;
+}
+.experience-publication-panel > button { justify-self:start; }
+.experience-publication-panel .field-hint { margin:0; line-height:1.65; }
+.experience-publication-snapshot { display:grid; gap:9px; padding:12px; background:white; border:1px solid #e7ddcf; border-radius:6px; }
+.experience-publication-snapshot strong { font-size:12px; color:#57483b; }
+.experience-publication-snapshot small { font-size:11px; color:#777065; }
+.experience-publication-text,.source-attachment-text {
+  white-space:pre-wrap; overflow-wrap:anywhere; max-height:310px; overflow:auto;
+  font-size:13px; line-height:1.8; padding:12px; border:1px solid #eee9e2;
+  background:#f9f7f3; border-radius:6px; color:#3d3832;
+}
+.experience-review-publish { background:#ecf6ee; border-color:#cee1d0; }
+.experience-review-publish input { accent-color:#286344; }
+.search-attachment-matches { display:grid; gap:9px; padding:13px 15px; margin:12px 0; background:#f8f5ef; border:1px solid #e6ded3; border-radius:8px; }
+.search-attachment-matches h4 { margin:0; font-size:13px; color:#62432d; }
+.search-attachment-matches p { margin:0; overflow-wrap:anywhere; line-height:1.6; }
+.search-attachment-match { background:white; border-left:3px solid #cb784b; border-radius:4px; padding:10px 12px; }
+.search-attachment-match strong { font-size:13px; overflow-wrap:anywhere; color:#3a332b; }
+.search-attachment-match p { font-size:12px; margin-top:5px; color:#655d55; }
+.source-attachment-section { display:grid; gap:10px; margin:18px 0; }
+.source-attachment-section .subsection-title,.source-attachment-section p { margin:0; }
+.source-attachment-detail { border:1px solid #e4dcd0; border-radius:8px; background:#fcfaf6; overflow:hidden; }
+.source-attachment-detail summary { cursor:pointer; padding:13px 15px; overflow-wrap:anywhere; font-weight:650; font-size:13px; color:#59412e; }
+.source-attachment-detail .source-attachment-text { margin:0 12px 12px; max-height:420px; }
+.citation-attachment-name { color:#80512b; font-weight:650; font-size:12px; overflow-wrap:anywhere; margin-top:6px; }
+@media(max-width:640px) {
+  .experience-publication-panel { padding:12px; }
+  .experience-publication-panel > button { width:100%; }
+}
