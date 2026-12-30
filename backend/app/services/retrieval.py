@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 import re
 from .embeddings import semantic_similarity_map
 from .ai import evidence_excerpt
+from . import qa_matching as qm
 from .attachment_publication import published_documents, citation_pointer
 from .claim_review import comparison_text, independent_groups, known_term, source_scope
 from .input_policy import privacy_warnings
@@ -175,9 +176,12 @@ def search_sources(
             matched_docs = [doc for doc in docs if not query or query in
                             (doc["filename"] + " " + doc["text"]).lower()
                             or q_tokens & tokenize(doc["filename"] + " " + doc["text"])]
+            item["public_originals"] = [{key: doc[key] for key in ("attachment_id", "filename", "original")}
+                                        for doc in docs if "original" in doc]
             item["matched_attachments"] = [
                 {"attachment_id": doc["attachment_id"], "filename": doc["filename"],
-                 "excerpt": _document_preview(doc["text"], query, q_tokens)}
+                 "excerpt": _document_preview(doc["text"], query, q_tokens),
+                 **({"original": doc["original"]} if "original" in doc else {})}
                 for doc in matched_docs]
         results.append(item)
     results.sort(key=lambda item: (-item["relevance"], -(item["score"] or 0), item["id"]))
@@ -204,68 +208,112 @@ def _document_preview(text, query, tokens):
     return ("…" if start else "") + text[start:start + size] + ("…" if start + size < len(text) else "")
 
 
-_QUESTION_FILLER = re.compile(
-    r"旧经验|新经验|新旧资料|新旧经验|说法不同|建议不同|请问|有没有|是什么|有什么|能不能|如何|怎么|怎样|什么|哪些|哪个|依据|是否|应该|可以|准备|"
-    r"课程经验|经验|复习|备考|练习|建议|期末|适用|现在|还是|目前|继续|怎么办|不同"
-)
-
-
 def _content_words(value: str, metadata: list[str]) -> tuple[set[str], set[str]]:
-    for part in sorted({part for part in metadata if part}, key=len, reverse=True):
-        value = re.sub(re.escape(part), " ", value, flags=re.IGNORECASE)
-    # Treat grammar and common query scaffolding as boundaries before forming n-grams.
-    focus = _QUESTION_FILLER.sub(" ", value)
-    focus = re.sub(r"[的呢吗么]", " ", focus)
-    return tokenize(value), {word for word in tokenize(focus) if len(word) >= 2}
+    stripped = qm.remove_scope(value, metadata)
+    focus = qm.focus_text(value, metadata)
+    return tokenize(stripped), {word for word in tokenize(focus) if len(word) >= 2 and word not in qm.GENERIC}
 
 
-def _best_passage(question: str, excerpt: str, metadata: list[str], historical: bool) -> tuple[str, float] | None:
+def _passage_windows(text):
+    """Yield bounded, exact spans throughout the complete permitted text."""
+    for paragraph in re.finditer(r"[^。！？!?；;\n]+[。！？!?；;]?", text):
+        original = paragraph.group()
+        for offset in range(0, len(original), 760):
+            window = original[offset:offset + 960]
+            if not window.strip():
+                continue
+            quote = window.strip()
+            start = paragraph.start() + offset + len(window) - len(window.lstrip())
+            yield quote, start, start + len(quote)
+
+
+def _representative(text):
+    # Prefer an informative document line instead of a bare first heading.
+    fallback = None
+    for quote, start, end in _passage_windows(text):
+        if fallback is None:
+            fallback = (quote, start, end)
+        if len(quote) >= 8 and not privacy_warnings(quote):
+            return quote, start, end
+    return fallback
+
+
+def _best_passage(question: str, excerpt: str, metadata: list[str], historical: bool, *, strict=False) -> tuple[str, float] | None:
+    """Combine keyword overlap, short substantive phrases and same-concept aliases.
+
+    Metadata identifies scope only. It cannot make an unrelated passage answer
+    a specific question. Official questions retain the conservative gate.
+    """
     query_words, query_focus = _content_words(question, metadata)
+    clean = qm.remove_scope(question, metadata)
+    query_segments = qm.segments(qm.focus_text(question, metadata))
+    aliases = qm.alias_hits(clean)
     if historical and not query_focus:
-        return excerpt, 1.0
-    if not query_words:
+        representative = _representative(excerpt)
+        return (representative[0], 1.0) if representative else None
+    if not query_words and not aliases:
         return None
-    broad_review = not query_focus and bool(re.search(r"复习|备考|练习|期末", question))
-    passages = [part.strip() for part in re.findall(r"[^。！？!?；;\n]+[。！？!?；;]?(?:…)?", excerpt) if part.strip()]
+    broad_review = not query_focus and bool(re.search(r"复习|备考|练习|期末|\breview\b", clean))
     best = None
-    for passage in passages:
+    for passage, _, _ in _passage_windows(excerpt):
         words, focus = _content_words(passage, metadata)
-        if broad_review and re.search(r"复习|备考|练习|笔记|错题|期末", passage):
+        normalized_passage = qm.remove_scope(passage, metadata)
+        if broad_review and re.search(r"复习|备考|练习|笔记|错题|期末|\breview\b", normalized_passage):
             return passage, 1.0
-        matches = query_focus & focus if query_focus else query_words & words
-        if not matches:
+        matches = (query_focus & focus) if query_focus else (query_words & words)
+        matches -= qm.GENERIC
+        equivalent = {index for index in aliases if any(qm.contains(normalized_passage, alias) for alias in qm.TOPIC_ALIASES[index])}
+        # Entire substantive fragments (including two-character Chinese
+        # keywords and acronyms) may match without an arbitrary n-gram count.
+        exact = {word for word in query_segments if qm.contains(normalized_passage, word)}
+        if strict:
+            if not matches or (query_focus and len(query_focus) > 1 and len(matches) < 2
+                               and not any(len(word) >= 3 for word in matches)):
+                continue
+        elif not (equivalent or exact or (matches and
+                (len(matches) >= 2 or any(len(word) >= 3 for word in matches) or len(query_focus) == 1))):
             continue
-        if query_focus and len(query_focus) > 1 and len(matches) < 2 and not any(len(word) >= 3 for word in matches):
-            continue
-        relevance = len(matches) / len(query_focus or query_words)
-        if best is None or relevance > best[1]:
-            best = passage, relevance
+        coverage = len(matches) / max(1, len(query_focus or query_words))
+        if not strict:
+            if equivalent:
+                coverage = max(coverage, 0.62 + 0.30 * len(equivalent) / max(1, len(aliases)))
+            if exact:
+                coverage = max(coverage, 0.68 + 0.30 * len(exact) / max(1, len(query_segments)))
+        if best is None or coverage > best[1]:
+            best = passage, min(1.0, coverage)
     return best
 
 
 def _best_document_passage(question, document, metadata, historical):
-    """Search across the whole approved extraction, not just its first 1000 characters."""
-    text = document["text"]
-    best = None
-    # Keep exact source spans; use overlapping windows only for exceptionally
-    # long sentences/lines so queries near a window boundary still have context.
-    for paragraph in re.finditer(r"[^。！？!?；;\n]+[。！？!?；;]?", text):
-        original = paragraph.group()
-        for offset in range(0, len(original), 800):
-            start = paragraph.start() + offset
-            window = original[offset:offset + 1000]
-            if not window.strip():
-                continue
-            match = _best_passage(question, window, metadata, historical)
-            if match is None:
-                continue
-            quote, score = match
-            pos = window.find(quote)
-            if pos < 0:
-                continue
-            if best is None or score > best[1]:
-                best = (quote, score, citation_pointer(document, start + pos, start + pos + len(quote)))
-    return best
+    match = _best_passage(question, document["text"], metadata, historical)
+    if match is None:
+        return None
+    quote, score = match
+    pos = document["text"].find(quote)
+    if pos < 0:
+        return None
+    return quote, score, citation_pointer(document, pos, pos + len(quote))
+
+
+def _document_overview(document):
+    representative = _representative(document["text"])
+    if representative is None:
+        return None
+    quote, start, end = representative
+    return quote, 0.85, citation_pointer(document, start, end)
+
+
+def _file_discovery(question, document, metadata):
+    # Match a requested document name, without asserting that a filename
+    # proves a substantive fact. Only published document metadata is used.
+    name = qm.normalize(document["filename"])
+    basename = re.sub(r"\.(txt|docx|pdf|png|jpe?g|webp)$", "", name)
+    focus = qm.remove_scope(question, metadata).strip(" ?？。！!　")
+    focus = re.sub(r"^(?:请|帮我|查找|搜索|检索|查阅|找一下|找|打开|下载|查看|提供)+", "", focus).strip()
+    if len(basename) >= 3 and (name == focus or basename == focus or qm.contains(focus, name)):
+        return _document_overview(document)
+    return None
+
 
 
 def _citation_scope(source: SourceRecord, item: dict, term: str | None, historical: bool) -> tuple[str, str]:
@@ -322,36 +370,50 @@ async def retrieve_evidence(
             scope = source_scope(source)
             if official_only or historical or (known_term(source.term) and (scope is None or scope[1] != "general_advice")):
                 continue
-        excerpt = evidence_excerpt({"content_excerpt": source.content_excerpt})
+        excerpt = (source.content_excerpt or "").strip()
         if excerpt and not privacy_warnings(excerpt) and not privacy_warnings(source.term):
             eligible.append((source, excerpt))
 
-    documents = published_documents(db, [source.id for source, _ in eligible])
+    selected_course = db.get(Course, course_id) if db is not None and course_id else None
+    overview = bool(selected_course and not official_only and not historical and
+                    qm.course_overview(question, [selected_course.name, selected_course.code, selected_course.school, term]))
+    if overview and term:
+        eligible = [(source, excerpt) for source, excerpt in eligible if comparison_text(source.term) == comparison_text(term)]
+    documents = published_documents(db, [source.id for source, _ in eligible]) if db is not None else {}
     if eligible and validate_candidates is not None:
         current = validate_candidates([source.id for source, _ in eligible])
         eligible = [(source, excerpt) for source, excerpt in eligible if source.id in current]
 
     # Embeddings can reorder supported passages, but cannot supply textual support on their own.
-    inputs = [(source.id, excerpt) for source, excerpt in eligible[:80]]
-    semantic_scores = await semantic_similarity_map(question, inputs) if inputs and not (historical or pilot) else {}
-    claim_hits = qa_claim_evidence.associations(db, eligible, question, term, historical, score_run) if pilot else {}
+    # Preserve the existing bounded, permissioned model input. Local lexical
+    # matching below can inspect full text, including the last sentence.
+    inputs = [(source.id, evidence_excerpt({"content_excerpt": excerpt})) for source, excerpt in eligible[:80]]
+    semantic_scores = await semantic_similarity_map(question, inputs) if inputs and not (historical or pilot or overview) else {}
+    claim_hits = qa_claim_evidence.associations(db, eligible, question, term, historical, score_run) if pilot and not overview else {}
     origins = independent_groups([source for source, _ in eligible
                                   if (source.claim_review or {}).get("origin") == "independent"])
     primary = []
     supplements = []
     for source, excerpt in eligible:
-        metadata = [source.course_name, source.term, course_school, source.school, term]
+        metadata = [source.course_name, source.term, course_school, source.school, term, selected_course.code if selected_course else None]
         claim = claim_hits.get(source.id)
-        match = (claim["quote"], claim["lexical"]) if claim else _best_passage(question, excerpt, metadata, historical)
+        discovery = False
+        rep = _representative(excerpt) if overview else None
+        match = (rep[0], 0.6) if rep else (claim["quote"], claim["lexical"]) if claim else _best_passage(
+            question, excerpt, metadata, historical, strict=official_only)
         document_match = None
-        # A document is a reviewed supplement to its parent, not a new source
-        # or proof of the parent claim. Never apply cross-term general-advice
-        # scope to attachments by implication.
+        # Do not extend document contents to an unrequested school or other term.
         if not official_only and not claim and (not term or comparison_text(source.term) == comparison_text(term)):
             for document in documents.get(source.id, []):
-                candidate = _best_document_passage(question, document, metadata, historical)
+                candidate = _document_overview(document) if overview else _best_document_passage(question, document, metadata, historical)
                 if candidate and (document_match is None or candidate[1] > document_match[1]):
                     document_match = candidate
+            if not match and not document_match and not historical and not overview:
+                for document in documents.get(source.id, []):
+                    candidate = _file_discovery(question, document, metadata)
+                    if candidate:
+                        document_match, discovery = candidate, True
+                        break
         use_document = document_match is not None and (match is None or document_match[1] > match[1])
         if use_document:
             passage, lexical, pointer = document_match
@@ -379,7 +441,22 @@ async def retrieve_evidence(
                 "（来源评分沿用关联经验，附件不单独计分或算作独立证据）")))
         elif pilot:
             qa_claim_evidence.prepare(item, source, claim, lexical, question, term)
+        if overview or discovery:
+            item["citation_use"] = "supplement"
+            item["independent_origin"] = None
+            item["scope_note"] = "；".join(filter(None, (item["scope_note"],
+                "课程资料概览，仅供查阅，不代表当前学期的正式规定" if overview else
+                "按文件名找到资料，仅供查阅，未确认正文直接回答问题")))
+            if overview:
+                item["_qa_overview"] = True
+        elif not official_only and not historical and not pilot:
+            item["_qa_topic_match"] = True
         (primary if item["citation_use"] == "primary" else supplements).append(item)
+    if overview:
+        # Broader source discovery presents up to six distinct parent sources,
+        # with approved documents prioritized, without claiming corroboration.
+        return sorted((item for item in supplements if not item.get("_qa_reject")),
+                      key=lambda item: (-int("_attachment_citation" in item), -(item["score"] or 0), item["id"]))[:limit]
     if pilot:
         return await qa_claim_evidence.order(question, primary + supplements, validate_candidates, limit)
     if re.search(r"(?:说法|建议|经验|资料).{0,8}(?:不同|相反|冲突|矛盾|分歧)", question):
@@ -390,5 +467,5 @@ async def retrieve_evidence(
             supplements = [item for item in supplements if item["comparison_scope"] in scoped_conflicts]
     for rows in (primary, supplements):
         rows.sort(key=lambda item: (-item["relevance"], -(item["score"] or 0), item["id"]))
-    supplementary = supplements[:min(2, limit)]
+    supplementary = supplements[:min(2 if primary or historical or official_only else limit, limit)]
     return primary[:max(0, limit - len(supplementary))] + supplementary

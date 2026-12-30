@@ -130,7 +130,7 @@ function renderExperienceAttachments(exp, editable = false, reviewing = false) {
   return `<section class="experience-attachments" data-private-attachments="${exp.id}" data-attachment-editable="${editable}" data-attachment-reviewing="${reviewing}" data-attachments-loaded="false">
     <header class="experience-attachment-header">
       <div><h3>原始审核附件 <span class="experience-attachment-count" data-attachment-count></span></h3>
-        <p>原文件始终私有。经贡献者授权且审核员明确选中发布的文件名及提取文字，可用于经验检索和 AI 问答。 ${reviewing ? "有已授权附件时，请展开智能分析核对快照并勾选发布。" : ""}</p></div>
+        <p>附件默认私有。经贡献者授权及审核，文字可用于经验检索和 AI 问答；原文件另行授权并审核后方可预览及下载。 ${reviewing ? "有已授权附件时，请展开智能分析核对快照并勾选发布。" : ""}</p></div>
       <div class="experience-file-actions">
         <button class="btn btn-ghost experience-compact-btn" type="button" data-refresh-attachments>刷新</button>
         ${editable ? '<button class="btn btn-ghost experience-compact-btn" type="button" data-edit-attachments>管理文件 ↑</button>' : ""}
@@ -361,6 +361,9 @@ function makeAttachmentAnalysis(root, id, file, editable, current, enabled, revi
     const selectedReview = panel.querySelector("[data-review-publication]");
     const wasSelected = selectedReview?.checked;
     const selectedDigest = selectedReview?.dataset.publicationDigest;
+    const selectedOriginal = panel.querySelector("[data-review-original-publication]");
+    const wasOriginalSelected = selectedOriginal?.checked;
+    const originalDigest = selectedOriginal?.dataset.originalDigest;
     const previousPreview = panel.querySelector(".experience-analysis-text");
     const edited = previousPreview?.value;
     const originalText = previousPreview?.dataset.originalText;
@@ -413,6 +416,26 @@ function makeAttachmentAnalysis(root, id, file, editable, current, enabled, revi
     }
     const reviewBox = panel.querySelector("[data-review-publication]");
     if (reviewBox && wasSelected && reviewBox.dataset.publicationDigest === selectedDigest) reviewBox.checked = true;
+    const originalReviewBox = panel.querySelector("[data-review-original-publication]");
+    if (originalReviewBox && wasOriginalSelected && originalReviewBox.dataset.originalDigest === originalDigest && reviewBox?.checked) originalReviewBox.checked = true;
+    originalReviewBox?.addEventListener("change", () => {
+      if (originalReviewBox.checked && reviewBox) reviewBox.checked = true;
+    });
+    reviewBox?.addEventListener("change", () => {
+      if (!reviewBox.checked && originalReviewBox) originalReviewBox.checked = false;
+    });
+    panel.querySelector("[data-original-publication-authorize]")?.addEventListener("click", () => {
+      if (experienceSaving || busy) return;
+      if (!panel.querySelector("[data-original-publication-consent]")?.checked) {
+        panel.querySelector("[data-publication-note]").textContent = "请先检查完整原文件及元数据，并确认公开下载授权。";
+        return;
+      }
+      changePublication(true, true);
+    });
+    panel.querySelector("[data-original-publication-withdraw]")?.addEventListener("click", () => {
+      if (experienceSaving || busy) return;
+      if (confirm("撤回原文件公开授权？之后其他用户无法预览或下载此文件，已经授权发布的提取文字不受影响。")) changePublication(false, true);
+    });
     panel.querySelector("[data-publication-authorize]")?.addEventListener("click", () => {
       if (experienceSaving || busy) return;
       if (!panel.querySelector("[data-publication-consent]")?.checked) {
@@ -423,11 +446,13 @@ function makeAttachmentAnalysis(root, id, file, editable, current, enabled, revi
         panel.querySelector("[data-publication-note]").textContent = "公开授权仅针对服务端原始提取文字。请先使用脱敏文件或恢复该提取文字后核对授权。";
         return;
       }
+      if (data?.publication?.original?.status !== "private" && data?.publication?.original?.status &&
+          !confirm("重新授权提取文字将撤回原文件公开授权，需再次授权原文件。确定继续？")) return;
       changePublication(true);
     });
     panel.querySelector("[data-publication-withdraw]")?.addEventListener("click", () => {
       if (experienceSaving || busy) return;
-      if (confirm("撤回此附件的公开授权？文件仍保留在审核材料中；已公开的附件文字将退出检索及 AI 问答。")) changePublication(false);
+      if (confirm("撤回此附件的公开授权？文件仍保留在审核材料中；已公开的附件文字将退出检索及 AI 问答，原文件也将停止公开。")) changePublication(false);
     });
     const language = panel.querySelector("[data-analysis-language]");
     if (language) language.value = data.ocr_language || "zh-Hans-CN";
@@ -465,19 +490,23 @@ function makeAttachmentAnalysis(root, id, file, editable, current, enabled, revi
     });
     if (busy) panel.querySelectorAll("button, input, select, textarea").forEach(el => {el.disabled = true;});
   }
-  async function changePublication(authorize) {
+  async function changePublication(authorize, original = false) {
     if (!current() || busy || experienceSaving) return;
     busy = true;
     if (editable) { experienceSaving = true; syncExperienceUnloadWarning(); }
     failure = "";
     render();
     try {
-      const data = await api(endpoint.replace(/\/analysis$/, "/publication"), {
-        method:"PUT", body:{authorize, expected_text_sha256:authorize ? result.publication.current_text_sha256 : null}
+      const data = await api(endpoint.replace(/\/analysis$/, original ? "/original-publication" : "/publication"), {
+        method:"PUT", body: original ? {authorize,
+          expected_file_sha256:authorize ? result.publication.original.file_sha256 : null,
+          expected_text_sha256:authorize ? result.publication.text_sha256 : null}
+          : {authorize, expected_text_sha256:authorize ? result.publication.current_text_sha256 : null}
       });
       if (current()) {
         result.publication = data.publication;
-        toast(authorize ? "已保存附件公开授权，等待审核员确认发布。" : "附件公开授权已撤回。");
+        toast(original ? (authorize ? "已授权公开原文件，等待审核员核对完整文件。" : "原文件公开授权已撤回。")
+          : (authorize ? "已保存附件公开授权，等待审核员确认发布。" : "附件公开授权已撤回。"));
       }
     } catch (error) {
       if (current()) failure = error.message;
@@ -527,11 +556,13 @@ function makeAttachmentAnalysis(root, id, file, editable, current, enabled, revi
 function renderAttachmentPublication(publication, file, editable, reviewing) {
   const status = publication.status;
   const label = ({private:"仅审核 · 未授权公开", authorized:"已授权 · 待审核确认", approved:"已审核发布 · 受来源许可约束", restricted:"已审核 · 当前不可公开"})[status] || "仅审核";
+  const original = publication.original || {};
+  const originalLabel = ({private:"原文件私有", authorized:"已授权 · 待审核", approved:"已公开 · 可下载", restricted:"已审核 · 当前不可公开"})[original.status] || "原文件私有";
   const changed = publication.current_text_sha256 && publication.text_sha256 &&
     publication.current_text_sha256 !== publication.text_sha256;
   return `<section class="experience-publication-panel">
     <div class="experience-analysis-subtitle"><h5>文件公开与知识库</h5><span>${esc(label)}</span></div>
-    <p class="field-hint">原始文件不会公开。仅获得授权并通过人工审核的文件名及提取文字可以公开检索和供 AI 引用。附件与本条经验属于同一来源。</p>
+    <p class="field-hint">仅经授权和人工审核的文件名及提取文字可以公开检索和供 AI 引用。原文件须另行明确授权审核。附件与本条经验属于同一来源。</p>
     ${publication.authorized_text ? `<div class="experience-publication-snapshot">
       <strong>已授权的公开文字（审核使用此快照）</strong>
       <div class="experience-publication-text">${esc(publication.authorized_text)}</div>
@@ -547,6 +578,18 @@ function renderAttachmentPublication(publication, file, editable, reviewing) {
       </label>` : ""}
     ${reviewing && status === "private" ? '<p class="field-hint">贡献者未授权公开；审核员只能将此附件用于私有审核。</p>' : ""}
     ${publication.can_withdraw ? '<button type="button" class="btn btn-ghost experience-compact-btn" data-publication-withdraw>撤回附件公开授权</button>' : ""}
+    <div class="experience-original-publication">
+      <div class="experience-analysis-subtitle"><h5>原文件公开 / 下载</h5><span>${esc(originalLabel)}</span></div>
+      <p class="field-hint">默认仅审核可见。授权后且审核员确认发布，所有可查看此经验的用户可下载完整文件，图片可预览。请先检查图片、文档隐藏内容及元数据，确保有权分享且不含隐私。</p>
+      ${editable && original.can_authorize && original.status === "private" ? `<label class="experience-analysis-consent">
+        <input type="checkbox" data-original-publication-consent><span><strong>我已核对完整原文件及元数据，授权公开预览及下载</strong><small>公开的是上传时的原始文件，而不只是 OCR 文字。</small></span></label>
+        <button type="button" class="btn btn-primary experience-compact-btn" data-original-publication-authorize>授权公开原文件</button>` : ""}
+      ${editable && !original.can_authorize && status === "private" ? '<p class="field-hint">请先授权公开附件文字，再授权原文件。</p>' : ""}
+      ${reviewing && original.can_review ? `<label class="experience-analysis-consent experience-review-publish">
+        <input type="checkbox" data-review-original-publication value="${file.id}" data-original-digest="${esc(original.file_sha256)}"><span><strong>已核对完整原文件，同意公开预览及下载</strong><small>请先下载原文件人工核对，包括图片与元数据；勾选同时选择发布附件文字。</small></span></label>` : ""}
+      ${reviewing && original.status === "private" ? '<p class="field-hint">贡献者未授权原文件公开；即使文字发布，原件仍仅审核可见。</p>' : ""}
+      ${original.can_withdraw ? '<button type="button" class="btn btn-ghost experience-compact-btn" data-original-publication-withdraw>撤回原文件公开授权</button>' : ""}
+    </div>
     <p class="experience-feedback" data-publication-note role="status" aria-live="polite"></p>
   </section>`;
 }

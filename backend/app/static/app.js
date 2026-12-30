@@ -1,6 +1,6 @@
 const API = "/api";
 const $ = (id) => document.getElementById(id);
-const state = { token: localStorage.getItem("campus_token") || "", user: null, page: "overview", courses: [], demoMode: false, draft: null, editing: false, dismissDemo: false, feedbackDraft: null, reviewQueue: "pending_review" };
+const state = { token: localStorage.getItem("campus_token") || "", user: null, page: "overview", courses: [], demoMode: false, draft: null, editing: false, dismissDemo: false, feedbackDraft: null, reviewQueue: "pending_review", qaSearchScope: null };
 const titles = {
   overview: ["项目概览", "从课程经验入库到引用式问答，先跑通可验证的知识闭环。"],
   search: ["经验检索", "按课程、学期和关键词查找已发布且允许公开的经验与资料。"],
@@ -97,6 +97,7 @@ function setUser(user, token, persist = true) {
     if ($("detail-dialog").open) $("detail-dialog").close();
     $("detail-content").replaceChildren();
     if (state.feedbackDraft?.citation) state.feedbackDraft = null;
+    state.qaSearchScope = null;
     $("qa-history-delete-dialog")?.remove();
     $("qa-history-dialog")?.remove();
     $("qa-result")?.replaceChildren();
@@ -352,6 +353,19 @@ function credibilityRank(item) {
   return `<div class="small muted">${esc(summary)}</div>`;
 }
 
+function renderPublicOriginal(sourceId, doc, detail = false) {
+  if (!doc.original || !Number.isSafeInteger(Number(sourceId)) || !Number.isSafeInteger(Number(doc.attachment_id))) return "";
+  const url = `/api/sources/${Number(sourceId)}/attachments/${Number(doc.attachment_id)}/original`;
+  const isImage = doc.original.previewable === true;
+  const name = esc(doc.filename);
+  return `<article class="public-original-card ${detail ? "is-detail" : ""}">
+    ${isImage ? `<a class="public-original-preview" href="${url}?preview=true" target="_blank" rel="noopener noreferrer" aria-label="查看原图：${name}"><img src="${url}?preview=true" loading="lazy" alt="${name}"></a>`
+      : '<div class="public-original-document"><span>FILE</span></div>'}
+    <div class="public-original-info"><strong>${name}</strong><p>${esc(attachmentSize(doc.original.byte_size))} · 已授权原文件</p>
+      <div class="public-original-actions">${isImage ? `<a class="btn btn-ghost btn-inline" href="${url}?preview=true" target="_blank" rel="noopener noreferrer">查看原图 ↗</a>` : ""}
+        <a class="btn btn-primary btn-inline" href="${url}" download>下载原文件</a></div></div></article>`;
+}
+
 function resultCard(item, index) {
   const sourceInfo = [sourceTypeLabel(item.source_type), item.school || "学校未注明", item.course_name || "课程未指定", item.term || "学期未注明"].join(" · ");
   const linkStatus = item.url ? tag(linkStatusLabels[item.link_status] || "链接状态未知",
@@ -366,6 +380,7 @@ function resultCard(item, index) {
   const limitations = [...new Set([...(item.limitations || []), item.permission_note].filter(Boolean))];
   return `<article class="result-item"><div class="result-top"><div><h3 class="result-title">${esc(item.title)}</h3><div class="result-meta"><span>${esc(sourceInfo)}</span><span>编号 ${esc(item.source_code || item.id)}</span>${item.timeliness?.date
     ? `<span>${item.timeliness.basis === "experience_date" ? "经历日期" : "发布日期"} ${esc(item.timeliness.date)}</span>` : "<span>日期未注明</span>"}</div></div><div class="tag-line">${tags}${item.score != null ? scorePill(item.score,item.grade) : tag("未评分", "gray")}</div></div>${credibilityRank(item)}<p class="result-excerpt">${esc((item.content_excerpt || "该来源未登记可显示的正文。").slice(0,500))}</p> ${item.public_attachment_count ? `<section class="search-attachment-matches"><h4>已审核附件 · ${item.public_attachment_count} 份</h4>${(item.matched_attachments || []).map(doc => `<div class="search-attachment-match"><strong>${esc(doc.filename)}</strong><p>${esc(doc.excerpt)}</p></div>`).join("")}<p class="small muted">点击查看详情阅读获准公开的附件文字。</p></section>` : ""}
+ ${item.public_originals?.length ? `<section class="public-original-list"><h4>原始附件 · ${item.public_originals.length} 份</h4>${item.public_originals.map(doc => renderPublicOriginal(item.id, doc)).join("")}</section>` : ""}
 ${limitations.length ? `<p class="small muted">限制：${esc(limitations.join("；"))}</p>` : ""}<div class="result-actions"><button class="btn btn-ghost btn-inline" data-source-details="${item.id}">查看详情</button>${item.url ? `<a class="btn btn-ghost btn-inline" href="${esc(item.url)}" target="_blank" rel="noopener noreferrer">打开原始链接 ↗</a>` : ""}${item.scope_note ? `<span class="small muted">${esc(item.scope_note)}</span>` : ""}</div></article>`;
 }
 async function readSourceForAction(button, path, show) {
@@ -432,8 +447,8 @@ function showSourceDetail(item, button) {
   ${credibilityBadge(item)}${credibilityRank(item)}
   <div class="subsection-title">内容 / 摘要</div><div class="policy-callout" style="white-space:pre-wrap">${esc(item.content_excerpt || item.content_unavailable_reason || "未登记正文")}</div>
   ${item.published_attachments?.length ? `<section class="source-attachment-section"><div class="subsection-title">已审核附件文字 · ${item.published_attachments.length} 份</div>
-    <p class="small muted">以下为贡献者授权且审核通过的文字，可供 AI 引用；原文件不公开。</p>
-    ${item.published_attachments.map(doc => `<details class="source-attachment-detail"><summary>${esc(doc.filename)}</summary><div class="source-attachment-text">${esc(doc.text)}</div></details>`).join("")}</section>` : ""}
+    <p class="small muted">以下文字获准供 AI 引用。已单独授权并审核通过的原文件可预览及下载。</p>
+     ${item.published_attachments.map(doc => `<div class="source-attachment-entry">${renderPublicOriginal(item.id, doc, true)}<details class="source-attachment-detail"><summary>${esc(doc.filename)} · 提取文字</summary><div class="source-attachment-text">${esc(doc.text)}</div></details></div>`).join("")}</section>` : ""}
   <div class="subsection-title">来源与范围</div><div class="policy-callout">作者：${esc(item.author || "未注明")}<br>学校 / 课程：${esc(item.school || "未注明")} / ${esc(item.course_name || "未指定")}<br>适用学期：${esc(item.term || "未注明")}<br>可信度：${item.score == null ? "不计分" : Number(item.score).toFixed(1) + "（" + esc(item.grade) + "）"}<br>链接状态：${esc(item.link_status_note || linkStatusLabels[item.link_status] || "未记录")}<br>限制：${esc((item.limitations || []).join("；") || "未记录")}<br>${item.url ? `原始链接：<a href="${esc(item.url)}" target="_blank" rel="noopener noreferrer">${esc(item.url)}</a>` : "内部记录以稳定记录 ID 定位。"}</div>
   ${item.credibility_activation_available ? `<section data-public-credibility>
     <button class="btn btn-ghost btn-inline" type="button" data-open-credibility>查看可信度评估</button>
@@ -485,7 +500,14 @@ async function renderSearch(host, filters) {
   host.innerHTML = pageHeading("KNOWLEDGE SEARCH", "经验检索", titles.search[1]) + `<div class="card"><form id="search-form" class="filters"><div class="field"><label class="field-label" for="search-course">课程</label><select class="select" id="search-course">${courseOptions()}</select></div><div class="field"><label class="field-label" for="search-term">学期</label><select class="select" id="search-term"><option value="">全部学期</option></select></div><div class="field"><label class="field-label" for="search-query">关键词</label><input class="input" id="search-query" placeholder="例如：期末复习、矩阵、树与图"></div><button class="btn btn-primary" type="submit">检索资料</button></form><div id="search-results"><div class="empty-state">正在读取已发布资料…</div></div></div><div class="spacer-20"></div><div class="notice"><span class="notice-icon">i</span><div>搜索结果只包含当前已发布且许可有效的记录。仅可展示链接的来源可作导航，但不作为 AI 问答证据，也不参与可信度评分。</div></div>`;
   const form = $("search-form"), resultsHost = $("search-results");
   const courseSelect = $("search-course"), termSelect = $("search-term"), keyword = $("search-query");
+  const requestedScope = state.qaSearchScope;
+  if (requestedScope) courseSelect.value = requestedScope.course_id ? String(requestedScope.course_id) : "";
   bindTermOptions(courseSelect, termSelect, filters);
+  // Only use a one-time, valid scope from the previous Q&A result.
+  if (requestedScope) {
+    if ([...termSelect.options].some(option => option.value === requestedScope.term)) termSelect.value = requestedScope.term;
+    state.qaSearchScope = null;
+  }
   let latestSearch = 0;
 
   function selectedFilters() {
@@ -547,6 +569,7 @@ function renderQaCitation(citation, index) {
     ${credibilityRank(citation)}
     ${citation.score_reference_date ? `<p class="small muted">${esc(citation.rule_version)} · 评分日 ${esc(citation.score_reference_date)}</p>` : ""}
     ${citation.attachment_filename ? `<p class="citation-attachment-name">引用附件：${esc(citation.attachment_filename)}</p>` : ""}
+    ${citation.quote ? `<blockquote class="qa-citation-quote">${esc(citation.quote)}</blockquote>` : ""}
     ${citation.scope_note ? `<p class="small muted">${esc(citation.scope_note)}</p>` : ""}
     ${citation.agreement ? `<p class="small muted">A ${citation.score_a} · ${esc(agreementText(citation.agreement))}</p>` : ""}
     ${citation.timeliness ? `<p class="small muted">T ${citation.score_t} · ${esc(timelinessText(citation.timeliness))}</p>` : ""}
@@ -567,10 +590,10 @@ function renderQaResult(output, result) {
   });
   const statuses = {
     supported: ["存在多条可用证据", "green"], limited: ["样本有限", "amber"],
-    conflict: ["存在冲突", "red"], informational: [result.next_view === "search" ? "查阅说明" : "评分规则说明", "blue"],
+    conflict: ["存在冲突", "red"], informational: [result.model_mode === "course-overview" ? "课程资料概览" : result.next_view === "search" ? "查阅说明" : "评分规则说明", "blue"],
     insufficient: ["证据不足", "gray"],
   };
-  const modes = { "configured-model": "模型筛选 · 原文摘录", "evidence-template": "证据模板模式" };
+  const modes = { "configured-model": "模型筛选 · 原文摘录", "evidence-template": "已审核资料摘录", "course-overview": "课程名检索" };
   const rule = result.scoring_rule;
   output.innerHTML = `<div class="tag-line">${tag(...(statuses[result.sufficiency] || statuses.insufficient))}
     ${modes[result.model_mode] ? tag(modes[result.model_mode], "blue") : ""}
@@ -580,14 +603,23 @@ function renderQaResult(output, result) {
     ${result.notice || result.demo_warning ? `<div class="notice" style="margin-top:12px"><div>${esc(result.notice)} ${esc(result.demo_warning || "")}</div></div>` : ""}
     ${result.citations.length && rule ? `<p class="small muted">评分规则 ${esc(rule.version)} · ${esc(rule.formula)}</p>` : ""}
     ${primary.length ? `<div class="subsection-title">主要引用（${primary.length}）</div>${primary.join("")}` : ""}
-    ${supplements.length ? `<div class="subsection-title">补充参考（${supplements.length}）</div>${supplements.join("")}` : ""}
+    ${supplements.length ? `<div class="subsection-title">${result.model_mode === "course-overview" ? "课程资料" : "补充参考"}（${supplements.length}）</div>${supplements.join("")}` : ""}
+    ${result.related_materials?.length ? `<section class="qa-related-materials"><h3>该课程的其他已发布资料</h3>
+      <p class="small muted">没有找到直接回答的摘录。以下是浏览入口，不作为本题引用证据。</p>
+      ${result.related_materials.map(item => `<div class="qa-related-item"><div><strong>${esc(item.title)}</strong><small>${esc(item.term || "学期未注明")} · ${esc(item.source_code)}${item.navigation_only ? " · 仅链接" : ""}${item.public_attachment_count ? " · " + item.public_attachment_count + " 份附件" : ""}</small></div><button class="btn btn-ghost btn-inline" data-cite-detail="${item.id}" type="button">查看详情</button></div>`).join("")}</section>` : ""}
+    ${result.course_id && (result.citations.length || result.related_materials?.length) && !result.next_view
+      ? '<button class="btn btn-ghost btn-inline qa-browse-course" type="button" data-qa-browse-course>查看该课程全部资料 →</button>' : ""}
     ${result.next_view ? `<button class="btn btn-ghost btn-inline" type="button" data-qa-guide>${result.next_view === "search" ? "浏览与检索" : "查看可信度评分表"}</button>` : ""}`;
   output.querySelector("[data-qa-guide]")?.addEventListener("click", () => navigate(result.next_view === "search" ? "search" : "scoring"));
+  output.querySelector("[data-qa-browse-course]")?.addEventListener("click", () => {
+    state.qaSearchScope = {course_id: result.course_id, term: result.term || ""};
+    navigate("search");
+  });
 }
 
 async function renderQA(host, filters) {
   host.innerHTML = pageHeading("RETRIEVAL AUGMENTED ANSWERS", "AI 问答", titles.qa[1], state.user
-    ? '<button class="btn btn-ghost" id="qa-history-open" type="button">历史问答</button>' : "") + `<div class="qa-layout"><div class="card qa-input-card"><div class="eyebrow">ASK CAMPUS MEMORY</div><h2 style="margin:7px 0 8px;font-size:18px">你想了解哪门课程？</h2><p class="card-subtitle" style="margin:0 0 18px">问题尽量包含课程、学期或具体主题。当前无模型密钥时使用证据片段模板，不会声称已调用外部大模型。</p><form id="qa-form"><div class="field"><label class="field-label" for="qa-question">问题</label><textarea class="textarea qa-question" id="qa-question" required minlength="3" placeholder="例如：线性代数期末复习可以怎么准备？"></textarea></div><div class="form-grid" style="margin-top:13px"><div class="field"><label class="field-label" for="qa-course">课程（可选）</label><select class="select" id="qa-course">${courseOptions()}</select></div><div class="field"><label class="field-label" for="qa-term">学期（可选）</label><select class="select" id="qa-term"><option value="">不指定</option></select></div></div><div id="qa-history-scope" class="field-hint" role="status"></div><div class="form-footer"><button class="btn btn-primary" type="submit">检索证据并回答　→</button></div></form><div class="policy-callout" style="margin-top:14px">AI 问答只引用已审核且许可有效的资料。外部链接须经管理员核验。证据不足时会明确提示。</div></div><div class="card"><div class="card-header"><div><h2 class="card-title">回答与引用</h2><div class="card-subtitle">引用源可定位；参考分附带分项依据。</div></div>${tag("RAG", "blue")}</div><div id="qa-result" class="card-body">${emptyState("等待提问", "提交问题后，这里会显示回答、证据来源与适用限制。", "✳")}</div></div></div>`;
+    ? '<button class="btn btn-ghost" id="qa-history-open" type="button">历史问答</button>' : "") + `<div class="qa-layout"><div class="card qa-input-card"><div class="eyebrow">ASK CAMPUS MEMORY</div><h2 style="margin:7px 0 8px;font-size:18px">你想了解哪门课程？</h2><p class="card-subtitle" style="margin:0 0 18px">直接输入课程名、简短关键词或完整问题即可。系统会匹配课程、同义关键词及已审核附件；未配置模型时使用真实资料摘录。</p><form id="qa-form"><div class="field"><label class="field-label" for="qa-question">问题</label><textarea class="textarea qa-question" id="qa-question" required minlength="2" placeholder="例如：计算机网络、TCP/IP、网络层实验，或如何复习线性代数？"></textarea></div><div class="form-grid" style="margin-top:13px"><div class="field"><label class="field-label" for="qa-course">课程（可选）</label><select class="select" id="qa-course">${courseOptions()}</select></div><div class="field"><label class="field-label" for="qa-term">学期（可选）</label><select class="select" id="qa-term"><option value="">不指定</option></select></div></div><div id="qa-history-scope" class="field-hint" role="status"></div><div class="form-footer"><button class="btn btn-primary" type="submit">检索证据并回答　→</button></div></form><div class="policy-callout" style="margin-top:14px">只引用已审核且许可有效的资料。没有直接答案时会提供可浏览的课程资料（如有），不会编造事实。</div></div><div class="card"><div class="card-header"><div><h2 class="card-title">回答与引用</h2><div class="card-subtitle">引用源可定位；参考分附带分项依据。</div></div>${tag("RAG", "blue")}</div><div id="qa-result" class="card-body">${emptyState("等待提问", "提交问题后，这里会显示回答、证据来源与适用限制。", "✳")}</div></div></div>`;
   bindTermOptions($("qa-course"), $("qa-term"), filters);
   $("qa-course").addEventListener("change", () => { $("qa-history-scope").textContent = ""; });
   mountAnswerHistory(host);

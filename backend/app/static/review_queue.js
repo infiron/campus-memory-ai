@@ -180,8 +180,13 @@ function bindReviewDecisions(resultsHost, refreshQueue) {
         return;
       }
       const publicAttachmentIds = action === "approve" ? [...card.querySelectorAll("[data-review-publication]:checked")].map(el => Number(el.value)) : [];
+      const publicOriginalIds = action === "approve" ? [...card.querySelectorAll("[data-review-original-publication]:checked")].map(el => Number(el.value)) : [];
+      if (publicOriginalIds.some(id => !publicAttachmentIds.includes(id))) {
+        toast("原文件公开须同时选择对应的附件文字。", true);
+        return;
+      }
       const authorizedCount = Number(attachmentPanel?.dataset.authorizedCount || 0);
-      const approvedMessage = publicAttachmentIds.length ? `确定审核通过并公开该经验及已勾选的 ${publicAttachmentIds.length} 份附件文字？其余附件保持私有。`
+      const approvedMessage = publicAttachmentIds.length ? `确定审核通过并公开该经验及已勾选的 ${publicAttachmentIds.length} 份附件文字，并公开 ${publicOriginalIds.length} 份原文件供预览及下载？其余原文件保持私有。`
         : authorizedCount ? `此经验有 ${authorizedCount} 份已授权附件，尚未勾选发布。本次仅公开经验原文，附件仍私有。确定继续？`
         : "确定审核通过并公开该经验？";
       const confirmation = {
@@ -198,6 +203,7 @@ function bindReviewDecisions(resultsHost, refreshQueue) {
           unresolved_conflict: unresolvedConflict,
           major_course_change: majorCourseChange,
           public_attachment_ids: publicAttachmentIds,
+          public_original_attachment_ids: publicOriginalIds,
           conflict_resolution: action === "approve" ? card.querySelector(".review-conflict-resolution")?.value.trim() : undefined,
           claim_review: action === "approve" ? readClaimReview(claimPanel) : null,
           quality_review: action === "approve" ? readQualityReview(card) : null,
@@ -205,9 +211,18 @@ function bindReviewDecisions(resultsHost, refreshQueue) {
         if (resultsHost.isConnected && token === state.token) {
           const message = reopening ? "已重新开启修订，原贡献者可以编辑草稿。"
             : action === "request_evidence" ? "已请求贡献者补充证据。" : (action === "approve" && publicAttachmentIds.length ? "已发布经验及 " + publicAttachmentIds.length + " 份授权附件文字。" : "审核结果已记录。");
-          toast(message);
+          const originalMessage = action === "approve" && publicOriginalIds.length ? " " + publicOriginalIds.length + " 份授权原文件也已公开。" : "";
+          toast(message + originalMessage);
           await refreshQueue();
-          await refreshShared();
+          // The dashboard badge is shared, but refreshing it must not turn a
+          // committed review into an apparent failure.
+          try {
+            const dashboard = await api("/dashboard");
+            if (token === state.token && state.page === "review") {
+              const count = document.getElementById("review-count");
+              if (count) count.textContent = dashboard.pending_review ?? "—";
+            }
+          } catch (_) { /* keep the successful review result */ }
         }
       } catch (error) {
         if (resultsHost.isConnected && token === state.token) toast(error.message, true);

@@ -3,6 +3,7 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from uuid import UUID, uuid4
 from hashlib import sha256
+from urllib.parse import quote
 import re
 from typing import Annotated, Literal
 
@@ -59,6 +60,7 @@ from .services.permission_records import (
     record_permission_basis, source_for_registry, validate_permission_basis,
 )
 from .services.qa_scope import HISTORICAL_APPLICABILITY, interface_information, resolve_scope
+from .services.qa_matching import course_overview
 from .services.quality_review import QualityReviewInput, quality_review_record
 from .services.retrieval import search_sources, retrieve_evidence, source_dict
 from .services.score_replay import capture_score_replay, citation_rank, replay_citations
@@ -137,6 +139,7 @@ class ReviewAction(BaseModel):
     claim_review: ClaimReviewInput | None = None
     quality_review: QualityReviewInput | None = None
     public_attachment_ids: list[Annotated[int, Field(strict=True, gt=0, le=2**63 - 1)]] = Field(default_factory=list, max_length=3)
+    public_original_attachment_ids: list[Annotated[int, Field(strict=True, gt=0, le=2**63 - 1)]] = Field(default_factory=list, max_length=3)
 
 class ExperienceEvidenceSubmit(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
@@ -262,7 +265,7 @@ def _review_link_restoration(db: Session, source: SourceRecord, review: LinkRest
     }
 
 class QuestionRequest(BaseModel):
-    question: str = Field(min_length=3, max_length=2000)
+    question: str = Field(min_length=2, max_length=2000)
     course_id: int | None = Field(default=None, ge=1, le=2**63 - 1)
     term: str | None = Field(default=None, max_length=80)
 
@@ -965,7 +968,7 @@ def create_app() -> FastAPI:
             raise HTTPException(status_code=403, detail="审核员不得审核自己提交的内容")
         if body.expected_updated_at is not None and body.expected_updated_at != _iso(exp.updated_at):
             raise HTTPException(status_code=409, detail="记录已更新，请刷新审核队列后重试")
-        if (body.claim_review or body.quality_review is not None or body.public_attachment_ids) and body.action != "approve":
+        if (body.claim_review or body.quality_review is not None or body.public_attachment_ids or body.public_original_attachment_ids) and body.action != "approve":
             raise HTTPException(422, "主张及评分核查仅随通过发布保存")
         reason = body.reason.strip()
         reopening = body.action in {"reopen_revision", "reopen_rejected"}
@@ -1046,9 +1049,10 @@ def create_app() -> FastAPI:
             source = make_internal_source(db, exp, user.id, group, body.unresolved_conflict, body.major_course_change)
             if body.public_attachment_ids and (source.permission != "full_text_allowed" or source.status != "active"):
                 raise HTTPException(409, "经验来源未获全文许可，不能公开附件文字。")
-            if attachment_publication.approve_publications(db, exp, body.public_attachment_ids, user.id):
+            if attachment_publication.approve_publications(db, exp, body.public_attachment_ids, user.id, body.public_original_attachment_ids):
                 source.updated_at = utcnow()
                 details["public_attachment_ids"] = body.public_attachment_ids
+                details["public_original_attachment_ids"] = body.public_original_attachment_ids
             previous_claim_review = source.claim_review
             source.claim_review = claim_review_record(db, source, group, body.claim_review, user) if body.claim_review else None
             if previous_claim_review or source.claim_review:
@@ -1391,7 +1395,7 @@ def create_app() -> FastAPI:
         result = source_dict(db, source)
         response.headers["Cache-Control"] = "no-store"
         result["published_attachments"] = [
-            {key: document[key] for key in ("attachment_id", "filename", "text")}
+            {key: document[key] for key in ("attachment_id", "filename", "text", "original") if key in document}
             for document in attachment_publication.published_documents(db, [source.id]).get(source.id, [])
         ]
         if (user and has_role(user, "reviewer", "admin") and source.experience
@@ -1401,6 +1405,34 @@ def create_app() -> FastAPI:
             result["credibility_activation_available"] = True
             response.headers["Cache-Control"] = "private, no-store"
         return result
+
+    @app.get("/api/sources/{source_id}/attachments/{attachment_id}/original")
+    def get_public_attachment_original(source_id: SourceID, attachment_id: int, preview: bool = False,
+                                       db: Session = Depends(get_db)):
+        # Never authorize from client-provided metadata or a bare attachment ID.
+        # Both document and binary consents, reviewer approvals and parent source
+        # visibility are checked anew for every download and image preview.
+        documents = attachment_publication.published_documents(db, [source_id]).get(source_id, [])
+        document = next((d for d in documents if d["attachment_id"] == attachment_id and d.get("original")), None)
+        unavailable = HTTPException(404, "原文件不存在或当前未获公开许可。", headers={"Cache-Control": "no-store"})
+        if document is None:
+            raise unavailable
+        file = db.get(ExperienceAttachment, attachment_id)
+        if file is None or (preview and not document["original"]["previewable"]):
+            raise unavailable
+        data = file.content
+        if len(data) != file.byte_size or sha256(data).hexdigest() != file.sha256:
+            raise unavailable
+        extension = file.filename.rsplit(".", 1)[-1].lower()
+        if extension not in {"txt", "docx", "pdf", "png", "jpg", "jpeg", "webp"}:
+            raise unavailable
+        disposition = "inline" if preview else "attachment"
+        return Response(content=data, media_type=file.media_type if preview else "application/octet-stream", headers={
+            "Content-Disposition": f"{disposition}; filename=\"attachment.{extension}\"; filename*=UTF-8''{quote(file.filename, safe='')}",
+            "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "sandbox; default-src 'none'; img-src 'self'",
+            "X-Robots-Tag": "noindex, noarchive",
+        })
 
     @app.put("/api/sources/{source_id}/permission")
     def update_source_permission(source_id: SourceID, body: PermissionUpdate, db: Session = Depends(get_db), user: User = Depends(require_roles("admin"))):
@@ -1564,8 +1596,8 @@ def create_app() -> FastAPI:
     ):
         user_id = user.id if user else None
         question = body.question.strip()
-        if len(question) < 3:
-            raise HTTPException(status_code=422, detail="请输入至少3个非空白字符")
+        if sum(ch.isalnum() for ch in question) < 2:
+            raise HTTPException(status_code=422, detail="请输入至少2个字符的关键词或问题")
         private = bool(PRIVATE_REQUEST.search(question) or _privacy_warnings(question))
         course_id, term = (None, None) if private else resolve_scope(db, question, body.course_id, body.term)
         started_at = utcnow()
@@ -1633,6 +1665,26 @@ def create_app() -> FastAPI:
             answer_text = "暂未找到足够资料支持结论，请重新提问。"
             used_ids, model_mode = [], "insufficient"
         used = [evidence_by_id[source_id] for source_id in dict.fromkeys(used_ids)]
+        related_materials = []
+        if retrieval_attempted and not used and course_id and not (official_only or historical):
+            # Separate navigation from evidence. This can help the user find a
+            # file despite an unanswered specific question; it never reaches AI
+            # providers, creates a citation, or counts toward credibility.
+            selected = db.get(Course, course_id)
+            result = search_sources(db, course_id=course_id, term=term, limit=5)
+            related_materials = [
+                {key: row.get(key) for key in ("id", "source_code", "title", "course_name", "term",
+                                              "navigation_only", "public_attachment_count")}
+                for row in result["results"]
+            ]
+            if selected and course_overview(question, [selected.name, selected.code, selected.school, term]):
+                answer_text = (f"「{selected.name}」有已发布的浏览资料，但目前没有符合 AI 引用条件的正文。"
+                               "可查看下方来源，核查许可状态及外部链接。" if related_materials else
+                               f"「{selected.name}」" + (f"在 {term} " if term else "") +
+                               "暂无已发布且许可有效的资料。待审核、已下架或未授权资料不会进入 AI 问答。"
+                               + ("可尝试切换为不指定学期。" if term else "请先提交课程资料并完成审核。"))
+            elif related_materials:
+                answer_text += "\n\n没有找到直接回答该问题的摘录；下方列出同一课程的其他已发布资料，仅供查阅，不作为本题证据。"
         primary = [item for item in used if item.get("citation_use") != "supplement"]
         has_conflict = any(item.get("unresolved_conflict") for item in evidence)
         conflicts = bool(primary and has_conflict)
@@ -1640,7 +1692,7 @@ def create_app() -> FastAPI:
             item["stance"] = ("conflicts" if item.get("unresolved_conflict") else
                               "context" if item["citation_use"] == "supplement" else "supports")
         origins = {item["independent_origin"] for item in primary if item.get("independent_origin") is not None}
-        if information:
+        if information or (model_mode == "course-overview" and used):
             sufficiency = "informational"
         elif not primary:
             sufficiency = "insufficient"
@@ -1655,7 +1707,7 @@ def create_app() -> FastAPI:
         stats_term = term if term and re.fullmatch(r"20[0-9]{2}[春夏秋冬]", term) else None
         answer = AnswerRecord(question=question, answer_text=answer_text,
                               user_id=user_id, course_id=course_id, term=stats_term,
-                              evidence_gap=retrieval_attempted and not primary, sufficiency=sufficiency,
+                              evidence_gap=retrieval_attempted and not primary and model_mode != "course-overview", sufficiency=sufficiency,
                               note="; ".join(sorted({item.get("scope_note", "") for item in evidence if item.get("scope_note")})), model_mode=model_mode)
         if user_id is not None and used and score_run is not None:
             answer.score_replay = capture_score_replay(score_run, used, conflicts)
@@ -1708,6 +1760,7 @@ def create_app() -> FastAPI:
                               "quote": citation_excerpt(item), "stance": item["stance"], "scope_note": item.get("scope_note", ""), "demo_data": item.get("demo_data", False)})
         return {"answer_id": answer.id, "can_vote": user_id is not None, "question": body.question, "answer": answer_text, "sufficiency": answer.sufficiency,
                 "model_mode": model_mode, "citations": citations, "next_view": next_view,
+                "related_materials": related_materials, "course_id": course_id, "term": term,
                 "evidence_has_conflict": bool(used and has_conflict),
                 "scoring_rule": {"version": score_run.version, "weights": score_run.weights,
                                  "formula": score_formula(score_run.weights)} if score_run is not None else None,

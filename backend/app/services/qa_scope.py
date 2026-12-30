@@ -5,6 +5,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..models import Course
+from .qa_matching import contains, course_aliases, normalize
 
 TERM_MENTION = re.compile(r"(?<![0-9])(20[0-9]{2})\s*(?:年\s*)?([春夏秋冬])(?:季|学期)?")
 HISTORICAL_APPLICABILITY = re.compile(r"还适用|仍(?:然)?适用|能否沿用|还能(?:用|参考)|(?:现在|目前).{0,10}(?:适用|有效)")
@@ -40,21 +41,27 @@ def resolve_scope(db: Session, question: str, course_id: int | None, term: str |
     if course_id is not None and (selected is None or not selected.active):
         raise HTTPException(404, "课程不存在或未启用")
 
-    catalog = db.execute(select(Course.id, Course.name, Course.school, Course.active)).all()
-    folded = question.casefold()
-    mentions = [course for course in catalog if course.name and course.name.casefold() in folded]
+    catalog = db.execute(select(Course.id, Course.name, Course.school, Course.active, Course.code)).all()
+    folded = normalize(question)
+    # Exact catalog names take priority over short aliases, but aliases and
+    # stable course codes also resolve when the user types only a keyword.
+    mentions = [course for course in catalog if course.name and contains(folded, course.name)]
+    if not mentions:
+        mentions = [course for course in catalog if (course.name and
+                    any(contains(folded, alias) for alias in course_aliases(course.name))) or
+                    (course.code and contains(folded, course.code))]
     # Prefer an explicitly named longer course over a short name contained within it.
     mentions = [course for course in mentions if not any(course.name.casefold() != other.name.casefold()
                 and course.name.casefold() in other.name.casefold() for other in mentions)]
     if selected is not None:
         different_course = any(course.name.casefold() != selected.name.casefold() for course in mentions)
-        different_school = any(course.school != selected.school and course.school and course.school.casefold() in folded
+        different_school = any(course.school != selected.school and course.school and normalize(course.school) in folded
                                for course in mentions)
         if different_course or different_school:
             raise HTTPException(422, "提问与已选课程或学校不一致，请先核对课程及学校。")
     else:
         active = [course for course in mentions if course.active]
-        named_schools = [course for course in mentions if course.school and course.school.casefold() in folded]
+        named_schools = [course for course in mentions if course.school and normalize(course.school) in folded]
         if named_schools:
             active = [course for course in named_schools if course.active]
         if len(active) > 1:

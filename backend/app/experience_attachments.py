@@ -20,7 +20,7 @@ from .course_management import lock_catalog
 from .database import get_db
 from . import file_import
 from .file_import import MAX_BYTES
-from .models import Experience, ExperienceAttachment, ExperienceAttachmentAnalysis, ExperienceAttachmentPublication, OperationLog, User, utcnow
+from .models import Experience, ExperienceAttachment, ExperienceAttachmentAnalysis, ExperienceAttachmentPublication, ExperienceAttachmentOriginalPublication, OperationLog, User, utcnow
 from .services import attachment_ai, attachment_publication
 from .services.input_policy import privacy_warnings
 from .services.ai_review_decision import suspend_invalid_publications
@@ -91,7 +91,7 @@ def _name(encoded):
 
 def _matches_format(data, extension):
     # Lightweight type checks only: no rendering, OCR, execution or unpacking.
-    # Files are always offered as downloads, never embedded in the page.
+    # Only separately authorized raster originals may later be previewed.
     if extension == "txt":
         try:
             decoded = data.decode("utf-8-sig")
@@ -237,6 +237,10 @@ def delete_attachment(experience_id: int, attachment_id: int, db: Session = Depe
     file = _lookup(db, exp, owner, attachment_id)
     if file.submitted_at is not None:
         raise HTTPException(409, "已送审附件为审核记录，不能删除；修订时可添加补充附件。")
+    original = db.get(ExperienceAttachmentOriginalPublication, file.id)
+    if original is not None:
+        db.delete(original)
+        db.flush()
     publication = db.get(ExperienceAttachmentPublication, file.id)
     if publication is not None:
         db.delete(publication)
@@ -430,6 +434,12 @@ def _publication_details(db, exp, file, analysis, user, owner):
     current_text = analysis.text if _analysis_status(analysis, file) == "ready" else ""
     warnings = privacy_warnings(file.filename + "\n" + current_text)
     authorized = status != "private"
+    original = db.get(ExperienceAttachmentOriginalPublication, file.id)
+    original_authorized = attachment_publication.valid_original(file, publication, original)
+    original_status = "private"
+    if original_authorized:
+        original_status = ("approved" if status == "approved" else "restricted") if (
+            original.approved_at is not None and exp.status == "published") else "authorized"
     return {
         "publication": {
             "status": status,
@@ -443,6 +453,15 @@ def _publication_details(db, exp, file, analysis, user, owner):
                                and exp.status == "pending_review" and authorized and file.submitted_at is not None),
             "current_text_sha256": attachment_publication.text_digest(current_text) if current_text else None,
             "privacy_warnings": warnings,
+            "original": {
+                "status": original_status,
+                "can_authorize": bool(contributor and exp.status in EDITABLE and authorized and
+                                      settings.file_import_enabled),
+                "can_withdraw": bool(contributor and original is not None),
+                "can_review": bool(not owner and has_role(user, "reviewer", "admin") and exp.status == "pending_review"
+                                   and original_authorized and file.submitted_at is not None),
+                "file_sha256": file.sha256 if contributor or original_authorized else None,
+            },
         }
     }
 
@@ -490,6 +509,10 @@ def set_attachment_publication(experience_id: int, attachment_id: int, body: Pub
         exp.updated_at = utcnow()
         if previously_approved and exp.source is not None:
             exp.source.updated_at = utcnow()
+    # Changing or withdrawing text authorization also revokes the separate original consent.
+    original = db.get(ExperienceAttachmentOriginalPublication, file.id)
+    if original is not None:
+        db.delete(original)
     db.add(OperationLog(actor_id=user.id, action=action, target_type="experience",
                        target_id=str(exp.id), result="success", details={"attachment_id": file.id}))
     db.flush()
@@ -498,3 +521,47 @@ def set_attachment_publication(experience_id: int, attachment_id: int, body: Pub
     db.commit()
     response.headers["Cache-Control"] = "private, no-store"
     return _publication_details(db, exp, file, analysis, user, owner)
+
+class OriginalPublicationAuthorization(BaseModel):
+    authorize: StrictBool
+    expected_file_sha256: str | None = Field(default=None, min_length=64, max_length=64)
+    expected_text_sha256: str | None = Field(default=None, min_length=64, max_length=64)
+
+
+@router.put("/{attachment_id}/original-publication")
+def set_original_publication(experience_id: int, attachment_id: int, body: OriginalPublicationAuthorization,
+                             response: Response, db: Session = Depends(get_db),
+                             user: User = Depends(require_roles("contributor"))):
+    """Original bytes require distinct authorization, tied to the approved text snapshot."""
+    lock_catalog(db)
+    exp, owner = _experience(db, experience_id, user)
+    if not owner:
+        raise HTTPException(403, "仅原贡献者可授权或撤回原文件公开。")
+    file = _lookup(db, exp, owner, attachment_id)
+    publication = db.get(ExperienceAttachmentPublication, file.id)
+    original = db.get(ExperienceAttachmentOriginalPublication, file.id)
+    if body.authorize:
+        _experience(db, experience_id, user, write=True)
+        if not settings.file_import_enabled or not attachment_publication.valid_snapshot(file, publication):
+            raise HTTPException(409, "请先核对并授权附件提取文字。")
+        if body.expected_file_sha256 != file.sha256 or body.expected_text_sha256 != publication.text_sha256:
+            raise HTTPException(409, "文件或文字授权已变化，请刷新后重新核对。")
+        if original is None:
+            original = ExperienceAttachmentOriginalPublication(attachment_id=file.id, file_sha256=file.sha256,
+                text_sha256=publication.text_sha256, authorized_at=utcnow())
+            db.add(original)
+        else:
+            original.file_sha256, original.text_sha256 = file.sha256, publication.text_sha256
+            original.authorized_at = utcnow()
+            original.approved_at = original.approved_by = None
+        action = "experience.attachment_original_authorize"
+    else:
+        if original is not None:
+            db.delete(original)
+        exp.updated_at = utcnow()
+        action = "experience.attachment_original_withdraw"
+    db.add(OperationLog(actor_id=user.id, action=action, target_type="experience",
+                       target_id=str(exp.id), result="success", details={"attachment_id": file.id}))
+    db.commit()
+    response.headers["Cache-Control"] = "private, no-store"
+    return _publication_details(db, exp, file, db.get(ExperienceAttachmentAnalysis, file.id), user, owner)

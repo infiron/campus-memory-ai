@@ -201,6 +201,19 @@ class ExperienceAttachmentPublication(Base):
     approved_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
 
 
+class ExperienceAttachmentOriginalPublication(Base):
+    """Separate opt-in and human approval for the immutable original bytes."""
+    __tablename__ = "experience_attachment_original_publications"
+
+    attachment_id: Mapped[int] = mapped_column(ForeignKey("experience_attachments.id", ondelete="CASCADE"),
+                                                  primary_key=True)
+    file_sha256: Mapped[str] = mapped_column(String(64))
+    text_sha256: Mapped[str] = mapped_column(String(64))
+    authorized_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    approved_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+
+
 class LLMAdmissionState(Base):
     __tablename__ = "llm_admission_state"
 

@@ -104,7 +104,8 @@ def _render_evidence(primary: list[dict[str, Any]], supplements: list[dict[str, 
         if len(primary) == 1:
             sections.append("样本有限：当前回答只有一条主要资料。")
     else:
-        sections.append("暂未找到足够资料支持结论。请补充课程、学期或更具体的关键词。")
+        sections.append("已找到相关资料，但暂未找到足够证据支持确定结论。可先查阅以下摘录。" if supplements else
+                        "暂未找到足够资料支持结论。可尝试课程名称、简短关键词或其他已收录学期。")
     if supplements:
         sections.append("补充参考（不能据此确认结论）：\n" + "\n".join(map(_quote_line, supplements)))
     if conflict and not primary:
@@ -117,7 +118,14 @@ def _render_evidence(primary: list[dict[str, Any]], supplements: list[dict[str, 
 async def answer_from_evidence(question: str, evidence: list[dict[str, Any]]) -> tuple[str, str, list[int]]:
     usable = [item for item in evidence if citation_excerpt(item)]
     primary = [item for item in usable if item.get("citation_use") != "supplement"]
-    supplements = [item for item in usable if item.get("citation_use") == "supplement"][:2]
+    if usable and all(item.get("_qa_overview") for item in usable):
+        items = usable[:6]
+        course = items[0].get("course_name") or "所选课程"
+        text = f"找到 {len(items)} 条「{course}」的已审核资料，可直接查看来源和附件：\n\n"
+        text += "\n\n".join(_quote_line(item) for item in items)
+        text += "\n\n这是课程资料概览，不代表当前学期的正式规定。可继续用简短关键词提问，或点击来源详情查看完整资料。"
+        return text, "course-overview", [item["id"] for item in items]
+    supplements = [item for item in usable if item.get("citation_use") == "supplement"][:2 if primary else 6]
     conflict = any(item.get("unresolved_conflict") for item in usable)
     if not primary:
         return _render_evidence([], supplements, conflict), "insufficient", [item["id"] for item in supplements]
@@ -153,6 +161,15 @@ async def answer_from_evidence(question: str, evidence: list[dict[str, Any]]) ->
                 raise ValueError("无效证据选择")
             items = [options[code] for code in dict.fromkeys(codes)]
             mode = "configured-model" if items else "insufficient"
+            # A model declining to answer must not erase useful, locally
+            # matched public material. It becomes context, not a claim.
+            if not items:
+                related = [item for item in primary if item.get("_qa_topic_match")][:4]
+                for item in related:
+                    item["citation_use"] = "supplement"
+                    item["scope_note"] = "；".join(filter(None, (item.get("scope_note"), "模型未确认直接回答问题，仅供相关资料查阅")))
+                    item["independent_origin"] = None
+                supplements = (related + supplements)[:6]
         except (ValueError, TypeError, KeyError, IndexError, RuntimeError, httpx.HTTPError):
             pass
     return _render_evidence(items, supplements, conflict), mode, [item["id"] for item in items + supplements]
